@@ -76,6 +76,9 @@ class Command:
     target_label: str = ""
     role: str = ""
     app: str = ""
+    # "window": the client scrolls at the center of the target window and uses
+    # X Y only when it finds no window.
+    anchor: str = ""
 
     def summary(self) -> str:
         return self.raw

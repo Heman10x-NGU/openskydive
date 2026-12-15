@@ -205,13 +205,17 @@ public struct AXResult: Codable, Equatable, Sendable {
     /// The list is incomplete (node cap, time budget or an app that stopped
     /// answering), so "only one match" cannot be concluded from it.
     public var truncated: Bool
-    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil, truncated: Bool = false) {
+    /// The display whose frame pixels the coordinates use.
+    public var display: UInt32?
+    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil, truncated: Bool = false,
+                display: UInt32? = nil) {
         query_id = queryID
         self.app = app
         self.elements = elements
         self.windows = windows
         self.frame = frame
         self.truncated = truncated
+        self.display = display
     }
 
     public init(from decoder: Decoder) throws {
@@ -222,6 +226,7 @@ public struct AXResult: Codable, Equatable, Sendable {
         windows = try c.decodeIfPresent([[Int]].self, forKey: .windows)
         frame = try c.decodeIfPresent([Int].self, forKey: .frame)
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+        display = try c.decodeIfPresent(UInt32.self, forKey: .display)
     }
 }
 
@@ -236,13 +241,17 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
     /// Elements read while the user spoke; nil when there was no frame to map
     /// them to, or the frame's geometry changed since.
     public var ax_snapshot: AXResult?
-    public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil) {
+    /// The display the client captures or is switching to.
+    public var display: UInt32?
+    public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil,
+                display: UInt32? = nil) {
         self.text = text
         focused_is_text = focusedIsText
         focused_role = focusedRole
         app_name = appName
         app_pid = appPID
         ax_snapshot = axSnapshot
+        self.display = display
     }
 }
 
@@ -378,11 +387,15 @@ public struct WireCommand: Codable, Equatable, Sendable {
     public var mode: String?
     /// Newest frame seq the model had seen when it wrote this line.
     public var frame_seq: UInt32?
-    public init(cmdID: String, line: String, frameSeq: UInt32? = nil, mode: String? = nil) {
+    /// "window": scroll at the center of the target window; the X Y of the
+    /// line count only when no window is found.
+    public var anchor: String?
+    public init(cmdID: String, line: String, frameSeq: UInt32? = nil, mode: String? = nil, anchor: String? = nil) {
         self.cmd_id = cmdID
         self.line = line
         self.frame_seq = frameSeq
         self.mode = mode
+        self.anchor = anchor
     }
 }
 
@@ -424,12 +437,15 @@ public struct InkDraw: Codable, Equatable, Sendable {
     public var ttl_ms: Int?
     /// Caption of a label or box; `text` shapes carry it in `params`.
     public var text: String?
-    public init(shape: String, params: JSONValue, color: String? = nil, ttlMs: Int? = nil, text: String? = nil) {
+    /// The frame `params` are pixels of.
+    public var frame_seq: UInt32?
+    public init(shape: String, params: JSONValue, color: String? = nil, ttlMs: Int? = nil, text: String? = nil, frameSeq: UInt32? = nil) {
         self.shape = shape
         self.params = params
         self.color = color
         self.ttl_ms = ttlMs
         self.text = text
+        frame_seq = frameSeq
     }
 }
 

@@ -34,6 +34,7 @@ How to work:
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 - To open or switch to an app, write open_app "Name", never Spotlight. If that app is not installed, look for another way.
+- After open_app the screenshot follows the app to its display. If feedback says it has no visible window, do not open it again.
 - When the user asks where something is or how to do it, show them with box or label. Those only draw, they never click.
 - Prefer keyboard shortcuts: cmd+l focuses a browser address bar, cmd+t opens a new tab.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return.

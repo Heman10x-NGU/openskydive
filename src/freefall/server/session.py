@@ -23,7 +23,16 @@ from ..providers import get_provider
 from ..router import route_utterance
 from ..tasks import TaskStore
 from ..types import Frame
-from .dispatch import APP_NOT_INSTALLED, DryRunOnly, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import (
+    APP_NOT_INSTALLED,
+    DryRunOnly,
+    SessionBrain,
+    WireGate,
+    WireSink,
+    display_id,
+    same_display,
+    scripted,
+)
 
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive"}
@@ -74,7 +83,9 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
-        self.display = 0
+        self.display = 0  # display of the newest frame
+        self.want_display = None  # display the client is switching to, until a frame shows it
+        self.want_since = 0.0
         self.live = None
         # Set from session.create when the client limits itself to one app
         # (frames masked and cropped to its windows). The pointer lane needs
@@ -88,6 +99,7 @@ class Session:
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
         self.last_ax_elements = []  # cached AX elements (frame px) for planner click labeling
+        self.last_ax_display = None  # display those elements are on; None from an old client
         self.last_ax_app = ""
         self.last_ax_t = 0.0  # session time of that snapshot
         self.opened_app = ""  # opened by a command, until the client reports a new frontmost app
@@ -171,7 +183,7 @@ class Session:
         displays = data.get("displays", [])
         if not isinstance(modes, list) or not isinstance(displays, list):
             raise ValueError("invalid session capabilities")
-        if displays and (type(displays[0]["id"]) is not int or not 0 <= displays[0]["id"] <= 0xFFFFFFFF):
+        if displays and display_id(displays[0]["id"]) is None:
             raise ValueError("invalid display")
         self.modes = MODES.intersection(modes) | {"dry-run"}
         self.consent = data.get("drive_consent") is True
@@ -276,9 +288,7 @@ class Session:
             raise ValueError("invalid event data")
         match event["type"]:
             case "media.frame.meta":
-                if type(d["seq"]) is not int or ("display" in d and (
-                    type(d["display"]) is not int or not 0 <= d["display"] <= 0xFFFFFFFF
-                )):
+                if type(d["seq"]) is not int or ("display" in d and display_id(d["display"]) is None):
                     raise ValueError("invalid frame metadata")
                 for f in self.ring.latest(self.cfg.ring_size):
                     if f.seq == d["seq"]:
@@ -289,6 +299,10 @@ class Session:
                                 if k in d
                             }
                         )
+                        if d.get("display") == self.want_display and f.t > self.want_since:
+                            self.want_display = None  # it arrived: later switches are not waited for
+                if "display" in d:
+                    self.display = d["display"]  # later frames start with it
             case "input.audio.end":
                 if (
                     not self.audio
@@ -465,6 +479,29 @@ class Session:
                 raise ValueError("waiting for a fresh frame")
             self.fresh_after = None
 
+    def want(self, display: int) -> None:
+        """The client captures `display` now or is switching to it."""
+        self.want_display, self.want_since = display, self.clock.now()
+
+    async def on_display(self, timeout: float = 1.0) -> bool:
+        """Wait for a frame of the wanted display. Free when it is already there."""
+        want, since = self.want_display, self.want_since
+        newest = self.ring.newest()
+        if want is None or (newest is not None and newest.meta.get("display") == want):
+            self.want_display = None
+            return True
+        # The ring holds its lock while it runs this: never call the ring in here.
+        frame = await self.ring.wait_for(lambda f: f.meta.get("display") == want and f.t > since, timeout)
+        if (self.want_display, self.want_since) == (want, since):
+            self.want_display = None
+        return frame is not None
+
+    def _on_screen(self, ax) -> bool:
+        """Is this AX snapshot of the display the newest frame shows?"""
+        frame = self.ring.newest()
+        display = display_id(ax.get("display")) if isinstance(ax, dict) else None
+        return frame is None or same_display(display, frame.meta.get("display"))
+
     def _restore_mode(self):
         """End a per-task mode: go back to the mode the session had before it."""
         previous, self._restore_to = self._restore_to, None
@@ -483,6 +520,9 @@ class Session:
             await self.label("Thinking")
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh()
+                if not await self.on_display():
+                    # Feedback reaches the next turn only; a hint would stay after the switch.
+                    b.feedback.append("The screenshot may still show another display.")
                 result = await b.run(t.title)
             reason = EXC_PREFIX_RE.sub("", result.error or "").strip() if result.status == "error" else ""
             self.tasks.note(result.summary or reason or result.status, t.id)
@@ -665,10 +705,13 @@ class Session:
 
         self.bound_pid = app_pid if isinstance(app_pid, int) else None
         self.bound_app = app_name
+        if (display := display_id(item.get("display"))) is not None:
+            self.want(display)
         if isinstance(ax_snapshot, dict):
             elems = [e for e in ax_snapshot.get("elements", []) if isinstance(e, dict)]
             if elems:
                 self.last_ax_elements = elems
+                self.last_ax_display = display_id(ax_snapshot.get("display"))
                 self.last_ax_app = str(ax_snapshot.get("app") or app_name or "")
                 self.last_ax_t = self.clock.now()
         decider = get_decider(self.cfg.decider, self.cfg)
@@ -768,19 +811,20 @@ class Session:
                     app=app_name,
                     live_active=False,
                 )
-                if fp_click is not None:
-                    if gen != self.generation:
-                        return
-                    await self._run_direct_commands(fp_click.commands, gen)
-                    return
+                click = fp_click.commands[0] if fp_click is not None else None
                 # Tier 1: Decider AX choice on sanitized AX elements
-                if ax_snapshot is not None:
-                    chosen_cmd = await self._tier1_ax_choose(click_target, ax_snapshot, app=app_name)
+                if click is None and ax_snapshot is not None:
+                    click = await self._tier1_ax_choose(click_target, ax_snapshot, app=app_name)
                     if gen != self.generation:
                         return
-                    if chosen_cmd is not None:
-                        await self._run_direct_commands([chosen_cmd], gen)
+                if click is not None:
+                    await self.on_display()
+                    if gen != self.generation:
                         return
+                    if self._on_screen(ax_snapshot):
+                        await self._run_direct_commands([click], gen)
+                        return
+                    # The point is on a display no frame shows yet: the planner looks.
 
         # 6. Tier 2: Vision Brain
         if gen != self.generation:
@@ -898,6 +942,7 @@ class Session:
         self.ax_windows = [r for r in wins if isinstance(r, list)] if isinstance(wins, list) else []
         self.ax_frame = reply.get("frame")
         self.last_ax_elements = [e for e in reply.get("elements", []) if isinstance(e, dict)]
+        self.last_ax_display = display_id(reply.get("display"))
         self.last_ax_app = str(reply.get("app") or "")
         self.last_ax_t = self.clock.now()
         if self.frame_guard is not None:
@@ -910,6 +955,8 @@ class Session:
         reply = await self.ax_query_raw()
         if not reply:
             return None
+        if not self._on_screen(reply):
+            return []  # points on a display no frame shows yet; the live resolver asks again
         return [e for e in reply.get("elements", []) if isinstance(e, dict)]
 
     async def refresh_guard(self):

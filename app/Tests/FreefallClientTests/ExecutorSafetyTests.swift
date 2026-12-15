@@ -210,6 +210,7 @@ import Testing
         var launched: [String] = []
         ex.installedApps = { [.init(name: "Notes", url: URL(fileURLWithPath: "/Applications/Notes.app"))] }
         ex.launchApp = { launched.append($0.path); return .success(4242) }
+        ex.frontWindow = { _ in CGRect(x: 0, y: 0, width: 500, height: 400) }
         #expect(ex.execute(.openApp(name: "Note"), mapping: nil).error == "app_not_installed")
         for bad in ["/Applications/Notes.app", "Notes; ls", "https://x", ".."] {
             #expect(ex.execute(.openApp(name: bad), mapping: nil).error == "bad_app_name")

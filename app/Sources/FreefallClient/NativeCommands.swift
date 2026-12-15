@@ -53,8 +53,9 @@ extension Executor {
         if let out = errors.lazy.compactMap({ Self.uncertain($0, via: "ax-window", planned: []) }).first { return out }
         guard errors[1] == .success else { return failed("tile_failed") }
         let now = window.frame ?? target
-        return ExecOutcome(ok: true, via: "ax-window", postedAt: t,
-                           observed: ["window": "\(Int(now.minX)),\(Int(now.minY)) \(Int(now.width))x\(Int(now.height))"])
+        var observed = ["window": "\(Int(now.minX)),\(Int(now.minY)) \(Int(now.width))x\(Int(now.height))"]
+        observed["display"] = display(of: now)
+        return ExecOutcome(ok: true, via: "ax-window", postedAt: t, observed: observed)
     }
 
     private func openApp(_ name: String) -> ExecOutcome {
@@ -65,13 +66,74 @@ extension Executor {
         }
         if cancelled { return cancelledOutcome([]) }
         let t = clock.now()
+        let wasRunning = isRunning(app.url)
         switch launchApp(app.url) {
         case .success(let pid):
-            if targetApp == nil { bind(to: pid) }  // "open Notes and type hello" types into Notes
-            return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["app": app.name])
+            let current = stateLock.withLock { () -> Bool in
+                guard !cancelled else { return false }  // the next request is bound to its own app
+                if targetApp == nil { bind(to: pid) }  // "open Notes and type hello" types into Notes
+                return true
+            }
+            guard current else { return cancelledOutcome([]) }
+            let window = waitForWindow(of: pid, limit: wasRunning ? Self.runningAppWait : Self.launchedAppWait)
+            if cancelled { return cancelledOutcome([]) }
+            var observed = ["app": app.name, "window_visible": String(window != nil)]
+            observed["display"] = window.flatMap(display)
+            return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
         case .failure(let e):
             return failed(e.rawValue)
         }
+    }
+
+    /// Longest wait for a window of an app that was already running, seconds.
+    static let runningAppWait = 1.5
+    /// The same for an app this command launched.
+    static let launchedAppWait = 3.0
+    static let windowPoll = 0.05
+    /// Without a window for this long, look for a minimized one.
+    static let minimizedAfter = 0.5
+
+    /// The app's front window once it is on screen. The process exists before
+    /// its window does. Nil when none shows up in time or on a cancel.
+    private func waitForWindow(of pid: pid_t, limit: Double) -> CGRect? {
+        let start = uptime()
+        var looked = false
+        while !cancelled {
+            if let window = frontWindow(pid) { return window }
+            let waited = uptime() - start
+            guard waited < limit else { return nil }
+            if !looked, waited >= Self.minimizedAfter {
+                looked = true
+                unminimize(pid)
+            } else {
+                pause(Self.windowPoll)
+            }
+        }
+        return nil
+    }
+
+    static func restoreMinimizedWindow(of pid: pid_t) {
+        let app = AXNode.application(pid: pid)
+        guard let window = app.allWindows.first(where: { ($0.attr(kAXMinimizedAttribute) as? Bool) == true }) else { return }
+        _ = window.set(kAXMinimizedAttribute, kCFBooleanFalse)
+        _ = window.perform(kAXRaiseAction)
+        _ = app.set(kAXFrontmostAttribute, kCFBooleanTrue)
+    }
+
+    /// The id of the display that shows most of `window`, as `observed` reports it.
+    private func display(of window: CGRect) -> String? {
+        DisplayPicker.owner(of: window, displays: displays()).map { String($0.id) }
+    }
+
+    /// Where a scroll without a place of its own goes: the window in front of
+    /// the app the request is about, with the mapping of that window's display.
+    /// Nil when there is no such window.
+    func scrollTarget(maxEdge: Int) -> (x: Int, y: Int, mapping: Mapping)? {
+        guard let pid = targetPID(at: nil), let window = frontWindow(pid),
+              let display = DisplayPicker.owner(of: window, displays: displays()),
+              let p = DisplayPicker.scrollPoint(window: window, on: display, isTarget: { windowOwner($0) == pid }) else { return nil }
+        let mapping = Displays.mapping(for: display, maxEdge: maxEdge)
+        return mapping.toShot(p.x, p.y).map { ($0.x, $0.y, mapping) }
     }
 }
 
@@ -183,6 +245,11 @@ public enum AppCatalog {
             let top = list(folder)
             return top.filter(isApp) + top.filter { !isApp($0) && $0.hasDirectoryPath }.flatMap(list).filter(isApp)
         }.map(entry)
+    }
+
+    static func isRunning(_ url: URL) -> Bool {
+        guard let id = Bundle(url: url)?.bundleIdentifier else { return false }
+        return !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
     }
 
     /// Open the bundle through NSWorkspace and wait briefly for its process.

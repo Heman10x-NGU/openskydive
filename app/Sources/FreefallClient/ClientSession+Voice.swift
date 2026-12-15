@@ -33,12 +33,13 @@ extension ClientSession {
         halt(nack: nil)
         voice.flush()
         executor.bind(to: app?.pid)
+        followDisplay(of: app?.pid)  // before `prefetchAX` maps the app's elements
         send(EventType.inputBargeIn, [String: String]())
     }
 
     /// Read `app`'s elements while the user is still speaking.
     @MainActor func prefetchAX(_ app: BoundApp?) async -> AXResult? {
-        guard let app, let mapping = latest else { return nil }
+        guard let app, let mapping = expectedMapping else { return nil }
         let id = "utt_" + UUID().uuidString.lowercased()
         if prefetched.count > 8 { prefetched.removeAll() }  // utterances that were never sent
         prefetched[id] = mapping
@@ -48,7 +49,8 @@ extension ClientSession {
                 let snap = AXSearch.snapshot(of: running, mapping: mapping)
                 c.resume(returning: AXResult(queryID: id, app: snap.app, elements: snap.elements,
                                              windows: AXSearch.windowRects(of: running, mapping: mapping),
-                                             frame: [mapping.shotW, mapping.shotH], truncated: snap.truncated))
+                                             frame: [mapping.shotW, mapping.shotH], truncated: snap.truncated,
+                                             display: mapping.display.id))
             }
         }
     }
@@ -62,13 +64,15 @@ extension ClientSession {
         return true
     }
 
-    /// The snapshot is dropped when the frame geometry changed since it was
-    /// read (the target window moved): its pixels would point elsewhere.
+    /// The snapshot is dropped when its pixels fit neither the newest frame
+    /// nor the display capture is moving to: the target window moved, or the
+    /// move failed, and they would point elsewhere.
     func finalPayload(_ text: String, context: VoiceContext, ax: AXResult?) -> InputTextFinal {
         let mapping = ax.flatMap { prefetched.removeValue(forKey: $0.query_id) }
+        let fits = mapping != nil && (mapping == latest || mapping == capturer?.expectedMapping)
         return InputTextFinal(text: text, focusedIsText: context.focused.isTextField, focusedRole: context.focused.role,
                               appName: context.app?.name ?? "", appPID: context.app?.pid,
-                              axSnapshot: mapping != nil && mapping == latest ? ax : nil)
+                              axSnapshot: fits ? ax : nil, display: captureDisplay)
     }
 
     // MARK: - ChatGPT sign-in (the answers arrive in `events.auth`)

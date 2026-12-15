@@ -52,12 +52,14 @@ public struct CaptureOptions: Sendable {
     public init() {}
 }
 
-/// Continuous ScreenCaptureKit capture of one display, change-gated by
-/// SCFrameStatus plus a cheap luma diff, downscaled, JPEG, session-clock
-/// timestamped, with strictly increasing sequence numbers.
+/// Continuous ScreenCaptureKit capture of one display at a time, change-gated
+/// by SCFrameStatus plus a cheap luma diff, downscaled, JPEG, session-clock
+/// timestamped, with increasing sequence numbers. `follow` moves it to
+/// another display.
 ///
-/// Unchecked because the compiler cannot see it: once the stream runs, its
-/// state changes on `queue` only, and `stopped` has a lock.
+/// Unchecked because the compiler cannot see it: stream state changes on
+/// `queue` only; what other threads read is behind `lock`. Never wait for
+/// `queue` while holding `lock`.
 public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     public let options: CaptureOptions
     let clock: SessionClock
@@ -66,13 +68,21 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// Diagnostics (target window changes, region switches), logged only,
     /// never sent to the brain.
     public var onLog: ((String) -> Void)?
+    /// The stream whose frames are sent (capture queue).
     var stream: SCStream?
+    /// The stream for the display capture moves to. It takes over with its
+    /// first complete frame (capture queue).
+    private var pending: Pending?
     let queue = DispatchQueue(label: "freefall.capture")
     var gate = FrameGate()
     var seq: UInt32 = 0
     var lastSent: Double = -1
     let ci = CIContext(options: [.cacheIntermediates: false])
+    /// What the frames of `stream` show (capture queue): all of `fullDisplay`, or a crop of it.
     var display: DisplayGeometry
+    var fullDisplay: DisplayGeometry
+    /// Replaceable in tests.
+    var displays: () -> [DisplayGeometry] = Displays.all
     public private(set) var framesSeen = 0
     public private(set) var framesSent = 0
 
@@ -104,7 +114,16 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         return content.applications.first { $0.processID == pid }
     }
 
+    /// Start on the display `follow` asked for last, else on the target app's,
+    /// else on `options.displayID`. A failed capturer stays stopped.
     public func start() async throws {
+        do { try await open() } catch {
+            stop()
+            throw error
+        }
+    }
+
+    private func open() async throws {
         var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         // A just-launched app can take a moment to appear in the shareable
         // content. Wait for it; never fall back to the whole display, or the
@@ -128,58 +147,281 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
                 NSLocalizedDescriptionKey: "target app '\(options.targetApp ?? "")' has no capturable window; not capturing anything else",
             ])
         }
-        // With a target app, capture the display that holds its first
-        // on-screen window (it may live on a secondary display).
-        var displayID = options.displayID
-        if let app = targetApp, let w = content.windows.first(where: {
-            $0.owningApplication?.processID == app.processID && $0.isOnScreen && $0.windowLayer == 0
-        }), let d = content.displays.first(where: { $0.frame.contains(CGPoint(x: w.frame.midX, y: w.frame.midY)) }) {
-            displayID = d.displayID
-        }
-        guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
-            throw NSError(domain: "Freefall", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
-        }
-        fullDisplay = Displays.geometry(for: scDisplay.displayID)
-        display = fullDisplay
-        let me = ProcessInfo.processInfo.processIdentifier
-        let filter: SCContentFilter
-        switch plan {
-        case .targetApp:
+        var home: CGDirectDisplayID?
+        if let app = targetApp {
             // Bind to this process instance (pid + start time) for the whole
             // capture; a later owner of the same pid is never captured.
-            guard let app = targetApp, app.processID != me || options.includeOwnWindows,
-                  let id = ProcessIdentity.of(app.processID) else { throw Self.stoppedError }
-            filter = SCContentFilter(display: scDisplay, including: [app], exceptingWindows: [])
+            guard let id = ProcessIdentity.of(app.processID) else { throw Self.stoppedError }
             bound = id
-            // Crop only here, to the process matched and bound above.
-            if options.cropToTarget {
-                targetPID = id.pid
-                if let r = Self.appRegion(pid: id.pid, in: fullDisplay) { display = r }
-                onLog?("capture region \(Self.describe(display)); windows: \(Self.regionWindows(pid: id.pid))")
-            }
-        case .display:
-            // Whole display: only reachable without a target app.
-            guard options.targetApp == nil else { throw Self.stoppedError }
-            if options.includeOwnWindows {
-                filter = SCContentFilter(display: scDisplay, excludingWindows: [])
-            } else {
-                // By app as well as by `sharingType`: macOS 26 and later can
-                // capture windows that set only the latter.
-                let own = content.applications.filter { $0.processID == me }
-                filter = SCContentFilter(display: scDisplay, excludingApplications: own, exceptingWindows: [])
-                // Without a window yet we are not listed; exclude us once we have one.
-                ownAppPending = own.isEmpty
-            }
-        case .refuse:
-            throw Self.stoppedError  // handled above; never capture on refuse
+            home = Displays.frontWindow(of: id.pid).flatMap { DisplayPicker.owner(of: $0, displays: displays()) }?.id
         }
-        let s = SCStream(filter: filter, configuration: configuration(for: display), delegate: self)
-        try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        if stopped { throw Self.stoppedError }
+        let wanted = lock.withLock { switcher.takeStart(fallback: home ?? options.displayID) }
+        guard let scDisplay = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first else {
+            throw Self.failure(1, "no display to capture")
+        }
+        let shown = shown(on: Displays.geometry(for: scDisplay.displayID))
+        let (filter, ownPending) = try filter(for: scDisplay, in: content, app: targetApp)
+        if let pid = bound?.pid, options.cropToTarget {
+            onLog?("capture region \(Self.describe(shown.area)); windows: \(Self.regionWindows(pid: pid))")
+        }
+        let s = try makeStream(filter, shown)
+        // Registered before it starts: its first frame can arrive before
+        // `startCapture` returns.
+        let registered = queue.sync { () -> Bool in
+            guard !stopped else { return false }  // stop() during the startup
+            take(s, shown, ownPending: ownPending)
+            return true
+        }
+        guard registered else { throw Self.stoppedError }
         try await s.startCapture()
+        guard queue.sync(execute: { stream === s }) else {  // stop() raced the asynchronous start
+            try? await s.stopCapture()
+            throw Self.stoppedError
+        }
+        let late = lock.withLock { () -> DisplaySwitch.Action in
+            let action = switcher.started(on: shown.full.id)
+            pendingShown = nil
+            return action
+        }
+        // A display asked for while the first stream started still wins.
+        if case .start(let g) = late, let id = lock.withLock({ switcher.pending }) {
+            let next = self.shown(on: Displays.geometry(for: id))
+            lock.withLock { if switcher.isPending(g) { pendingShown = next } }
+            launch(g, next)
+        }
+    }
+
+    /// What a stream may show on `display`. With a target app that is only the
+    /// app, and without one the whole display minus this app. `ownPending`:
+    /// this app has no window yet and has to be excluded once it has one.
+    private func filter(for display: SCDisplay, in content: SCShareableContent, app: SCRunningApplication?) throws
+        -> (filter: SCContentFilter, ownPending: Bool)
+    {
+        let me = ProcessInfo.processInfo.processIdentifier
+        if options.targetApp != nil {
+            guard let app, app.processID != me || options.includeOwnWindows else { throw Self.stoppedError }
+            return (SCContentFilter(display: display, including: [app], exceptingWindows: []), false)
+        }
+        if options.includeOwnWindows { return (SCContentFilter(display: display, excludingWindows: []), false) }
+        // By app as well as by `sharingType`: macOS 26 and later can
+        // capture windows that set only the latter.
+        let own = content.applications.filter { $0.processID == me }
+        return (SCContentFilter(display: display, excludingApplications: own, exceptingWindows: []), own.isEmpty)
+    }
+
+    private func makeStream(_ filter: SCContentFilter, _ shown: Shown) throws -> SCStream {
+        let s = SCStream(filter: filter, configuration: configuration(for: shown.area, in: shown.full), delegate: self)
+        try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        return s
+    }
+
+    /// Frames of `s` are the ones sent from now on (capture queue).
+    private func take(_ s: SCStream, _ shown: Shown, ownPending: Bool) {
         stream = s
+        fullDisplay = shown.full
+        display = shown.area
+        lock.withLock { currentShown = shown }
+        ownAppPending = ownPending
+        gate.reset()
+        lastSent = -1
+        regionPending = false
+        regionSince = 0
+        stray = StrayCheck()
         lastRegionCheck = clock.now()
-        if stopped { stop() }  // stop() raced the asynchronous start
+    }
+
+    // MARK: - Moving to another display
+
+    /// A display and the part of it the frames show.
+    private struct Shown: Equatable, Sendable {
+        var full: DisplayGeometry
+        var area: DisplayGeometry
+    }
+
+    private struct Pending {
+        var generation: Int
+        var stream: SCStream
+        var shown: Shown
+        var ownPending: Bool
+    }
+
+    /// Longest wait for the first frame of another display, seconds.
+    static let switchTimeout = 1.0
+
+    private let lock = NSLock()
+    private var switcher = DisplaySwitch()
+    private var currentShown: Shown?
+    private var pendingShown: Shown?
+    private var _bound: ProcessIdentity?
+
+    /// The target process instance this capture is bound to (nil without a target app).
+    var bound: ProcessIdentity? {
+        get { lock.withLock { _bound } }
+        set { lock.withLock { _bound = newValue } }
+    }
+
+    /// Set once by stop() (or when the bound process goes away); no frame is
+    /// emitted afterwards.
+    var stopped: Bool { lock.withLock { switcher.isStopped } }
+
+    /// Read only while holding `lock`.
+    private var upcoming: Shown? { switcher.isStopped ? nil : pendingShown ?? currentShown }
+
+    /// The display capture shows or is moving to. Nil while none is known.
+    public var captured: DisplayGeometry? { lock.withLock { upcoming?.full } }
+
+    /// The mapping the next frames will have: that of the display capture is
+    /// moving to, else the current one.
+    public var expectedMapping: Mapping? {
+        lock.withLock { upcoming }.map { Displays.mapping(for: $0.area, maxEdge: options.maxEdge) }
+    }
+
+    /// Show display `id` from now on. The current display keeps coming until
+    /// the new one has a complete frame, and stays when it never gets one.
+    /// `force` starts over on a display whose geometry changed. False when
+    /// there is no such display.
+    @discardableResult
+    public func follow(_ id: CGDirectDisplayID, force: Bool = false) -> Bool {
+        guard let full = displays().first(where: { $0.id == id }) else {
+            onLog?("capture: display \(id) is not active")
+            return false
+        }
+        let next = shown(on: full)
+        let action = lock.withLock { () -> DisplaySwitch.Action in
+            let action = switcher.request(id, force: force)
+            switch action {
+            case .start: pendingShown = next
+            case .cancel: pendingShown = nil
+            // Before the first stream the target app's crop is not known yet.
+            case .none: if switcher.isStarting, options.targetApp == nil { pendingShown = next }
+            }
+            return action
+        }
+        switch action {
+        case .none: break
+        case .cancel: queue.async { self.dropReplacedStream() }
+        case .start(let g): launch(g, next)
+        }
+        return true
+    }
+
+    private func shown(on full: DisplayGeometry) -> Shown {
+        guard options.targetApp != nil, options.cropToTarget, let pid = bound?.pid,
+              let crop = Self.appRegion(pid: pid, in: full) else { return Shown(full: full, area: full) }
+        return Shown(full: full, area: crop)
+    }
+
+    private func launch(_ g: Int, _ next: Shown) {
+        queue.async { self.dropReplacedStream() }
+        queue.asyncAfter(deadline: .now() + Self.switchTimeout) { [weak self] in
+            self?.switchFailed(g, "no frame within \(Int(Self.switchTimeout)) s")
+        }
+        Task { [weak self] in await self?.openPending(g, next) }
+    }
+
+    private func openPending(_ g: Int, _ next: Shown) async {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            guard isPending(g) else { return }
+            // Exactly this display. Another one would come with a wrong mapping.
+            guard let d = content.displays.first(where: { $0.displayID == next.full.id }) else {
+                throw Self.failure(1, "display \(next.full.id) cannot be captured")
+            }
+            var app: SCRunningApplication?
+            if options.targetApp != nil {
+                guard let id = bound, boundAlive(id) else { return }
+                app = Self.capturableApp(pid: id.pid, in: content)
+                guard app != nil else { throw Self.failure(2, "the target app has no window on screen") }
+            }
+            let (filter, ownPending) = try filter(for: d, in: content, app: app)
+            let s = try makeStream(filter, next)
+            let registered = queue.sync { () -> Bool in
+                guard isPending(g) else { return false }
+                if let old = pending { Self.halt(old.stream) }
+                pending = Pending(generation: g, stream: s, shown: next, ownPending: ownPending)
+                return true
+            }
+            guard registered else { return }
+            try await s.startCapture()
+            // Replaced or stopped meanwhile: stopping a stream that was still
+            // starting may not have worked.
+            if queue.sync(execute: { s !== stream && s !== pending?.stream }) { try? await s.stopCapture() }
+        } catch {
+            switchFailed(g, error.localizedDescription)
+        }
+    }
+
+    private func isPending(_ g: Int) -> Bool { lock.withLock { switcher.isPending(g) } }
+
+    /// `p` delivered a complete frame: it is the stream now (capture queue).
+    private func commit(_ p: Pending) -> Bool {
+        let current = lock.withLock { () -> Bool in
+            guard switcher.commit(p.generation) else { return false }
+            pendingShown = nil
+            return true
+        }
+        pending = nil
+        guard current else {
+            Self.halt(p.stream)
+            return false
+        }
+        let old = stream
+        take(p.stream, p.shown, ownPending: p.ownPending)
+        if let old { Self.halt(old) }
+        onLog?("capture moved to display \(p.shown.full.id), \(Self.describe(p.shown.area))")
+        return true
+    }
+
+    private func switchFailed(_ g: Int, _ why: String) {
+        queue.async {
+            let wanted = self.lock.withLock { () -> Bool in
+                guard self.switcher.fail(g) else { return false }
+                self.pendingShown = nil
+                return true
+            }
+            guard wanted else { return }
+            self.dropReplacedStream()
+            self.onLog?("capture: moving to another display failed: \(why)")
+            if self.stream == nil { self.scheduleRestart(why) }
+        }
+    }
+
+    /// Stop the pending stream unless it is still wanted (capture queue).
+    private func dropReplacedStream() {
+        guard let p = pending, !isPending(p.generation) else { return }
+        pending = nil
+        Self.halt(p.stream)
+    }
+
+    private static func halt(_ s: SCStream) {
+        Task { try? await s.stopCapture() }
+    }
+
+    // MARK: - Recovery
+
+    static let maxRestarts = 5
+    static let restartDelay = 0.5
+    /// Restarts since the last complete frame (capture queue).
+    private var restarts = 0
+
+    /// The stream died: start again, on a display that is there (capture queue).
+    private func scheduleRestart(_ why: String) {
+        guard !stopped else { return }
+        guard restarts < Self.maxRestarts else {
+            onError?("capture stopped: \(why)")
+            return
+        }
+        restarts += 1
+        queue.asyncAfter(deadline: .now() + Self.restartDelay) { [weak self] in
+            guard let self, !self.stopped, self.stream == nil, self.lock.withLock({ self.switcher.pending }) == nil else { return }
+            if !self.follow(self.restartDisplay()) { self.scheduleRestart(why) }
+        }
+    }
+
+    private func restartDisplay() -> CGDirectDisplayID {
+        if options.targetApp != nil { return Displays.target(for: bound?.pid).id }
+        if displays().contains(where: { $0.id == fullDisplay.id }) { return fullDisplay.id }
+        return Displays.target(for: Apps.lastNonSelfFrontmostApp?.pid).id
     }
 
     /// Whole-display capture started before this app had any window, so the
@@ -195,6 +437,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         guard windows.contains(where: { ($0[kCGWindowOwnerPID as String] as? pid_t) == me }) else { return }
         ownAppPending = false
         let id = fullDisplay.id
+        let updated = ObjectIdentifier(s)
         Task { [weak self] in
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -203,33 +446,26 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
                 try await s.updateContentFilter(SCContentFilter(display: d, excludingApplications: own, exceptingWindows: []))
             } catch {
                 guard let self else { return }
-                self.queue.async { self.ownAppPending = true }  // try again in a second
+                self.queue.async { if self.stream.map(ObjectIdentifier.init) == updated { self.ownAppPending = true } }  // try again in a second
             }
         }
     }
 
-    static let stoppedError = NSError(domain: "Freefall", code: 3, userInfo: [NSLocalizedDescriptionKey: "capture stopped"])
-
-    /// Set once by stop() (or when the bound process goes away); no frame is
-    /// emitted afterwards.
-    private let stopLock = NSLock()
-    private var _stopped = false
-    var stopped: Bool {
-        stopLock.lock(); defer { stopLock.unlock() }
-        return _stopped
+    private static func failure(_ code: Int, _ text: String) -> NSError {
+        NSError(domain: "Freefall", code: code, userInfo: [NSLocalizedDescriptionKey: text])
     }
 
-    var fullDisplay: DisplayGeometry
-    var targetPID: pid_t?
+    static let stoppedError = failure(3, "capture stopped")
+
     var lastRegionCheck: Double = 0
 
-    func configuration(for area: DisplayGeometry) -> SCStreamConfiguration {
+    func configuration(for area: DisplayGeometry, in full: DisplayGeometry) -> SCStreamConfiguration {
         let cfg = SCStreamConfiguration()
         let (w, h) = Mapping.frameSize(widthPt: area.widthPt, heightPt: area.heightPt, scale: area.scale, maxEdge: options.maxEdge)
         cfg.width = w
         cfg.height = h
-        if area != fullDisplay {
-            cfg.sourceRect = CGRect(x: area.x - fullDisplay.x, y: area.y - fullDisplay.y, width: area.widthPt, height: area.heightPt)
+        if area != full {
+            cfg.sourceRect = CGRect(x: area.x - full.x, y: area.y - full.y, width: area.widthPt, height: area.heightPt)
         }
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, options.maxFPS.rounded())))
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
@@ -250,10 +486,12 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         CaptureSource.cropRegion(windows: windowBounds(pid: pid), display: display, pad: pad)
     }
 
-    /// Follow the target app's windows (moved, resized, a dialog opened).
-    /// Runs on the capture queue at most once a second.
+    private var stray = StrayCheck()
+
+    /// Follow the target app's windows (moved, resized, a dialog opened,
+    /// dragged to another display). Runs on the capture queue at most once a second.
     func refreshRegionIfDue() {
-        guard let pid = targetPID, let s = stream, !regionPending, clock.now() - lastRegionCheck >= 1 else { return }
+        guard options.targetApp != nil, let pid = bound?.pid, let s = stream, !regionPending, clock.now() - lastRegionCheck >= 1 else { return }
         lastRegionCheck = clock.now()
         if let onLog {
             // Diagnostics: every change in the process's windows (any layer,
@@ -264,6 +502,13 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
                 onLog("capture windows: \(wins)")
             }
         }
+        let home = Displays.frontWindow(of: pid).flatMap { DisplayPicker.owner(of: $0, displays: displays()) }
+        if let id = stray.feed(home: home?.id, shown: fullDisplay.id) {
+            onLog?("capture: the target window is on display \(id) now")
+            follow(id)
+            return
+        }
+        guard options.cropToTarget else { return }
         // No window to crop to (closed, minimised, screen locked): keep the
         // current crop instead of widening to the whole display. The mask
         // drops frames that show no window anyway.
@@ -273,12 +518,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         // only frames captured after the switch (and of the new size) are
         // used, so no frame is masked or mapped with the other geometry.
         regionPending = true
-        s.updateConfiguration(configuration(for: next)) { [weak self] error in
+        s.updateConfiguration(configuration(for: next, in: fullDisplay)) { [weak self] error in
             guard let self else { return }
             let applied = mach_absolute_time()
             self.queue.async {
+                guard self.stream === s else { return }  // moved to another display meanwhile
                 if error == nil {
                     self.display = next
+                    self.lock.withLock { self.currentShown?.area = next }
                     self.regionSince = applied
                     self.gate.reset()
                 }
@@ -318,41 +565,73 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
     func geometry(of pb: CVPixelBuffer, displayTime: UInt64?) -> DisplayGeometry? {
         if regionPending { return nil }
         if let t = displayTime, t < regionSince { return nil }
-        let (w, h) = Mapping.frameSize(widthPt: display.widthPt, heightPt: display.heightPt, scale: display.scale, maxEdge: options.maxEdge)
-        guard CVPixelBufferGetWidth(pb) == w, CVPixelBufferGetHeight(pb) == h else { return nil }
+        guard Self.size(of: display, maxEdge: options.maxEdge) == (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb)) else { return nil }
         return display
     }
 
-    public func stop() {
-        stopLock.lock()
-        _stopped = true
-        stopLock.unlock()
-        let s = stream
-        stream = nil
-        Task { try? await s?.stopCapture() }
+    private static func size(of area: DisplayGeometry, maxEdge: Int) -> (Int, Int) {
+        Mapping.frameSize(widthPt: area.widthPt, heightPt: area.heightPt, scale: area.scale, maxEdge: maxEdge)
     }
 
-    /// The target process instance this capture is bound to (nil without a target app).
-    var bound: ProcessIdentity?
+    public func stop() {
+        lock.withLock {
+            switcher.stop()
+            currentShown = nil
+            pendingShown = nil
+        }
+        queue.async {
+            for s in [self.stream, self.pending?.stream] { s.map(Self.halt) }
+            self.stream = nil
+            self.pending = nil
+        }
+    }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        onError?("capture stopped: \(error.localizedDescription)")
+        let why = error.localizedDescription
+        let byUser = (error as? SCStreamError)?.code == .userStopped
+        queue.async {
+            let isPending = stream === self.pending?.stream
+            guard isPending || stream === self.stream, !self.stopped else { return }
+            if byUser {  // "Stop sharing" in the menu bar is final
+                self.stop()
+                self.onError?("capture stopped: \(why)")
+                return
+            }
+            if isPending, let p = self.pending { return self.switchFailed(p.generation, why) }
+            self.stream = nil
+            self.lock.withLock { self.switcher.lost() }
+            self.onLog?("capture interrupted: \(why)")
+            // A move to another display that is under way replaces it anyway.
+            if self.lock.withLock({ self.switcher.pending }) == nil { self.scheduleRestart(why) }
+        }
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sb.isValid, let pb = sb.imageBuffer else { return }
+        guard type == .screen, sb.isValid else { return }
+        let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
+        let status = (info?[.status] as? Int).flatMap(SCFrameStatus.init)
+        if let p = pending, stream === p.stream {
+            guard status == .complete, let pb = sb.imageBuffer,
+                  Self.size(of: p.shown.area, maxEdge: options.maxEdge) == (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb)),
+                  commit(p) else { return }
+        } else if stream !== self.stream {
+            return  // a stream that was replaced
+        }
+        // Before the image is needed: a still display sends idle samples
+        // without one, and a target window dragged away leaves a still display.
         refreshRegionIfDue()
         excludeOwnAppIfDue()
-        let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
+        guard let pb = sb.imageBuffer else { return }
         // This frame's own geometry: masking and mapping never use another config's.
         guard let area = geometry(of: pb, displayTime: (info?[.displayTime] as? NSNumber)?.uint64Value) else { return }
         // Only complete frames carry new pixels; idle/blank/suspended do not.
-        if let raw = info?[.status] as? Int, let status = SCFrameStatus(rawValue: raw), status != .complete {
+        if let status, status != .complete {
             if status != .idle { return }
             heartbeatIfDue(pb, area: area)
             return
         }
         framesSeen += 1
+        restarts = 0
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         let grid = CVPixelBufferGetBaseAddress(pb).map {

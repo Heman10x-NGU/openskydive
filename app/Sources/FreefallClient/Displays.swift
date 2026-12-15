@@ -26,6 +26,31 @@ public enum Displays {
 
     public static func containing(_ p: CGPoint) -> DisplayGeometry? { all().first { $0.contains(p.x, p.y) } }
 
+    /// On-screen windows of every app, front to back.
+    static func windows() -> [DisplayPicker.Window] {
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return info.compactMap { w in
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, let layer = w[kCGWindowLayer as String] as? Int,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: b as CFDictionary)
+            else { return nil }
+            return .init(pid: pid, layer: layer, alpha: w[kCGWindowAlpha as String] as? Double ?? 1, frame: frame)
+        }
+    }
+
+    /// The frontmost normal window of `pid` on screen now. Asks the window
+    /// server, not the app, so a hung app cannot block the main thread.
+    public static func frontWindow(of pid: pid_t) -> CGRect? {
+        DisplayPicker.frontWindow(pid: pid, windows: windows())?.frame
+    }
+
+    /// The display to look at for `pid`: the one of its front window, else the
+    /// one under the pointer, else the main one.
+    public static func target(for pid: pid_t?) -> DisplayGeometry { target(window: pid.flatMap(frontWindow), displays: all()) }
+
+    static func target(window: CGRect?, displays: [DisplayGeometry]) -> DisplayGeometry {
+        DisplayPicker.target(window: window, pointer: pointer, displays: displays) ?? main
+    }
+
     /// Mapping for a frame of the given display, with the default long-edge cap.
     public static func mapping(for d: DisplayGeometry, maxEdge: Int = 1280) -> Mapping {
         let (w, h) = Mapping.frameSize(widthPt: d.widthPt, heightPt: d.heightPt, scale: d.scale, maxEdge: maxEdge)

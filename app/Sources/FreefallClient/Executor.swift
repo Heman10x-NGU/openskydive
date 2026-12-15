@@ -84,6 +84,16 @@ public final class Executor {
     var screens: () -> [ScreenArea] = ScreenArea.current
     var installedApps: () -> [AppCatalog.Entry] = { AppCatalog.installed() }
     var launchApp: (URL) -> Result<pid_t, AppCatalog.LaunchError> = AppCatalog.launch
+    var isRunning: (URL) -> Bool = AppCatalog.isRunning
+    var displays: () -> [DisplayGeometry] = Displays.all
+    var frontWindow: (pid_t) -> CGRect? = Displays.frontWindow(of:)
+    /// The app whose window is on top at a point, OpenSkydive left out.
+    lazy var windowOwner: (CGPoint) -> pid_t? = { [ownPID] in Apps.pidAt($0, excluding: [ownPID]) }
+    /// Bring back a minimized window of the app; does nothing when none is.
+    var unminimize: (pid_t) -> Void = Executor.restoreMinimizedWindow
+    /// The clock `open_app` waits with.
+    var uptime: () -> Double = { ProcessInfo.processInfo.systemUptime }
+    var pause: (Double) -> Void = { usleep(useconds_t($0 * 1_000_000)) }
     /// Our own pid, never targeted.
     let ownPID = ProcessInfo.processInfo.processIdentifier
     /// Where the last pid-targeted command went (keyboard follows the last click).

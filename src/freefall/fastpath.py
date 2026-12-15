@@ -156,7 +156,9 @@ def _press_cmd(keys: list[str], *, app: str = "") -> Command:
 
 
 def _scroll_cmd(x: int, y: int, dy: int, *, app: str = "") -> Command:
-    return Command("scroll", {"x": x, "y": y, "dx": 0, "dy": dy}, raw=f"scroll {x} {y} 0 {dy}", app=app)
+    return Command(
+        "scroll", {"x": x, "y": y, "dx": 0, "dy": dy}, raw=f"scroll {x} {y} 0 {dy}", app=app, anchor="window"
+    )
 
 
 class FastPath:

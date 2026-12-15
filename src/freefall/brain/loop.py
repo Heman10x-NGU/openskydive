@@ -417,6 +417,8 @@ class Brain:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
+        # Older frames of another display would mix two screens in one turn.
+        frames = [f for f in frames if f.meta.get("display") == frame.meta.get("display")]
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects

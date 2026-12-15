@@ -73,6 +73,11 @@ public final class ClientSession {
     var history: FrameHistory
     var frames: [UInt32: Mapping] = [:]
     var latest: Mapping?
+    /// Number of the last frame sent. One counter for the whole session: a new
+    /// capturer must not start over, or the brain drops its frames as old.
+    private var frameSeq: UInt32 = 0
+    /// The label the brain set last: whether a task runs.
+    private var label: String?
     private let simulation = Executor(mode: .dryRun)
     private var generation = UUID()
 
@@ -156,6 +161,7 @@ public final class ClientSession {
         halt(nack: nil)
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
+        stopWatchingDisplays()
         capturing = true  // no more retries
         capturer?.stop()
         executor.latestFrame.clear()
@@ -218,6 +224,98 @@ public final class ClientSession {
             }
         }
         watchTargetApp()
+        watchDisplays()
+    }
+
+    // MARK: - Which display to capture
+
+    private var displayObservers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+    private var activation: DispatchWorkItem?
+    /// Switching through apps with Cmd-Tab must not start a stream for each.
+    static let activationDelay = 0.3
+
+    /// Capture the display `pid` has its front window on (main thread). With a
+    /// target app only that app's window counts, whatever `pid` is.
+    @discardableResult
+    func followDisplay(of pid: pid_t?) -> CGDirectDisplayID {
+        guard config.targetApp != nil else {
+            let id = Displays.target(window: pid.flatMap(executor.frontWindow), displays: executor.displays()).id
+            capturer?.follow(id)
+            return id
+        }
+        let home = capturer?.bound.flatMap { executor.frontWindow($0.pid) }
+            .flatMap { DisplayPicker.owner(of: $0, displays: executor.displays()) }
+        // No window to follow: what is captured now stays.
+        guard let home else { return capturer?.captured?.id ?? Displays.main.id }
+        capturer?.follow(home.id)
+        return home.id
+    }
+
+    /// The display the brain should expect frames of; nil without capture.
+    var captureDisplay: UInt32? { capturing ? capturer?.captured?.id : nil }
+
+    /// What new screen coordinates belong to: the display capture is moving to, else the newest frame.
+    var expectedMapping: Mapping? { capturer?.expectedMapping ?? latest }
+
+    /// `open_app` and `tile` report where their window is now.
+    func followResult(_ command: Command, _ out: ExecOutcome) {
+        guard out.ok else { return }
+        switch command {
+        case .openApp, .tile:
+            if config.targetApp != nil {
+                followDisplay(of: nil)
+            } else if let id = out.observed["display"].flatMap(UInt32.init) {
+                capturer?.follow(id)
+            }
+        default: break
+        }
+    }
+
+    /// While a task runs in Background the user works elsewhere, and the
+    /// planner keeps its display.
+    static func followsActivation(mode: InputMode, label: String?) -> Bool {
+        mode == .drive || label == nil || label == AgentLabel.listening.rawValue || label == AgentLabel.paused.rawValue
+    }
+
+    private func watchDisplays() {
+        guard displayObservers.isEmpty else { return }
+        func watch(_ center: NotificationCenter, _ name: Notification.Name, _ body: @escaping (Notification) -> Void) {
+            displayObservers.append((center, center.addObserver(forName: name, object: nil, queue: .main, using: body)))
+        }
+        watch(.default, NSApplication.didChangeScreenParametersNotification) { [weak self] _ in self?.screensChanged() }
+        guard config.targetApp == nil else { return }
+        watch(NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification) { [weak self] n in
+            guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            self?.activated(app.processIdentifier)
+        }
+    }
+
+    private func stopWatchingDisplays() {
+        displayObservers.forEach { $0.center.removeObserver($0.token) }
+        displayObservers.removeAll()
+        activation?.cancel()
+    }
+
+    func activated(_ pid: pid_t) {
+        guard pid != executor.ownPID else { return }
+        activation?.cancel()
+        let follow = DispatchWorkItem { [weak self] in
+            guard let self, Self.followsActivation(mode: self.config.mode, label: self.label) else { return }
+            self.followDisplay(of: pid)
+        }
+        activation = follow
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.activationDelay, execute: follow)
+    }
+
+    /// The captured display was unplugged, mirrored, moved or resized.
+    func screensChanged() {
+        guard let capturer, let shown = capturer.captured else { return }
+        let displays = executor.displays()
+        guard !displays.contains(shown) else { return }
+        let pid = config.targetApp != nil ? capturer.bound?.pid : utteranceApp()?.pid
+        let id = Displays.target(window: pid.flatMap(executor.frontWindow), displays: displays).id
+        events.log("displays changed, capturing display \(id)")
+        capturer.follow(id, force: true)
     }
 
     /// False when target-app capture refused (app not on screen yet) or the
@@ -268,14 +366,24 @@ public final class ClientSession {
 
     func sendText(_ text: String, app: BoundApp?) {
         // What is left of the last request must not land in `app`.
-        if busy { bargeIn(app: app) } else { executor.bind(to: app?.pid) }
+        if busy {
+            bargeIn(app: app)
+        } else {
+            executor.bind(to: app?.pid)
+            followDisplay(of: app?.pid)
+        }
         resumeInput()
-        send(EventType.inputTextAppend, Self.textPayload(text, app: app))
+        send(EventType.inputTextAppend, Self.textPayload(text, app: app, display: captureDisplay))
     }
 
-    static func textPayload(_ text: String, app: BoundApp?) -> JSONValue {
-        guard let app else { return ["text": .string(text)] }
-        return ["text": .string(text), "app_name": .string(app.name), "app_pid": .number(Double(app.pid))]
+    static func textPayload(_ text: String, app: BoundApp?, display: UInt32? = nil) -> JSONValue {
+        var o: [String: JSONValue] = ["text": .string(text)]
+        if let app {
+            o["app_name"] = .string(app.name)
+            o["app_pid"] = .number(Double(app.pid))
+        }
+        if let display { o["display"] = .number(Double(display)) }
+        return .object(o)
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
@@ -304,7 +412,7 @@ public final class ClientSession {
         // process the capture is bound to); the query's own `app` is ignored.
         let target = config.targetApp ?? q.app
         let bound = config.targetApp != nil ? capturer?.bound : nil
-        let mapping = latest
+        let mapping = expectedMapping
         let t0 = Date()
         axWork.async { [weak self] in
             let app = AXSearch.app(target: target, bound: bound)
@@ -313,22 +421,35 @@ public final class ClientSession {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.send(EventType.axResult, AXResult(queryID: q.query_id, app: snap.app, elements: snap.elements, windows: wins,
-                                                          frame: mapping.map { [$0.shotW, $0.shotH] }, truncated: snap.truncated))
+                                                          frame: mapping.map { [$0.shotW, $0.shotH] }, truncated: snap.truncated,
+                                                          display: mapping?.display.id))
                 self.events.axQuery(q, snap.elements.count, Date().timeIntervalSince(t0) * 1000)
             }
         }
     }
 
-    func sendFrame(_ f: CapturedFrame) {
+    func sendFrame(_ captured: CapturedFrame) {
         guard connection.isOpen else { return }
+        let f = numbered(captured)
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
+        remember(f)
+        events.frame(f)
+    }
+
+    func numbered(_ captured: CapturedFrame) -> CapturedFrame {
+        frameSeq &+= 1
+        var f = captured
+        f.seq = frameSeq
+        return f
+    }
+
+    func remember(_ f: CapturedFrame) {
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping
         if let image = f.image { executor.latestFrame.set(image, mapping: f.mapping) }
-        events.frame(f)
     }
 
     /// The frontmost app name the brain may see (it goes into the planner's
@@ -375,6 +496,7 @@ public final class ClientSession {
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
                 if l.label == "Paused" || l.label == "Listening" { halt(nack: nil) }
+                label = l.label
                 overlay?.model.setLabel(l.label, detail: l.detail)
                 events.label(l)
             }
@@ -470,12 +592,13 @@ public final class ClientSession {
     static func taught(_ i: InkDraw, kind: String?) -> InkDraw {
         let shape = kind == "box" || kind == "label" ? kind! : i.shape
         guard shape == "box" || shape == "label" else { return i }
-        return InkDraw(shape: shape, params: i.params, ttlMs: calloutMs, text: i.text)
+        return InkDraw(shape: shape, params: i.params, ttlMs: calloutMs, text: i.text, frameSeq: i.frame_seq)
     }
 
     func ink(_ i: InkDraw, mapping: Mapping? = nil) {
         if i.shape == "clear" { overlay?.model.clearCallouts() }
-        guard i.shape != "clear", let o = overlay, let m = mapping ?? latest else { return }
+        // Pixels of the frame the model saw, which may show another display than the newest one.
+        guard i.shape != "clear", let o = overlay, let m = mapping ?? i.frame_seq.flatMap({ frames[$0] }) ?? latest else { return }
         let x = i.params["x"]?.double ?? 0, y = i.params["y"]?.double ?? 0
         let w = i.shape == "label" ? 0 : i.params["w"]?.double ?? i.params["r"].map { ($0.double ?? 10) * 2 } ?? 40
         let h = i.shape == "label" ? 0 : i.params["h"]?.double ?? w
@@ -497,17 +620,31 @@ public final class ClientSession {
             return
         }
         let ticket = generation
-        let mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
+        var mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
         let parsed = CommandParser.parse(cmd.line, width: mapping?.shotW, height: mapping?.shotH)
-        guard let p = parsed, let command = p.command else {
+        guard let p = parsed, var command = p.command else {
             var reason = "unparsed"
             if case .rejected(let r)? = parsed?.result { reason = r }
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
             return
         }
-        if let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
-            finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
-            return
+        let callout = Self.callout(command)
+        if cmd.anchor == "window", case .scroll(_, _, let dx, let dy) = command {
+            // Aimed now, at the window itself: the frame the line was written
+            // for may show another display, and a playing video makes every
+            // frame look stale. Without a window the line's own point stands.
+            if let at = executor.scrollTarget(maxEdge: config.capture.maxEdge) {
+                command = .scroll(x: at.x, y: at.y, dx: dx, dy: dy)
+                mapping = at.mapping
+            }
+        } else if let pt = command.point {
+            // A callout is drawn on the display it was meant for; anything
+            // else must not act on a display that is no longer watched.
+            let elsewhere = callout == nil && mapping?.display.id != latest?.display.id
+            if elsewhere || history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+                finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                return
+            }
         }
         // Never block the serial input queue (and therefore Stop) on a wait.
         if case .wait(let ms) = command {
@@ -517,18 +654,19 @@ public final class ClientSession {
             }
             return
         }
-        if let callout = Self.callout(command) {
+        if let callout {
             ink(callout, mapping: mapping)
             finish(cmd, ExecOutcome(ok: true, via: overlay == nil ? "noop" : "overlay", postedAt: clock.now()))
             return
         }
         // A halt() from here on bumps the epoch, and the command does nothing.
         let epoch = backend.epoch
-        work.async { [weak self] in
+        work.async { [weak self, command, mapping] in
             let out = backend.execute(command, mapping: mapping, epoch: epoch)
             DispatchQueue.main.async {
                 guard let self, self.generation == ticket else { return }
                 self.overlay?.model.finished(command, out)
+                self.followResult(command, out)  // before the brain hears about it and waits for that display
                 self.finish(cmd, out)
             }
         }

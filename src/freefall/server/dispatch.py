@@ -13,6 +13,20 @@ from ..safety.gate import SafetyGate, Verdict, is_sensitive_app
 
 
 APP_NOT_INSTALLED = "app_not_installed"  # the client's error for an unknown app name
+NO_WINDOW = (
+    '"{app}" is open but shows no window on any screen. It may be on another Space. '
+    "Do not run open_app for it again: try press cmd+n, or tell the user with say."
+)
+
+
+def display_id(value) -> int | None:
+    """`value` as a display id from the client, or None for anything else."""
+    return value if type(value) is int and 0 <= value <= 0xFFFFFFFF else None
+
+
+def same_display(a: int | None, b: int | None) -> bool:
+    """An unknown display matches any: old clients do not send one."""
+    return a is None or b is None or a == b
 
 
 def target(cmd, frame):
@@ -28,13 +42,13 @@ def target(cmd, frame):
 
 def stale(cmd, frame, latest, now):
     point = target(cmd, frame)
-    if not point or latest is frame or now - frame.t <= 1.5:
+    if not point or latest is frame:
         return False
-    if (frame.width, frame.height, frame.meta.get("display")) != (
-        latest.width,
-        latest.height,
-        latest.meta.get("display"),
-    ):
+    if frame.meta.get("display") != latest.meta.get("display"):
+        return True  # the point belongs to a screen that is no longer captured
+    if now - frame.t <= 1.5:
+        return False
+    if (frame.width, frame.height) != (latest.width, latest.height):
         return True
     if frame.jpeg == latest.jpeg:
         return False
@@ -64,16 +78,19 @@ class WireGate(SafetyGate):
 
         self.held = session.held
 
-    def _enrich_context(self, cmd):
+    def _enrich_context(self, cmd, frame=None):
         """Say what a planner command acts on before the safety checks: the app
         for every verb, plus the cached AX label and role for a click."""
-        self._label_from_ax(cmd)
+        self._label_from_ax(cmd, frame)
         if not cmd.app:
             cmd.app = self.s.current_app()
 
-    def _label_from_ax(self, cmd):
+    def _label_from_ax(self, cmd, frame=None):
         if cmd.verb not in {"click", "double"} or cmd.target_label:
             return
+        frame = frame or self.s.ring.newest()
+        if frame is not None and not same_display(self.s.last_ax_display, frame.meta.get("display")):
+            return  # those controls are on another display than this point
         x, y = cmd.args.get("x"), cmd.args.get("y")
         if x is None or y is None:
             return
@@ -103,7 +120,7 @@ class WireGate(SafetyGate):
             cmd.target_label, cmd.role = best
 
     async def assess(self, cmd, frame=None, context=""):
-        self._enrich_context(cmd)
+        self._enrich_context(cmd, frame)
         return await super().assess(cmd, frame, context)
 
     async def ask(self, cmd, verdict):
@@ -170,9 +187,12 @@ class WireSink(Executor):
         self.s = session
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
+        self.observed = {}  # what the client reported for the last command; values are strings
 
     async def execute(self, cmd, frame):
         s = self.s
+        self.observed = {}
+        ink = {} if frame is None else {"frame_seq": frame.seq}
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
         if cmd.verb == "say":
@@ -185,6 +205,7 @@ class WireSink(Executor):
                 params={k: cmd.args[k] for k in ("x", "y", "w", "h")},
                 color="#4285ff",
                 ttl_ms=2500,
+                **ink,
             )
             if cmd.args.get("text"):
                 payload["text"] = cmd.args["text"]
@@ -200,6 +221,7 @@ class WireSink(Executor):
                 text=cmd.args["text"],
                 color="#4285ff",
                 ttl_ms=2500,
+                **ink,
             )
             return ExecResult(cmd, posted_t=s.clock.now())
         if cmd.verb in ("task", "note"):
@@ -207,11 +229,12 @@ class WireSink(Executor):
         if s.local:
             return await super().execute(cmd, frame)
         s.validate_mode(s.mode)
-        if frame is not None and stale(cmd, frame, s.ring.newest(), s.clock.now()):
+        # An anchored scroll has no point of its own: the client finds the window.
+        if frame is not None and not cmd.anchor and stale(cmd, frame, s.ring.newest(), s.clock.now()):
             return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit(
-                "ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200
+                "ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200, **ink
             )
         seq = frame.seq if frame is not None else 0
         item = dict(
@@ -221,6 +244,8 @@ class WireSink(Executor):
             frame_seq=seq,
             mode=s.mode,
         )
+        if cmd.anchor:
+            item["anchor"] = cmd.anchor
         if getattr(s, "bound_pid", None) is not None:
             item["pid"] = s.bound_pid
         if frame is not None and (point := target(cmd, frame)):
@@ -233,11 +258,23 @@ class WireSink(Executor):
             return ExecResult(
                 cmd, error=(reply or {}).get("error") or "no acknowledgement"
             )
+        posted_t = s.clock.now()
+        if isinstance(reply.get("observed"), dict):
+            self.observed = reply["observed"]
         if cmd.verb == "open_app":
             s.app_opened(cmd.args["app"])
         if cmd.verb in MUTATING:
-            s.acted.append((s.clock.now(), cmd.verb, cmd.raw))
-        return ExecResult(cmd, posted_t=s.clock.now())
+            s.acted.append((posted_t, cmd.verb, cmd.raw))
+        if cmd.verb in ("open_app", "tile") and (display := self.observed_display()) is not None:
+            s.want(display)
+            await s.on_display()
+        return ExecResult(cmd, posted_t=posted_t)
+
+    def observed_display(self) -> int | None:
+        try:
+            return display_id(int(self.observed.get("display")))
+        except (TypeError, ValueError, OverflowError):
+            return None
 
 
 class SessionBrain(Brain):
@@ -260,7 +297,11 @@ class SessionBrain(Brain):
         timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         error = timing.extra.get("error")
-        if error or timing.extra.get("verdict") == "deny":
+        denied = timing.extra.get("verdict") == "deny"
+        # The values are strings, and "false" is truthy.
+        if cmd.verb == "open_app" and not error and not denied and self.executor.observed.get("window_visible") == "false":
+            self.feedback.append(NO_WINDOW.format(app=cmd.args["app"]))
+        if error or denied:
             self._done_summary = None
             self.interrupt("command rejected")
             if error == "stale_target":
