@@ -102,11 +102,15 @@ public final class ParakeetVoiceEngine: ObservableObject {
     }
     /// Silence that ends an utterance, seconds. The detector works in 256 ms
     /// steps, so the default closes after two silent steps.
-    public var endOfSpeechPause = 0.38
+    public var endOfSpeechPause = defaultEndOfSpeechPause
+    nonisolated public static let defaultEndOfSpeechPause = 0.38
 
     /// Fires as soon as speech is detected, with the app it is about.
     public var onSpeechStarted: ((BoundApp?) -> Void)?
     public var onTranscript: ((String, VoiceContext, AXResult?) -> Void)?
+    /// The words so far, while the user still speaks. For display only: they
+    /// change until `onTranscript` brings the final ones. Nil costs nothing.
+    public var onPartial: ((String) -> Void)?
     /// Loudness 0...1, for the waveform.
     public var onLevel: ((Double) -> Void)?
     public var onError: ((String) -> Void)?
@@ -118,14 +122,21 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// Longest utterance, and shortest one worth transcribing, in samples.
     static let maxSamples = 60 * VoiceAudio.sampleRate
     static let minSamples = VoiceAudio.sampleRate * 3 / 10
+    /// New samples between two partial transcripts (768 ms), and the longest
+    /// utterance that still gets them: each one transcribes it from the start.
+    static let partialStep = 3 * VoiceAudio.chunk
+    static let maxPartialSamples = 15 * VoiceAudio.sampleRate
 
     private enum Input: Sendable { case samples([Float]), released }
 
     private struct Utterance {
+        let id: Int
         var app: BoundApp?
         var focused: Task<FocusedElement, Never>
         var ax: Task<AXResult?, Never>
         var samples: [Float]
+        /// How many of `samples` the last partial transcript had.
+        var partialSamples = 0
     }
 
     private let source: any VoiceAudioSource
@@ -141,6 +152,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
     private var pending: [Float] = []
     private var preRoll: [Float] = []
     private var utterance: Utterance?
+    private var utteranceCount = 0
+    /// The partial transcription in flight; there is never a second one.
+    private var partial: Task<Void, Never>?
     /// Transcriptions run one after another, so transcripts keep their order.
     private var lastTranscription: Task<Void, Never>?
     private var transcribing = 0
@@ -309,6 +323,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         onLevel?(AudioLevel.level(samples))
         if mode == .holdToTalk {
             utterance?.samples += samples
+            transcribePartial()
             return
         }
         pending += samples
@@ -324,6 +339,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
             }
             guard session == mine else { return }  // turned off meanwhile
             handle(event, chunk: chunk)
+            transcribePartial()
             if let u = utterance, u.samples.count >= Self.maxSamples {
                 finishUtterance()
                 await detector.reset()
@@ -345,9 +361,28 @@ public final class ParakeetVoiceEngine: ObservableObject {
         let focused = Task.detached { app.map { focusedElement($0.pid) } ?? .none }
         onSpeechStarted?(app)
         let prefetchAX = prefetchAX
+        utteranceCount += 1
         // Detection lags the first sound, so the chunk before it is kept too.
-        utterance = Utterance(app: app, focused: focused, ax: Task { await prefetchAX?(app) }, samples: preRoll)
+        utterance = Utterance(id: utteranceCount, app: app, focused: focused, ax: Task { await prefetchAX?(app) }, samples: preRoll)
         refreshState()
+    }
+
+    /// Show what was said so far, unless the model is busy or the utterance is
+    /// too long to keep up with. Failures are silent: the final one reports them.
+    private func transcribePartial() {
+        guard onPartial != nil, partial == nil, transcribing == 0, let transcriber = models?.transcriber,
+              let u = utterance, u.samples.count - u.partialSamples >= Self.partialStep,
+              u.samples.count <= Self.maxPartialSamples else { return }
+        utterance?.partialSamples = u.samples.count
+        let (mine, epoch) = (session, cancelEpoch)
+        partial = Task { [weak self] in
+            let text = try? await transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let self else { return }
+            self.partial = nil
+            // The user finished, went on to another sentence or turned it off meanwhile.
+            guard let text, !text.isEmpty, self.utterance?.id == u.id, self.session == mine, self.cancelEpoch == epoch else { return }
+            self.onPartial?(text)
+        }
     }
 
     private func released() {
@@ -360,10 +395,11 @@ public final class ParakeetVoiceEngine: ObservableObject {
         utterance = nil
         defer { refreshState() }
         guard u.samples.count >= Self.minSamples, let transcriber = models?.transcriber else { return u.ax.cancel() }
-        let (previous, epoch) = (lastTranscription, cancelEpoch)
+        let (previous, partial, epoch) = (lastTranscription, partial, cancelEpoch)
         transcribing += 1
         lastTranscription = Task { [weak self] in
             await previous?.value
+            await partial?.value  // no new one starts while `transcribing`
             await self?.transcribe(u, with: transcriber, epoch: epoch)
             self?.transcribing -= 1
             self?.refreshState()

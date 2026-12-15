@@ -12,6 +12,7 @@ import FreefallCore
 //   freefall-client locate --app NAME --id IDENT [--in-app-frame] [--rect]   element center (or x y w h) in frame pixels
 //   freefall-client read --app NAME --id IDENT                        element value or title
 //   freefall-client overlay-demo [--seconds N] [--state all|...]      show the overlay states
+//   freefall-client bench-voice [--runs 5] [--version v2|v3] [--out PATH]   time the on-device voice models
 //   freefall-client doctor                                            permissions and displays
 
 struct Args {
@@ -60,6 +61,7 @@ usage: freefall-client <command> [options]
   locate        print an element's center in frame pixels
   read          print an element's value
   overlay-demo  show the overlay states (companion, bubble, pill, ink)
+  bench-voice   time end-of-speech detection and transcription on this Mac
   doctor        check permissions and displays
 """
 
@@ -112,6 +114,8 @@ case "connect":
     Connect.run(args)
 case "overlay-demo":
     OverlayDemo.run(args)
+case "bench-voice":
+    BenchVoice.run(args)
 case "-h", "--help", "help":
     print(usage)
 default:

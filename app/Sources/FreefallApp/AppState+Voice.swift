@@ -50,6 +50,8 @@ extension AppState {
         voice.onLevel = { [weak self] in self?.overlay.model.setMicLevel($0) }
         voice.onError = { [weak self] in self?.overlay.model.showError($0) }
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
+        // For the eye only: what is sent, kept and acted on is the final transcript.
+        voice.onPartial = { [weak self] in self?.overlay.model.partialTranscript($0) }
         voice.onTranscript = { [weak self] text, context, ax in self?.transcribed(text, context, ax) }
     }
 
@@ -153,6 +155,8 @@ extension AppState {
         if model.micOn != on { model.micOn = on }
         let why = on ? waitingFor : nil
         if model.preparing != why { model.preparing = why }
+        // A sentence can also end without a transcript: no words, an error, or an answer to a question.
+        if voice.state != .hearing, voice.state != .transcribing { model.clearHearing() }
     }
 
     private var waitingFor: String? {

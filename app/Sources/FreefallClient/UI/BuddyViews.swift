@@ -91,6 +91,13 @@ struct PillView: View {
                 label(pill.text)
             }
             .asSwitch("OpenSkydive, listening", toggle: onToggle)
+        case .hearing(let text):
+            HStack(spacing: PillState.Layout.gap) {
+                microphone("mic.fill", Sky.live)
+                label(text, cut: .head).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, PillState.Layout.padding)
+            .asSwitch("OpenSkydive, listening", toggle: onToggle)  // the words change too fast to be read out
         case .heard(let text):
             label(text, cut: .head).padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkydive, heard \(text)", toggle: onToggle)
         case .preparing, .stopped, .control:

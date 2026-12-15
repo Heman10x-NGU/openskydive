@@ -317,7 +317,9 @@ def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
     from freefall.types import DisplayGeometry, Frame
 
     monkeypatch.chdir(tmp_path)
+    # Both, or this test talks to an app that is running on this Mac.
     monkeypatch.setattr("freefall.mcp.socket_path", lambda _: "unused")
+    monkeypatch.setattr("freefall.mcp.active_socket_path", lambda: "unused")
     monkeypatch.setattr(
         "freefall.mcp.load_config", lambda: Config(provider="fake", decider="fake")
     )

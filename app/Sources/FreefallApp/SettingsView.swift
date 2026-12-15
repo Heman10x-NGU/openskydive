@@ -297,8 +297,8 @@ private struct OverlayPane: View {
                 .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
         }
         Card {
-            SettingRow(title: "Safety checks", note: "Decides which steps need your approval.") {
-                SkyMenu("Safety checks", selection: Binding(get: { state.decider }, set: {
+            SettingRow(title: "Decision model", note: "Checks that each step is safe, helps choose what to click, and filters out speech that is not for OpenSkydive.") {
+                SkyMenu("Decision model", selection: Binding(get: { state.decider }, set: {
                     state.decider = $0
                     state.restartBrain()
                 }), options: DecisionModel.allCases.map { ($0, $0.name) })
@@ -314,6 +314,7 @@ private struct OverlayPane: View {
                     .frame(width: 240)
                 }
                 if DecisionModel.serverURL(server) == nil { Warning("Enter an address such as \(DecisionModel.defaultServer)") }
+                DecisionServerRow(state: state)
             }
             if let account = state.decider.keyAccount {
                 KeyField(state: state, account: account, hint: "Without a key, OpenSkydive uses the built-in rules.")
@@ -323,6 +324,53 @@ private struct OverlayPane: View {
                 .buttonStyle(Pressable()).font(Sky.body).foregroundStyle(Sky.live)
         }
         .onAppear { server = state.deciderServer }
+    }
+}
+
+/// Whether the local decision server runs, and how to start it. OpenSkydive
+/// never starts it by itself.
+private struct DecisionServerRow: View {
+    /// What to ask, and how often the user asked again.
+    private struct Probe: Equatable {
+        var server: String
+        var attempt: Int
+    }
+
+    @ObservedObject var state: AppState
+    @State private var attempt = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Sky.Space.s) {
+            HStack(spacing: Sky.Space.s) {
+                HStack(spacing: Sky.Space.s) {
+                    Circle().fill(running ? Sky.running : Sky.ink2.opacity(0.5)).frame(width: 8, height: 8)
+                    Text(words).font(Sky.body).foregroundStyle(running ? Sky.ink : Sky.ink2).lineLimit(1).truncationMode(.middle).help(words)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                Button("Refresh") { attempt += 1 }
+            }
+            if state.deciderHealth == .notRunning, DecisionModel.startsWithCommand(state.deciderServer) {
+                CommandRow(command: DecisionModel.serverCommand)
+                Text("Run this in Terminal, in the OpenSkydive folder.").font(Sky.small).foregroundStyle(Sky.ink2)
+            }
+        }
+        .task(id: Probe(server: state.deciderServer, attempt: attempt)) { await state.checkDecider() }
+    }
+
+    private var running: Bool {
+        if case .running = state.deciderHealth { return true }
+        return false
+    }
+
+    private var words: String {
+        switch state.deciderHealth {
+        case .running(let model?): return "Running: \(model)"
+        case .running(nil): return "Running"
+        case .notRunning: return "Not running"
+        case .unknown: return "Cannot check this address without https"
+        case nil: return "Checking"
+        }
     }
 }
 

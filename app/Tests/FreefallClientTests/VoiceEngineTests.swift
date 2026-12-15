@@ -36,10 +36,18 @@ import Testing
     /// Answers with the number of loud samples; can be held back.
     actor FakeTranscriber: SpeechTranscribing {
         var held = false
+        /// Samples in each call, and the most calls that ever ran at once.
+        private(set) var calls: [Int] = []
+        private(set) var mostAtOnce = 0
+        private var running = 0
         var waiting: [CheckedContinuation<Void, Never>] = []
         func hold() { held = true }
         func release() { held = false; waiting.forEach { $0.resume() }; waiting = [] }
         func transcribe(_ samples: [Float]) async -> String {
+            calls.append(samples.count)
+            running += 1
+            mostAtOnce = max(mostAtOnce, running)
+            defer { running -= 1 }
             if held { await withCheckedContinuation { waiting.append($0) } }
             return "loud=\(samples.filter { $0 > 0.5 }.count) all=\(samples.count)"
         }

@@ -19,7 +19,7 @@ import Testing
     @Test func tokensMatchTheDesignSystemInBothAppearances() {
         let tokens: [(Color, UInt32, UInt32)] = [
             (Sky.panel, 0xF2F7FB, 0x10171E), (Sky.raised, 0xFFFFFF, 0x18222C), (Sky.ink, 0x15232F, 0xE9F1F7), (Sky.ink2, 0x4A6073, 0x9FB2C2),
-            (Sky.live, 0x2C597F, 0x8DBCE0), (Sky.delete, 0xA32A24, 0xF58A7E), (Sky.onFill, 0xFFFFFF, 0x0B1620),
+            (Sky.live, 0x2C597F, 0x8DBCE0), (Sky.delete, 0xA32A24, 0xF58A7E), (Sky.running, 0x2A855C, 0x3FCF8E), (Sky.onFill, 0xFFFFFF, 0x0B1620),
             (Sky.wave, 0x749DBD, 0x749DBD), (Sky.crest, 0x2C597F, 0xDCE9F3),
             (Sky.captionPanel, 0x10171E, 0x10171E), (Sky.captionInk, 0xE9F1F7, 0xE9F1F7),
         ]
@@ -66,8 +66,9 @@ import Testing
             // Selected segments and rows: their fill is a tint over the panel.
             let fill = blend(Sky.selected, over: Sky.panel, dark: dark)
             for text in [Sky.ink, Sky.live] { #expect(contrast(rgba(text, dark: dark).hex, fill) >= 4.5) }
-            // The peak of the wave is a graphic: 3:1.
+            // The peak of the wave and the dot of a running server are graphics: 3:1.
             #expect(contrast(Sky.crest, Sky.panel, dark: dark) >= 3)
+            #expect(contrast(Sky.running, Sky.raised, dark: dark) >= 3)
             // Button labels on state fills.
             for fill in [Sky.live, Sky.delete] {
                 #expect(contrast(Sky.onFill, fill, dark: dark) >= 5.9)

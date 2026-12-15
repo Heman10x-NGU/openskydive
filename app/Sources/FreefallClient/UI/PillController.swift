@@ -92,6 +92,8 @@ public final class PillController {
     private var changes: AnyCancellable?
     private var refreshQueued = false
     private var shown: PillState?
+    /// The last thing VoiceOver said, so listening is not announced again after words that came to nothing.
+    private var announced: String?
     /// The pill itself, AppKit coordinates.
     private var rect = CGRect.zero
     private var settle: Timer?
@@ -153,7 +155,9 @@ public final class PillController {
         shown = pill
         updateToolTip()
         if resized { place(animated: !first && !Sky.Motion.reduced) }
-        if !first { Announcer.announce(pill.announcement, high: pill.icon == .confirming) }
+        guard let words = pill.announcement, words != announced else { return }
+        announced = words
+        if !first { Announcer.announce(words, high: pill.icon == .confirming) }
     }
 
     private func updateToolTip() { panel.contentView?.toolTip = model.pill == .idle ? hint : nil }

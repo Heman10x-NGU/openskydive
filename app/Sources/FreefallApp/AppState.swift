@@ -79,6 +79,8 @@ final class AppState: ObservableObject {
     @Published var signInError: String?
     /// Models Ollama has on this Mac; nil when Ollama does not answer.
     @Published var ollamaModels: [String]?
+    /// What the local decision server answered; nil while asking.
+    @Published var deciderHealth: DecisionHealth?
     @Published var request: Request?
     @Published var tasks: [TaskRecord]
     @Published var draft = ""
@@ -262,6 +264,14 @@ final class AppState: ObservableObject {
                 if brainID == "ollama" { restartBrain() }
             }
         }
+    }
+
+    /// Ask the local decision server whether it runs. Cancelled, it changes nothing.
+    func checkDecider() async {
+        guard !isSample else { return }
+        deciderHealth = nil
+        let found = await DecisionHealth.check(deciderServer)
+        if !Task.isCancelled { deciderHealth = found }
     }
 
     // MARK: - Memory

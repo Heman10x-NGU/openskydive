@@ -23,13 +23,16 @@ extension NSColor {
 ///
 /// Neutrals carry the interface and powder blue, anchored on #DCE9F3 and
 /// #749DBD, is the only accent. State is told by the Line's shape and by words.
-/// Red appears in one place: the button that approves a deletion.
+/// Red appears in one place: the button that approves a deletion. Green does
+/// too: the dot of a local server that answers.
 public enum Sky {
     public static let panel = Color(light: 0xF2F7FB, dark: 0x10171E)
     public static let ink = Color(light: 0x15232F, dark: 0xE9F1F7)
     public static let ink2 = Color(light: 0x4A6073, dark: 0x9FB2C2)
     public static let live = Color(light: 0x2C597F, dark: 0x8DBCE0)
     public static let delete = Color(light: 0xA32A24, dark: 0xF58A7E)
+    /// A dot next to words that say the same, never text.
+    public static let running = Color(light: 0x2A855C, dark: 0x3FCF8E)
     /// Text on a `live` or `delete` fill.
     public static let onFill = Color(light: 0xFFFFFF, dark: 0x0B1620)
     /// Cards and fields that sit on `panel`.

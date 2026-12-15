@@ -1,0 +1,198 @@
+import Foundation
+import Testing
+@testable import FreefallClient
+@testable import FreefallCore
+
+/// The words shown while the user still speaks, with the fakes of `VoiceEngineTests`.
+@MainActor @Suite struct VoicePartialTests {
+    let fakes = VoiceEngineTests()
+    private final class Log { var partials: [String] = [], finals: [String] = [], order: [String] = [], starts = 0 }
+    private let log = Log()
+
+    private var loud: [Float] { fakes.loud }
+    private var quiet: [Float] { fakes.quiet }
+    private var transcriber: VoiceEngineTests.FakeTranscriber { fakes.transcriber }
+
+    private func text(loud: Int, all: Int) -> String { "loud=\(loud * VoiceAudio.chunk) all=\(all * VoiceAudio.chunk)" }
+
+    /// On and listening, or hearing in hold mode.
+    private func engine(_ mode: ParakeetVoiceEngine.Mode = .handsFree, partials: Bool = true) async -> ParakeetVoiceEngine {
+        let e = fakes.engine(), log = log
+        e.mode = mode
+        e.onSpeechStarted = { _ in log.starts += 1 }
+        e.onTranscript = { text, _, _ in log.finals.append(text); log.order.append("final") }
+        if partials { e.onPartial = { log.partials.append($0); log.order.append("partial") } }
+        e.keyDown()
+        await fakes.wait("microphone") { e.state == (mode == .handsFree ? .listening : .hearing) }
+        return e
+    }
+
+    /// Like `wait`, for what only the transcriber knows.
+    private func waitForCalls(_ count: Int) async {
+        for _ in 0..<400 where await transcriber.calls.count < count { try? await Task.sleep(nanoseconds: 5_000_000) }
+        #expect(await transcriber.calls.count == count)
+    }
+
+    /// Time for anything that should not happen.
+    private func settle() async { try? await Task.sleep(nanoseconds: 40_000_000) }
+
+    @Test(arguments: ParakeetVoiceEngine.Mode.allCases)
+    func wordsArriveWhileTheUserStillSpeaks(_ mode: ParakeetVoiceEngine.Mode) async {
+        let e = await engine(mode)
+        for chunks in [3, 6] {  // every 768 ms, from the start of the utterance each time
+            fakes.say([loud, loud])
+            await settle()
+            #expect(log.partials.count == chunks / 3 - 1)
+            fakes.say([loud])
+            await fakes.wait("partial \(chunks / 3)") { log.partials.count == chunks / 3 }
+            #expect(log.partials.last == text(loud: chunks, all: chunks))
+        }
+        #expect(log.finals.isEmpty && e.state == .hearing)
+        if mode == .handsFree { fakes.say([quiet, quiet]) } else { e.keyUp() }
+        await fakes.wait("final") { log.finals.count == 1 }
+        #expect(log.finals == [text(loud: 6, all: mode == .handsFree ? 8 : 6)])
+        #expect(log.order == ["partial", "partial", "final"])
+    }
+
+    @Test func withoutAListenerNothingExtraIsTranscribed() async {
+        let e = await engine(partials: false)
+        fakes.say(Array(repeating: loud, count: 12) + [quiet, quiet])
+        await fakes.wait("final") { log.finals.count == 1 }
+        #expect(await transcriber.calls == [14 * VoiceAudio.chunk])
+        e.turnOff()
+    }
+
+    @Test func onlyOnePartialRunsAtATime() async {
+        let e = await engine()
+        await transcriber.hold()
+        fakes.say([loud, loud, loud])
+        await waitForCalls(1)
+        fakes.say(Array(repeating: loud, count: 7))
+        await settle()
+        #expect(await transcriber.calls == [3 * VoiceAudio.chunk])  // two more were due
+        await transcriber.release()
+        await fakes.wait("first") { log.partials.count == 1 }
+        fakes.say([loud])  // the next one has everything said meanwhile
+        await fakes.wait("second") { log.partials.count == 2 }
+        #expect(log.partials == [text(loud: 3, all: 3), text(loud: 11, all: 11)])
+        #expect(await transcriber.mostAtOnce == 1)
+        e.turnOff()
+    }
+
+    @Test(arguments: ParakeetVoiceEngine.Mode.allCases)
+    func theFinalTranscriptWaitsForAPartialAndWins(_ mode: ParakeetVoiceEngine.Mode) async {
+        let e = await engine(mode)
+        await transcriber.hold()
+        fakes.say([loud, loud, loud])
+        await waitForCalls(1)
+        if mode == .handsFree { fakes.say([quiet, quiet]) } else { e.keyUp() }
+        await fakes.wait("transcribing") { e.state == .transcribing }
+        await settle()
+        #expect(await transcriber.calls.count == 1)  // still waiting
+        await transcriber.release()
+        await fakes.wait("final") { log.finals.count == 1 }
+        await settle()
+        #expect(log.partials.isEmpty && log.finals == [text(loud: 3, all: mode == .handsFree ? 5 : 3)])
+        #expect(await transcriber.mostAtOnce == 1)
+        e.turnOff()
+    }
+
+    @Test func wordsOfTheLastSentenceNeverShowInTheNextOne() async {
+        let e = await engine()
+        await transcriber.hold()
+        fakes.say([loud, loud, loud])
+        await waitForCalls(1)
+        fakes.say([quiet, quiet, loud])
+        await fakes.wait("second sentence") { log.starts == 2 && e.state == .hearing }
+        await transcriber.release()
+        await fakes.wait("final") { log.finals.count == 1 }
+        #expect(log.partials.isEmpty)
+        fakes.say([loud])  // the second sentence, with the silent chunk before it
+        await fakes.wait("its own words") { log.partials.count == 1 }
+        #expect(log.partials == [text(loud: 2, all: 3)])
+        e.turnOff()
+    }
+
+    @Test func noPartialStartsWhileAFinalIsInTheWorks() async {
+        let e = await engine()
+        fakes.say([loud])
+        await fakes.wait("hearing") { e.state == .hearing }
+        await transcriber.hold()
+        fakes.say([quiet, quiet])
+        await waitForCalls(1)
+        fakes.say(Array(repeating: loud, count: 4))
+        await fakes.wait("second sentence") { log.starts == 2 }
+        await settle()
+        #expect(await transcriber.calls.count == 1)
+        await transcriber.release()
+        await fakes.wait("final") { log.finals.count == 1 }
+        fakes.say([loud])
+        await fakes.wait("partial") { log.partials.count == 1 }
+        #expect(await transcriber.mostAtOnce == 1)
+        e.turnOff()
+    }
+
+    /// Off, or Esc twice, then on again at once: the old words belong to an old session.
+    @Test(arguments: [false, true])
+    func turningOffDropsThePartial(_ cancels: Bool) async {
+        let e = await engine()
+        await transcriber.hold()
+        fakes.say([loud, loud, loud])
+        await waitForCalls(1)
+        if cancels { e.cancel() } else { e.turnOff() }
+        #expect(e.state == .off)
+        e.turnOn()
+        await fakes.wait("listening again") { e.state == .listening }
+        fakes.say([loud])
+        await fakes.wait("hearing again") { e.state == .hearing }
+        await transcriber.release()
+        await settle()
+        #expect(log.partials.isEmpty && log.finals.isEmpty)
+        fakes.say([loud, loud])  // the new session works as before
+        await fakes.wait("partial") { log.partials.count == 1 }
+        #expect(log.partials == [text(loud: 3, all: 3)])
+        e.turnOff()
+    }
+
+    @Test func longSentencesStopUpdatingButAreKeptWhole() async {
+        let e = await engine(.holdToTalk)
+        let whole = ParakeetVoiceEngine.maxPartialSamples
+        fakes.source.emit?([Float](repeating: 0.9, count: whole))
+        await fakes.wait("partial at 15 s") { log.partials.count == 1 }
+        fakes.source.emit?([Float](repeating: 0.9, count: 2 * ParakeetVoiceEngine.partialStep))
+        await settle()
+        #expect(log.partials.count == 1)
+        e.keyUp()
+        await fakes.wait("final") { log.finals.count == 1 }
+        #expect(await transcriber.calls == [whole, whole + 2 * ParakeetVoiceEngine.partialStep])
+    }
+
+    /// No words yet, or a failure, shows nothing and raises no error; the final transcript still comes.
+    @Test func emptyAndFailedPartialsAreSilent() async {
+        struct Moody: SpeechTranscribing {
+            func transcribe(_ samples: [Float]) async throws -> String {
+                switch samples.count / VoiceAudio.chunk {
+                case 3: return " \n"
+                case 6: throw VoiceEngineTests.Failure()
+                default: return " done "
+                }
+            }
+        }
+        let e = fakes.engine(loader: { _, _, _ in VoiceModels(detector: VoiceEngineTests.FakeDetector(), transcriber: Moody()) })
+        var partials: [String] = [], finals: [String] = [], errors = 0
+        e.onPartial = { partials.append($0) }
+        e.onTranscript = { text, _, _ in finals.append(text) }
+        e.onError = { _ in errors += 1 }
+        e.turnOn()
+        await fakes.wait("listening") { e.state == .listening }
+        for _ in 0..<2 {
+            fakes.say([loud, loud, loud])
+            await settle()
+        }
+        #expect(partials.isEmpty && errors == 0)
+        fakes.say([quiet, quiet])
+        await fakes.wait("final") { finals == ["done"] }
+        #expect(errors == 0)
+        e.turnOff()
+    }
+}

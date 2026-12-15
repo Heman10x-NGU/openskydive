@@ -10,14 +10,14 @@ import SwiftUI
 /// NAME: popover, popover-idle, popover-typing, popover-notice, onboarding,
 /// onboarding-model, onboarding-try, onboarding-sayhi, settings,
 /// settings-voice, settings-models, settings-keys, settings-overlay,
-/// settings-system, history, pill, callouts.
+/// settings-server, settings-system, history, pill, callouts.
 ///
 /// `FreefallApp --shots [DIR]` renders all of them in both appearances.
 @MainActor
 enum Shots {
     private static var keep: [AnyObject] = []
     private static let names = ["popover", "popover-idle", "popover-typing", "popover-notice", "pill", "callouts",
-                                "settings", "settings-voice", "settings-models", "settings-keys", "settings-overlay", "settings-system",
+                                "settings", "settings-voice", "settings-models", "settings-keys", "settings-overlay", "settings-server", "settings-system",
                                 "onboarding", "onboarding-model", "onboarding-sayhi", "onboarding-try", "history"]
     private static let domain = "dev.openskydive.shots"
 
@@ -103,6 +103,7 @@ enum Shots {
         case "settings-keys":
             (state.settingsPane, state.brainID, state.savedKeys) = (.models, "deepseek", [])
         case "settings-overlay": state.settingsPane = .overlay
+        case "settings-server": (state.settingsPane, state.decider, state.deciderHealth) = (.overlay, .server, .notRunning)
         case "settings-system": state.settingsPane = .system
         case "onboarding-model": state.onboardingStep = 1
         case "onboarding-sayhi":

@@ -77,11 +77,20 @@ public enum BrainCatalog {
     }
 }
 
-/// Who answers the small safety questions before each command. See docs/decision-models.md.
+/// Who answers the small questions: is this step safe, which control is meant,
+/// was that said to OpenSkydive. See docs/decision-models.md.
 public enum DecisionModel: String, CaseIterable, Identifiable, Sendable {
     case builtIn, server, openAI, jev
 
     public static let defaultServer = "http://127.0.0.1:8000"
+    /// Starts a local server at `defaultServer`, run in the OpenSkydive folder.
+    public static let serverCommand = "make decider"
+
+    /// True when `serverCommand` would bring up the server at this address.
+    public static func startsWithCommand(_ server: String) -> Bool {
+        guard let here = BrainLaunch.localEndpoint(server), let ours = BrainLaunch.localEndpoint(defaultServer) else { return false }
+        return here == ours
+    }
 
     public var id: String { rawValue }
 

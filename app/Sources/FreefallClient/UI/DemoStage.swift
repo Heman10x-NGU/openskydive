@@ -54,6 +54,11 @@ public struct BuddySheetView: View {
                 m.micOn = true
                 for i in 0..<LineGeometry.points { m.setMicLevel(0.6 + 0.3 * sin(Double(i) * 0.9)) }
             }),
+            ("Hearing", model { m in
+                m.micOn = true
+                for i in 0..<LineGeometry.points { m.setMicLevel(0.6 + 0.3 * sin(Double(i) * 0.9)) }
+                m.partialTranscript("open Safari, snap it to the left half of the screen")
+            }),
             ("Heard", model { $0.transcript("open the second result") }),
             ("Acting", model { $0.setLabel("Working", detail: "Clicking Archive") }),
             ("Confirm", model { $0.requestConfirm(id: "sheet", summary: "click 10 10 [Send to Priya]", countdown: 10) }),

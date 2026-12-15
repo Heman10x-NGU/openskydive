@@ -4,7 +4,8 @@ Order of checks:
 1. Hard deny rules (dangerous shell text, typing into a terminal like `sudo`).
 2. Always-confirm rules (key combos that delete or quit).
 3. Decider `risk` score for mutating commands, with a timeout; the offline
-   heuristic answers if the decider is slow or fails.
+   heuristic answers if the decider is slow or fails. Dictation into a focused
+   text field skips this step: its words are prose, and nothing is submitted.
 A low risk score never overrides rules 1-2.
 
 In dry-run nothing is injected, so `confirm` verdicts are reported as
@@ -30,11 +31,17 @@ DENY_TEXT = re.compile(
     r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I,
 )
+# Covers every word LocalDecider.RISKY flags (DENY_TEXT has the shell ones), so a
+# decider that scores a button low never drops a confirmation the built-in rules ask for.
 RISKY_LABEL = re.compile(
-    r"\b(delete|remove|erase|trash|send|submit|buy|purchase|pay|publish|post|"
-    r"confirm|unsubscribe|uninstall|quit|reset|sign\s+out|log\s+out)\b",
+    r"\b(delete|remove|erase|trash|send|sent|submit|buy|purchase|pay|payment|checkout|check\s+out|"
+    r"order|transfer|wire|publish|post|tweet|confirm|unsubscribe|uninstall|format|quit|reset|"
+    r"drop\s+table|permanently|sign\s*out|log\s*out)\b",
     re.I,
 )
+# Focused roles the client reports as text fields (AXNode.textRoles in AX.swift).
+# A password field reports AXSecureTextField, so it is not one of them.
+TEXT_FIELD_ROLES = frozenset({"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"})
 SENSITIVE_TYPE_APPS = frozenset({
     "terminal",
     "iterm2",
@@ -82,6 +89,12 @@ class Verdict:
 def is_sensitive_app(name: str | None) -> bool:
     """Terminals and System Settings: text typed there can change the system."""
     return (name or "").strip().lower().removesuffix(".app") in SENSITIVE_TYPE_APPS
+
+
+def is_field_dictation(cmd: Command) -> bool:
+    """Text for a focused text field of a known app. Only dictation knows its
+    focused role: a planner writes `type` without one."""
+    return cmd.verb == "type" and cmd.role in TEXT_FIELD_ROLES and bool(cmd.app.strip())
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -154,7 +167,8 @@ class SafetyGate:
         if cmd.verb == "press":
             keys = set(cmd.args["keys"])
             return not (keys <= SAFE_KEYS or keys in SAFE_COMBOS)
-        return True
+        # rule_check has already stopped shell text, newlines and sensitive apps.
+        return not is_field_dictation(cmd)
 
     async def risk(self, cmd: Command, frame: Frame | None, context: str) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)

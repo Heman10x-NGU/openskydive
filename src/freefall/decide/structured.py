@@ -6,6 +6,8 @@ from time import perf_counter
 from ..providers.base import Message, Provider
 from .base import Answer, Question
 
+ROUNDING = 1e-4  # how far summed probabilities may push a value past its range
+
 
 def validate(questions):
     if len({q.name for q in questions}) != len(questions):
@@ -23,19 +25,23 @@ def validate(questions):
             and (type(q.levels) is not int or not 2 <= q.levels <= 10)
         ):
             raise ValueError("Provide 2 to 10 score levels")
+        if q.kind == "score" and q.criteria is not None and len(q.criteria) != (q.levels or 5):
+            raise ValueError("Provide one criterion per score level")
 
 
 def levels(q):
-    return [
+    """What each score level means: the question's own criteria, or just its number."""
+    return q.criteria or [
         f"Level {i} on a scale from 0 to {(q.levels or 5) - 1}"
         for i in range(q.levels or 5)
     ]
 
 
 def number(value, maximum=1):
-    if type(value) not in (float, int) or not 0 <= value <= maximum:
+    """`value` as a float in [0, maximum]. Rounding error is clamped, anything further out is refused."""
+    if type(value) not in (float, int) or not -ROUNDING <= value <= maximum + ROUNDING:
         raise ValueError("Invalid decision value")
-    return float(value)
+    return float(min(max(value, 0), maximum))
 
 
 def answers(questions, rows, backend, start):

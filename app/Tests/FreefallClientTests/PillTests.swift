@@ -14,7 +14,8 @@ import Testing
     @Test func everyStateHasItsSizeLineAndIcon() {
         let ask = PillState.confirm(ConfirmPrompt(summary: "click 1 1 [Send]"))
         let table: [(PillState, CGFloat?, LineShape, PillState.Icon)] = [
-            (.idle, 72, .dotted, .off), (.listening, 148, .ripple, .on), (.heard("hi"), 220, .flat, .on), (.acting("Clicking"), 220, .sweep, .on),
+            (.idle, 72, .dotted, .off), (.listening, 148, .ripple, .on), (.hearing("hi"), 280, .ripple, .on),
+            (.heard("hi"), 220, .flat, .on), (.acting("Clicking"), 220, .sweep, .on),
             (ask, 360, .broken(remaining: 1), .confirming), (.stopped("Stopped"), 148, .squareEnd, .stopped), (.control, nil, .squareEnd, .stopped),
         ]
         for (state, width, line, icon) in table {
@@ -52,6 +53,48 @@ import Testing
         #expect(model.pill == .listening)
         model.micOn = false
         #expect(model.pill == .idle)
+    }
+
+    @Test func wordsStreamInWithoutMovingThePillOrTalkingOverTheUser() {
+        model.micOn = true
+        var sizes: [CGSize] = []
+        for words in ["open", "open the second", String(repeating: "open the second result ", count: 9)] {
+            model.partialTranscript(words)
+            #expect(model.pill == .hearing(words) && model.pill.text == words)
+            #expect(model.pill.announcement == nil && model.pill.lineColor == Sky.live)
+            sizes.append(model.pill.size)
+        }
+        #expect(sizes.allSatisfy { $0 == CGSize(width: 280, height: 32) })
+        #expect(PillState.listening.announcement == "Listening" && PillState.heard("hi").announcement == "Heard hi")
+        model.partialTranscript("")
+        #expect(model.hearing != nil)  // nothing new was understood
+        model.transcript("open the second result")
+        #expect(model.hearing == nil && model.pill == .heard("open the second result"))
+    }
+
+    @Test func unfinishedWordsLeaveWithTheSentence() {
+        let ends: [(String, (BuddyModel) -> Void, PillState)] = [
+            ("new speech", { $0.speechStarted() }, .listening), ("no words", { $0.clearHearing() }, .listening),
+            ("voice off", { $0.micOn = false }, .idle), ("Esc twice", { $0.stopAll() }, .stopped("Stopped")),
+            ("takeover", { $0.takeOver() }, .control),
+        ]
+        for (name, end, after) in ends {
+            let m = BuddyModel()
+            m.micOn = true
+            m.partialTranscript("delete the")
+            #expect(m.pill == .hearing("delete the"))
+            end(m)
+            #expect(m.hearing == nil && m.pill == after, "\(name)")
+        }
+    }
+
+    @Test func wordsNeverHideAQuestionOrStop() {
+        model.micOn = true
+        model.partialTranscript("and then")
+        model.began(.click(x: 1, y: 1, button: .left, count: 1))
+        #expect(model.pill == .acting("Clicking"))
+        confirm()
+        #expect(model.pill.icon == .confirming)
     }
 
     @Test func aDryRunSaysSo() {

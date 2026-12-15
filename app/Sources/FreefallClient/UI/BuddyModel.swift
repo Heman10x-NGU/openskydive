@@ -101,11 +101,19 @@ public final class BuddyModel: ObservableObject {
     @Published public private(set) var ink: [Ink] = []
     @Published private(set) var notice: Notice?
     @Published private(set) var heard: Heard?
+    /// The words so far of a sentence the user has not finished.
+    @Published public private(set) var hearing: String?
     /// Plain words for the running command.
     @Published private(set) var acting: String?
 
     /// The microphone is on (hands-free, held, or Live).
-    @Published public var micOn = false { didSet { if micOn != oldValue { levels = [] } } }
+    @Published public var micOn = false {
+        didSet {
+            guard micOn != oldValue else { return }
+            levels = []
+            if !micOn { clearHearing() }
+        }
+    }
     /// Why listening has not started although the microphone is switched on.
     @Published public var preparing: String?
     @Published public var overlayColor = OverlayColor.cyan
@@ -137,6 +145,7 @@ public final class BuddyModel: ObservableObject {
         if let confirm { return .confirm(confirm.prompt) }
         if let notice { return notice.state }
         if state == .working { return .acting(acting ?? labelText) }
+        if let hearing { return .hearing(hearing) }
         if let heard { return .heard(heard.text) }
         if state == .thinking { return .heard(labelText) }
         if micOn, let preparing { return .preparing(preparing) }
@@ -201,14 +210,27 @@ public final class BuddyModel: ObservableObject {
     public func transcript(_ text: String) {
         guard !text.isEmpty else { return }
         notice = nil
+        hearing = nil
         heard = Heard(text: text, until: Self.now + Self.heardFor)
         onWake?()
     }
 
     /// The user began to speak: the last request is history.
     public func speechStarted() {
+        hearing = nil
         heard = nil
         notice = nil
+    }
+
+    /// What the user said so far. Only the pill and the command bar show it.
+    public func partialTranscript(_ text: String) {
+        guard !text.isEmpty else { return }
+        hearing = text
+    }
+
+    /// The sentence came to nothing, or the microphone is off.
+    public func clearHearing() {
+        if hearing != nil { hearing = nil }
     }
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {
@@ -277,6 +299,7 @@ public final class BuddyModel: ObservableObject {
 
     /// The session closed: nothing it asked or started is still true.
     func endActivity() {
+        hearing = nil
         heard = nil
         flight = nil
         set(state: .idle)

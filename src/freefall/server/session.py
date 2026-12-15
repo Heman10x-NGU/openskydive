@@ -18,7 +18,7 @@ from ..clock import SessionClock
 from ..commands import Command
 from ..decide import Question, get_decider
 from ..fastpath import FastPath, strip_utterance
-from ..live.resolve import _sanitize_text, sanitize_ax_elements
+from ..live.resolve import STOP, _sanitize_text, sanitize_ax_elements, words
 from ..providers import get_provider
 from ..router import route_utterance
 from ..tasks import TaskStore
@@ -28,6 +28,7 @@ from .dispatch import APP_NOT_INSTALLED, DryRunOnly, SessionBrain, WireGate, Wir
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive"}
 AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the turn up for longer
+MAX_AX_CHOICES = 40  # elements offered to the decider for one spoken click
 OWN_APPS = {"openskydive", "freefallapp"}  # our own windows are never the app being worked in
 STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
 EXC_PREFIX_RE = re.compile(r"^[A-Z]\w*:\s*")
@@ -47,6 +48,26 @@ ACTIONS = {
 def is_stop_phrase(text: str) -> bool:
     """A bare spoken "stop" or "cancel", with or without a wake word or "please"."""
     return bool(STOP_RE.match(text.strip()) or STOP_RE.match(strip_utterance(text)))
+
+
+def _reading_order(c: dict) -> tuple:
+    return round(c.get("y", 0) / 8), c.get("x", 0)
+
+
+def ax_choices(target: str, elements: list) -> list[dict]:
+    """The visible elements to choose from, in reading order. When there are too
+    many, those sharing words with `target` stay first, then those with a name."""
+    usable = [c for c in elements if isinstance(c, dict) and c.get("w", 0) > 0 and c.get("h", 0) > 0]
+    if len(usable) > MAX_AX_CHOICES:
+        spoken = set(words(target))
+        wanted = spoken - STOP or spoken  # "click open" names a button called Open
+
+        def relevance(c: dict) -> tuple:
+            name = " ".join(_sanitize_text(c.get(k), 80) for k in ("title", "label", "placeholder", "id")).strip()
+            return -len(wanted.intersection(words(name))), not name, _reading_order(c)
+
+        usable = sorted(usable, key=relevance)[:MAX_AX_CHOICES]
+    return sorted(usable, key=_reading_order)
 
 
 class Session:
@@ -609,10 +630,7 @@ class Session:
     async def _tier1_ax_choose(self, target: str, ax_snapshot, *, app: str = "") -> Command | None:
         """Tier 1: Decider AX choice over a prompt-injection-sanitized AX list."""
         elements = ax_snapshot.get("elements", []) if isinstance(ax_snapshot, dict) else (ax_snapshot or [])
-        usable = [
-            c for c in elements
-            if isinstance(c, dict) and c.get("w", 0) > 0 and c.get("h", 0) > 0
-        ][:40]
+        usable = ax_choices(target, elements)
         if not usable:
             return None
         decider = get_decider(self.cfg.decider, self.cfg)
@@ -627,14 +645,13 @@ class Session:
             and "target" not in decider.answers
         ):
             return None
-        usable.sort(key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0)))
         options = []
         for i, c in enumerate(usable):
             role = _sanitize_text(c.get("role", ""), 40)
             name = next((_sanitize_text(c[k], 80) for k in ("title", "label", "placeholder", "id") if c.get(k)), "")
             options.append(f"{i + 1}. {role} '{name}'".strip())
         options.append("none of these")
-        sanitized = sanitize_ax_elements(usable, max_items=40)
+        sanitized = sanitize_ax_elements(usable, max_items=MAX_AX_CHOICES)
         q = Question(
             name="target",
             kind="choice",

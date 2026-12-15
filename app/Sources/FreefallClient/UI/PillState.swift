@@ -8,6 +8,8 @@ public enum PillState: Equatable {
     /// On, but the voice model or the microphone is not ready yet.
     case preparing(String)
     case listening
+    /// The words so far, while the user still speaks.
+    case hearing(String)
     /// A request was understood and nothing has acted on it yet.
     case heard(String)
     case acting(String)
@@ -20,6 +22,8 @@ public enum PillState: Equatable {
     static let height: CGFloat = 32
     static let confirmSize = CGSize(width: 360, height: 64)
     static let widest: CGFloat = 360
+    /// Fixed, so the pill stands still while words arrive.
+    static let hearingWidth: CGFloat = 280
 
     /// Room around the text: side padding, the microphone, the gap and Stop.
     /// The Line runs along the bottom edge and takes none.
@@ -42,6 +46,7 @@ public enum PillState: Equatable {
         switch self {
         case .idle: return CGSize(width: 72, height: Self.height)
         case .listening: return CGSize(width: 148, height: Self.height)
+        case .hearing: return CGSize(width: Self.hearingWidth, height: Self.height)
         case .preparing(let text), .stopped(let text): return fit(text, in: 148...Self.widest)
         case .control: return fit(text, in: 148...Self.widest)
         case .heard(let text): return fit(text, in: 220...Self.widest)
@@ -59,7 +64,7 @@ public enum PillState: Equatable {
         switch self {
         case .idle: return ""
         case .listening: return "Listening"
-        case .preparing(let t), .heard(let t), .acting(let t), .stopped(let t): return t
+        case .preparing(let t), .hearing(let t), .heard(let t), .acting(let t), .stopped(let t): return t
         case .confirm(let p): return p.question
         case .control: return "You have control"
         }
@@ -70,7 +75,7 @@ public enum PillState: Equatable {
         switch self {
         case .idle, .preparing: return .dotted
         case .heard: return .flat
-        case .listening: return .ripple
+        case .listening, .hearing: return .ripple
         case .acting: return .sweep
         case .confirm: return .broken(remaining: remaining)
         case .stopped, .control: return .squareEnd
@@ -80,7 +85,7 @@ public enum PillState: Equatable {
     public var lineColor: Color {
         switch self {
         case .idle, .preparing: return Sky.wave
-        case .listening, .heard, .acting: return Sky.live
+        case .listening, .hearing, .heard, .acting: return Sky.live
         case .confirm: return Sky.live
         case .stopped, .control: return Sky.ink
         }
@@ -92,16 +97,18 @@ public enum PillState: Equatable {
     public var icon: Icon {
         switch self {
         case .idle: return .off
-        case .preparing, .listening, .heard, .acting: return .on
+        case .preparing, .listening, .hearing, .heard, .acting: return .on
         case .confirm: return .confirming
         case .stopped, .control: return .stopped
         }
     }
 
-    /// What VoiceOver says when the pill enters this state.
-    var announcement: String {
+    /// What VoiceOver says when the pill enters this state. Nil says nothing:
+    /// words that still change would talk over the user.
+    var announcement: String? {
         switch self {
         case .idle: return "Off"
+        case .hearing: return nil
         case .heard(let t): return "Heard \(t)"
         default: return text
         }

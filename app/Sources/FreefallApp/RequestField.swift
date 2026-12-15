@@ -37,12 +37,12 @@ struct CommandBar: View {
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(status ?? prompt).font(Sky.hero).foregroundStyle(status == nil ? Sky.ink2 : Sky.ink)
-                            .lineLimit(1).truncationMode(.middle)
-                            .allowsHitTesting(false).accessibilityHidden(status == nil)
+                            .lineLimit(1).truncationMode(hearing ? .head : .middle)
+                            .allowsHitTesting(false).accessibilityHidden(status == nil || hearing)
                     }
                 }
                 .padding(.vertical, (Self.button - RequestEditor.height(lines: 1)) / 2)
-            if text.isEmpty, status != nil, let ms = state.request?.milliseconds {
+            if text.isEmpty, status != nil, !hearing, let ms = state.request?.milliseconds {
                 Text("\(ms) ms").font(Sky.data).foregroundStyle(Sky.ink2).fixedSize().frame(height: Self.button)
                     .help("From your request to the first finished action")
             }
@@ -63,10 +63,17 @@ struct CommandBar: View {
         .background { Color.clear.voiceEdge(buddy, radius: Self.radius, reach: 14) }
     }
 
+    /// The status is a sentence the user is still saying.
+    private var hearing: Bool {
+        if case .hearing = buddy.pill { return true }
+        return false
+    }
+
     /// What OpenSkydive heard or does, in the empty field. Nil invites a request.
     private var status: String? {
         switch buddy.pill {
         case .idle, .listening: return nil
+        case .hearing(let words): return words
         case .heard(let words): return "“\(words)”"
         case .preparing, .acting, .confirm, .stopped, .control: return buddy.pill.text
         }
