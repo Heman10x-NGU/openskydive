@@ -85,20 +85,21 @@ swift build -c "$CONFIG" --product freefall-client
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
 make_app() {
-  name="$1"; exe="$2"; plist="$3"; ents="$4"
+  name="$1"; exe="$2"; plist="$3"; ents="$4"; icon="${5:-}"
   app="$OUT/$name.app"
   rm -rf "$app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
   cp "$plist" "$app/Contents/Info.plist"
   printf 'APPL????' > "$app/Contents/PkgInfo"
+  if [ -n "$icon" ]; then cp "$icon" "$app/Contents/Resources/AppIcon.icns"; fi
   sign_item "$app" "$ents"
   codesign --verify --strict "$app"
   echo "    built $app ($(codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature|Authority)' | tr '\n' ' '))"
 }
 
 mkdir -p "$OUT"
-make_app "OpenSkydive" FreefallApp Resources/OpenSkydive-Info.plist Resources/OpenSkydive.entitlements
+make_app "OpenSkydive" FreefallApp Resources/OpenSkydive-Info.plist Resources/OpenSkydive.entitlements Resources/AppIcon.icns
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
 cp "$BIN/freefall-client" "$OUT/freefall-client"

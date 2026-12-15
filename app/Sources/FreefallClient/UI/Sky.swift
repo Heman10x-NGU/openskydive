@@ -21,28 +21,28 @@ extension NSColor {
 /// OpenSkydive's design tokens. Every color, font, radius, spring and timing
 /// in the app and its overlays comes from here.
 ///
-/// Verdigris (`live`) means on or in progress, brass (`decide`) means your
+/// Sky blue (`live`) means on or in progress, brass (`decide`) means your
 /// decision, red (`stop`) means stopped or destructive. Color never carries
 /// state alone: the Line's shape and a word always change with it.
 public enum Sky {
-    public static let panel = Color(light: 0xF4F6F3, dark: 0x14191A)
-    public static let ink = Color(light: 0x172021, dark: 0xEEF2EE)
-    public static let ink2 = Color(light: 0x4E5A5A, dark: 0xA3B0AD)
-    public static let live = Color(light: 0x0B6B5B, dark: 0x62CDB2)
-    public static let decide = Color(light: 0x7A5600, dark: 0xE3B95B)
-    public static let stop = Color(light: 0xB3261E, dark: 0xFF7A6E)
+    public static let panel = Color(light: 0xF1F6FB, dark: 0x0F1722)
+    public static let ink = Color(light: 0x0F1B28, dark: 0xEDF3F9)
+    public static let ink2 = Color(light: 0x475769, dark: 0xA0AFC0)
+    public static let live = Color(light: 0x085AA3, dark: 0x64C2FF)
+    public static let decide = Color(light: 0x765300, dark: 0xE3B95B)
+    public static let stop = Color(light: 0xAE231C, dark: 0xFF7A6E)
     /// Text on a `live`, `decide` or `stop` fill.
-    public static let onFill = Color(light: 0xFFFFFF, dark: 0x0C1A17)
+    public static let onFill = Color(light: 0xFFFFFF, dark: 0x07131F)
 
     /// Borders and dividers: `ink` at 14% / 18%, or 45% with Increase Contrast.
     public static func hairline(increasedContrast: Bool) -> Color {
-        Color(light: 0x172021, dark: 0xEEF2EE, lightAlpha: increasedContrast ? 0.45 : 0.14,
+        Color(light: 0x0F1B28, dark: 0xEDF3F9, lightAlpha: increasedContrast ? 0.45 : 0.14,
               darkAlpha: increasedContrast ? 0.45 : 0.18)
     }
 
     /// Callouts sit on other apps, so their caption colors ignore the appearance.
-    public static let captionPanel = Color(nsColor: NSColor(hex: 0x14191A))
-    public static let captionInk = Color(nsColor: NSColor(hex: 0xEEF2EE))
+    public static let captionPanel = Color(nsColor: NSColor(hex: 0x0F1722))
+    public static let captionInk = Color(nsColor: NSColor(hex: 0xEDF3F9))
 
     public static let body = Font.system(size: 13), strong = Font.system(size: 13, weight: .semibold)
     public static let small = Font.system(size: 11), title = Font.system(size: 20, weight: .semibold)

@@ -18,8 +18,9 @@ import Testing
 
     @Test func tokensMatchTheDesignSystemInBothAppearances() {
         let tokens: [(Color, UInt32, UInt32)] = [
-            (Sky.panel, 0xF4F6F3, 0x14191A), (Sky.ink, 0x172021, 0xEEF2EE), (Sky.ink2, 0x4E5A5A, 0xA3B0AD), (Sky.live, 0x0B6B5B, 0x62CDB2),
-            (Sky.decide, 0x7A5600, 0xE3B95B), (Sky.stop, 0xB3261E, 0xFF7A6E), (Sky.onFill, 0xFFFFFF, 0x0C1A17),
+            (Sky.panel, 0xF1F6FB, 0x0F1722), (Sky.ink, 0x0F1B28, 0xEDF3F9), (Sky.ink2, 0x475769, 0xA0AFC0), (Sky.live, 0x085AA3, 0x64C2FF),
+            (Sky.decide, 0x765300, 0xE3B95B), (Sky.stop, 0xAE231C, 0xFF7A6E), (Sky.onFill, 0xFFFFFF, 0x07131F),
+            (Sky.captionPanel, 0x0F1722, 0x0F1722), (Sky.captionInk, 0xEDF3F9, 0xEDF3F9),
         ]
         for (color, light, dark) in tokens {
             #expect(rgba(color, dark: false).hex == light && rgba(color, dark: false).alpha == 1)
@@ -32,7 +33,8 @@ import Testing
             #expect(abs(rgba(Sky.hairline(increasedContrast: false), dark: dark).alpha - normal) < 0.005)
             #expect(abs(rgba(Sky.hairline(increasedContrast: true), dark: dark).alpha - 0.45) < 0.005)
         }
-        #expect(rgba(Sky.hairline(increasedContrast: false), dark: true).hex == 0xEEF2EE)
+        #expect(rgba(Sky.hairline(increasedContrast: false), dark: false).hex == 0x0F1B28)
+        #expect(rgba(Sky.hairline(increasedContrast: false), dark: true).hex == 0xEDF3F9)
     }
 
     @Test func textColorsKeepTheirContrastOnThePanel() {
@@ -43,20 +45,27 @@ import Testing
             }
             return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
         }
+        func contrast(_ a: Color, _ b: Color, dark: Bool) -> Double {
+            let x = luminance(rgba(a, dark: dark).hex), y = luminance(rgba(b, dark: dark).hex)
+            return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+        }
         for dark in [false, true] {
-            let panel = luminance(rgba(Sky.panel, dark: dark).hex)
             for color in [Sky.ink, Sky.ink2, Sky.live, Sky.decide, Sky.stop] {
-                let text = luminance(rgba(color, dark: dark).hex)
-                #expect((max(text, panel) + 0.05) / (min(text, panel) + 0.05) >= 5.9)
+                #expect(contrast(color, Sky.panel, dark: dark) >= 5.9)
+            }
+            // Button labels on state fills.
+            for fill in [Sky.live, Sky.decide, Sky.stop] {
+                #expect(contrast(Sky.onFill, fill, dark: dark) >= 5.9)
             }
         }
+        #expect(contrast(Sky.captionInk, Sky.captionPanel, dark: false) >= 7)
     }
 
     @Test func overlayPresets() {
         #expect(OverlayColor.allCases.map(\.hex) == [0x4CC9E8, 0x3FCF8E, 0xF0B83A, 0xFF7C93, 0xFFFFFF])
         #expect(OverlayColor.allCases.map(\.stroke) == [2, 2, 2, 2, 3])
         // Every stroke has an edge: 60% dark, or solid black for high contrast.
-        #expect(abs(rgba(OverlayColor.cyan.edge, dark: false).alpha - 0.6) < 0.005 && rgba(OverlayColor.cyan.edge, dark: false).hex == 0x14191A)
+        #expect(abs(rgba(OverlayColor.cyan.edge, dark: false).alpha - 0.6) < 0.005 && rgba(OverlayColor.cyan.edge, dark: false).hex == 0x0F1722)
         #expect(rgba(OverlayColor.highContrast.edge, dark: false) == (0, 1))
         // Callouts sit on other apps: they do not follow the appearance.
         for c in OverlayColor.allCases { #expect(rgba(c.color, dark: true) == rgba(c.color, dark: false)) }
