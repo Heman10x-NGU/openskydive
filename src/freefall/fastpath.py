@@ -14,7 +14,7 @@ from typing import Any, Callable
 from .commands import Command, validate_app_name
 from .live.resolve import exact_click_command
 
-REPEAT_WINDOW_S = 15.0
+REPEAT_WINDOW_S = 60.0  # people read for a while between scrolls
 
 NEGATION_RE = re.compile(
     r"\b(?:don['’]?t|do\s+not|not|never|actually|cancel|wait|instead|stop)\b",
@@ -40,17 +40,26 @@ RESUME_RE = re.compile(
     re.I,
 )
 
+# Dropped only in front of a scroll or a repeat. In POLITE_PREFIX_RE these would
+# turn dictated prose such as "just copy that" into cmd+c.
+SCROLL_FILLER_RE = re.compile(r"^\s*(?:(?:hey|ok|okay|now|and|so|just)\b\s*,?\s*)+", re.I)
+_SMALL = r"(?:just\s+)?(?:a\s+(?:little|tiny)\s+bit|a\s+bit|a\s+little|slightly)"
+_LARGE = r"a\s+lot|way\s+(?:down|up)|far"
 SCROLL_RE = re.compile(
-    r"^scroll\s+(down|up)(?:\s+(a\s+bit|a\s+little|slightly|a\s+lot|way\s+(?:down|up)|far))?$",
+    r"^(?P<verb>scroll|(?:keep|continue)\s+scrolling)"
+    r"(?:\s+(?P<dir>down|up))?"
+    rf"(?:\s+(?:(?P<small>{_SMALL})|(?P<large>{_LARGE})|some))?"
+    r"(?:\s+(?P<more>more|again|further|farther))?$",
     re.I,
 )
 
 REPEAT_MORE_RE = re.compile(
-    r"^(?:(a\s+little|a\s+bit|little|bit)\s+more|more|keep\s+going|again|one\s+more|even\s+more)$",
+    r"^(?:(a\s+little\s+bit|little\s+bit|a\s+little|a\s+bit|little|bit)\s+more|more|keep\s+going|again|one\s+more|even\s+more)$",
     re.I,
 )
 REPEAT_LESS_RE = re.compile(
-    r"^(?:(a\s+little|a\s+bit|little|bit)\s+less|less|too\s+much|back\s+(?:a\s+bit|a\s+little|up))$",
+    r"^(?:(a\s+little\s+bit|little\s+bit|a\s+little|a\s+bit|little|bit)\s+less|less|too\s+much|"
+    r"back\s+(?:a\s+little\s+bit|a\s+bit|a\s+little|up))$",
     re.I,
 )
 
@@ -123,6 +132,25 @@ def strip_utterance(text: str) -> str:
     return " ".join(s.split())
 
 
+def scroll_text(norm: str) -> str:
+    """`norm` without leading fillers. For scroll and repeat matching only."""
+    return strip_utterance(SCROLL_FILLER_RE.sub("", norm))
+
+
+def parse_scroll(norm: str) -> tuple[str, int] | None:
+    """(direction or "", pixels) for a spoken scroll. A bare "scroll" is None."""
+    m = SCROLL_RE.match(scroll_text(norm))
+    if not m:
+        return None
+    large = (m["large"] or "").lower()
+    direction = (m["dir"] or "").lower()
+    if not direction and large.startswith("way"):
+        direction = large.split()[-1]  # "scroll way up"
+    if not (direction or m["more"] or m["verb"].lower() != "scroll"):
+        return None
+    return direction, 160 if m["small"] else 720 if large else 360
+
+
 def _press_cmd(keys: list[str], *, app: str = "") -> Command:
     return Command("press", {"keys": list(keys)}, raw=f"press {'+'.join(keys)}", app=app)
 
@@ -188,9 +216,11 @@ class FastPath:
             return False
         if has_paused_task and RESUME_RE.match(norm):
             return True
-        if self._has_active_repeatable() and (REPEAT_MORE_RE.match(norm) or REPEAT_LESS_RE.match(norm)):
-            return True
-        if SCROLL_RE.match(norm) or ZOOM_IN_RE.match(norm) or ZOOM_OUT_RE.match(norm):
+        if self._has_active_repeatable():
+            repeat = scroll_text(norm)
+            if REPEAT_MORE_RE.match(repeat) or REPEAT_LESS_RE.match(repeat):
+                return True
+        if parse_scroll(norm) is not None or ZOOM_IN_RE.match(norm) or ZOOM_OUT_RE.match(norm):
             return True
         if any(p.match(norm) for p, _ in STATIC_SHORTCUTS):
             return True
@@ -205,6 +235,13 @@ class FastPath:
             return False
         ts, _, _ = self.last_repeatable
         return (self._clock() - ts) <= REPEAT_WINDOW_S
+
+    def _last_scroll_direction(self) -> str:
+        if self._has_active_repeatable():
+            _, kind, params = self.last_repeatable  # type: ignore[misc]
+            if kind == "scroll" and int(params["dy"]) < 0:
+                return "up"
+        return "down"
 
     def _parse_open_app(self, norm: str) -> str | None:
         m = OPEN_APP_RE.match(norm)
@@ -263,11 +300,12 @@ class FastPath:
         now = self._clock()
         cx, cy = center
 
-        # 3. Micro-repeat steering (15 s memory)
+        # 3. Micro-repeat steering (60 s memory)
         if self._has_active_repeatable():
             _, rkind, rparams = self.last_repeatable  # type: ignore[misc]
-            m_more = REPEAT_MORE_RE.match(norm)
-            m_less = REPEAT_LESS_RE.match(norm)
+            repeat = scroll_text(norm)
+            m_more = REPEAT_MORE_RE.match(repeat)
+            m_less = REPEAT_LESS_RE.match(repeat)
             if m_more or m_less:
                 reverse = bool(m_less)
                 small = bool((m_more and m_more.group(1)) or (m_less and m_less.group(1)))
@@ -297,16 +335,10 @@ class FastPath:
                     )
 
         # 4. Scroll shortcut
-        m_scroll = SCROLL_RE.match(norm)
-        if m_scroll:
-            direction = m_scroll.group(1).lower()
-            mod = (m_scroll.group(2) or "").lower()
-            if mod in {"a bit", "a little", "slightly"}:
-                amount = 160
-            elif mod in {"a lot", "far"} or mod.startswith("way"):
-                amount = 720
-            else:
-                amount = 360
+        scroll = parse_scroll(norm)
+        if scroll is not None:
+            direction, amount = scroll
+            direction = direction or self._last_scroll_direction()
             dy = amount if direction == "down" else -amount
             self.last_repeatable = (now, "scroll", {"dy": dy})
             return FastPathResult(

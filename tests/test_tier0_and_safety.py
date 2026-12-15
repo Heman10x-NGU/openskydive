@@ -254,15 +254,15 @@ def test_tier0_12_shortcuts_tiling_open_app_and_micro_repeat():
     r_lot = fp.match("scroll down a lot")
     assert r_lot and r_lot.commands[0].args["dy"] == 720
 
-    # Micro-repeat within 15 s
+    # Micro-repeat within 60 s
     now[0] += 5.0
     r_more = fp.match("a little more")
     assert r_more and r_more.commands[0].verb == "scroll" and r_more.commands[0].args["dy"] == 160
     now[0] += 3.0
     r_less = fp.match("less")
     assert r_less and r_less.commands[0].verb == "scroll" and r_less.commands[0].args["dy"] < 0
-    # After 15 s, memory expires
-    now[0] += 16.0
+    # After 60 s, memory expires
+    now[0] += 61.0
     assert fp.match("a little more") is None
 
     # 2-12 shortcuts

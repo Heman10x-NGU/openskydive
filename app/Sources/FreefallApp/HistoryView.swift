@@ -50,7 +50,7 @@ struct HistoryView: View {
                 Text("\(t.started.formatted(date: .omitted, time: .shortened)), \(t.state)").font(Sky.small).foregroundStyle(Sky.ink2)
             }
             Spacer()
-            Text(Self.seconds(t.duration)).font(Sky.data).foregroundStyle(Sky.ink2)
+            if let s = t.duration { Text(Self.seconds(s)).font(Sky.data).foregroundStyle(Sky.ink2) }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
@@ -63,7 +63,7 @@ struct HistoryView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: Sky.Space.m) {
                 Text(t.title).font(Sky.title).foregroundStyle(Sky.ink)
-                Text("\(Self.day(t.started)) \(t.started.formatted(date: .omitted, time: .shortened)), \(t.mode), \(t.steps.count) actions, \(Self.seconds(t.duration))")
+                Text("\(Self.day(t.started)) \(t.started.formatted(date: .omitted, time: .shortened)), \(t.mode), \(t.steps.count) actions\(t.duration.map { ", " + Self.seconds($0) } ?? "")")
                     .font(Sky.small).foregroundStyle(Sky.ink2)
                 if !t.notes.isEmpty { Text(t.notes.joined(separator: " ")).font(Sky.body).foregroundStyle(Sky.ink).textSelection(.enabled) }
                 VStack(spacing: 0) {

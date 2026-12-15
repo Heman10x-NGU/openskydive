@@ -16,6 +16,10 @@ public final class BrainProcess {
     }
 
     public private(set) var process: Process?
+    /// The brain's stdin. Nothing is ever written to it: when this app dies for
+    /// any reason the kernel closes our end, and the brain exits at end of file.
+    /// Releasing it stops the brain, so it lives exactly as long as `process`.
+    private(set) var lifeline: Pipe?
     public private(set) var spec: String?
     /// Where our brain listens, the token it expects, and the URL setting it was started for.
     private var endpoint: (url: URL, token: String, brainURL: String)?
@@ -122,7 +126,10 @@ public final class BrainProcess {
         env["PYTHONUNBUFFERED"] = "1"
         let token = BrainLaunch.newToken()
         env[BrainLaunch.tokenVariable] = token
+        env[BrainLaunch.exitWithParentVariable] = "1"
         p.environment = env
+        let lifeline = Pipe()
+        p.standardInput = lifeline
         let log = logURL
         FileManager.default.createFile(atPath: log.path, contents: nil)
         if let h = try? FileHandle(forWritingTo: log) {
@@ -135,6 +142,7 @@ public final class BrainProcess {
             return .failed("Could not start the brain (\(cmd.executable)): \(error.localizedDescription)")
         }
         process = p
+        self.lifeline = lifeline
         spec = providerSpec
         let deadline = Date().addingTimeInterval(startTimeout)
         while Date() < deadline {
@@ -149,9 +157,7 @@ public final class BrainProcess {
         }
         let tail = logTail()
         if p.isRunning { p.terminate() }
-        process = nil
-        spec = nil
-        endpoint = nil
+        forget()
         return .failed(BrainLaunch.explain(logTail: tail, port: port))
     }
 
@@ -175,6 +181,13 @@ public final class BrainProcess {
             while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
             if p.isRunning { kill(p.processIdentifier, SIGKILL) }
         }
+        forget()
+    }
+
+    private func forget() {
+        // `Process` can keep the pipe alive, so close our end instead of only releasing it.
+        try? lifeline?.fileHandleForWriting.close()
+        lifeline = nil
         process = nil
         spec = nil
         endpoint = nil

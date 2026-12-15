@@ -55,6 +55,10 @@ extension AppState {
     private func closeSession() {
         connection = UUID()
         session?.close()
+        if let id = session?.sessionID {
+            tasks = tasks.closing(session: id)
+            history?.save(tasks)
+        }
         session = nil
         signingIn = false  // the answer would come to the closed session
         liveStatus = live ? "Connecting" : nil
@@ -214,13 +218,8 @@ extension AppState {
     // MARK: - Task bookkeeping
 
     private func taskUpdated(_ t: TaskUpdated) {
-        let old = tasks.first { $0.id == t.task_id }
-        var record = old ?? TaskRecord(id: t.task_id, title: t.title, state: t.state, started: Date(), mode: (session?.config.mode ?? mode).rawValue)
-        record.state = t.state
-        record.title = t.title
-        if let notes = t.notes { record.notes = notes }
-        if t.state == "done" || t.state == "stopped" { record.ended = record.ended ?? Date() }
-        tasks = old == nil ? [record] + tasks : tasks.map { $0.id == record.id ? record : $0 }
+        guard let session, let id = session.sessionID else { return }
+        tasks = tasks.updating(t, session: id, mode: session.config.mode.rawValue)
         history?.save(tasks)
     }
 
@@ -230,17 +229,13 @@ extension AppState {
             request = r
         }
         if session?.busy == false { returnKeys() }
-        guard let i = tasks.firstIndex(where: { $0.state == "active" }) else { return }
-        let step = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
-        if let j = tasks[i].steps.firstIndex(where: { $0.id == c.cmd_id }) { tasks[i].steps[j] = step } else { tasks[i].steps.append(step) }
+        guard let id = session?.sessionID else { return }
+        tasks = tasks.adding(Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via), session: id)
     }
 
     private func clock(_ c: ClockReport) {
-        guard let i = tasks.firstIndex(where: { $0.steps.contains { $0.id == c.cmd_id } }),
-              let j = tasks[i].steps.firstIndex(where: { $0.id == c.cmd_id }) else { return }
-        var step = tasks[i].steps[j]
-        (step.see, step.send, step.think, step.act, step.app, step.check) = (c.obs, c.net, c.inf, c.disp, c.app, c.fb)
-        tasks[i].steps[j] = step
+        guard let id = session?.sessionID else { return }
+        tasks = tasks.timing(c, session: id)
         history?.save(tasks)
     }
 

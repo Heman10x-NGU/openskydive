@@ -19,6 +19,11 @@ from .dispatch import DryRunOnly
 from .session import Session
 
 
+# OpenSkydive.app sets this to "1" and holds the write end of our stdin. When the
+# app dies, even by `kill -9`, the kernel closes that pipe and stdin reads end of file.
+EXIT_WITH_PARENT = "OPENSKYDIVE_EXIT_WITH_PARENT"
+
+
 def socket_path(port):
     directory = Path.home() / ".freefall"
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -135,6 +140,7 @@ class Hub:
 
 async def serve(host, port, cfg):
     hub = Hub(cfg)
+    watch_parent = os.environ.pop(EXIT_WITH_PARENT, "") == "1"  # pop: not for our own children
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None]) as server:
         actual_port = server.sockets[0].getsockname()[1] if server.sockets else port
         sock = socket_path(actual_port)
@@ -152,10 +158,20 @@ async def serve(host, port, cfg):
             loop.remove_signal_handler(signal.SIGTERM)
             signal.raise_signal(signal.SIGTERM)
 
+        def parent_gone():
+            if not os.read(0, 4096):
+                loop.remove_reader(0)
+                terminate()
+
         loop = asyncio.get_running_loop()
         async with await asyncio.start_unix_server(hub.control, sock):
             if threading.current_thread() is threading.main_thread():
                 loop.add_signal_handler(signal.SIGTERM, terminate)
+                if watch_parent:
+                    try:
+                        loop.add_reader(0, parent_gone)
+                    except (OSError, ValueError) as exc:  # /dev/null on macOS
+                        print(f"note: cannot watch stdin for the app's exit ({exc})", flush=True)
             try:
                 remove_dead_sockets(sock.parent)
                 tmp_link.unlink(missing_ok=True)
@@ -165,4 +181,6 @@ async def serve(host, port, cfg):
                 await asyncio.Future()
             finally:
                 loop.remove_signal_handler(signal.SIGTERM)
+                if watch_parent:
+                    loop.remove_reader(0)
                 remove_sockets()

@@ -201,6 +201,12 @@ async def route_utterance(
     if not raw:
         return RouteDecision(addressed=False, mode="ignore", text="", reason="empty")
 
+    # Before the bystander filter, which would drop "keep scrolling" or "one more".
+    # It matches whole phrases only and refuses negations, so talk does not pass.
+    fp = fastpath or FastPath()
+    if fp.is_shortcut_like(raw, has_paused_task=has_paused_task):
+        return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="tier0_shortcut")
+
     if not explicit:
         addressed = await is_addressed_to_agent(
             raw,
@@ -210,10 +216,6 @@ async def route_utterance(
         )
         if not addressed:
             return RouteDecision(addressed=False, mode="ignore", text=raw, reason="bystander")
-
-    fp = fastpath or FastPath()
-    if fp.is_shortcut_like(raw, has_paused_task=has_paused_task):
-        return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="tier0_shortcut")
 
     if fp.extract_click_target(raw) is not None:
         return RouteDecision(addressed=True, mode="ax_click", text=raw, reason="ax_click_target")

@@ -18,7 +18,7 @@ struct Step: Identifiable, Codable, Equatable {
 }
 
 struct TaskRecord: Identifiable, Codable, Equatable {
-    var id: String
+    var id: String  // "<session id>/<task id>"; plain task ids in older files
     var title: String
     var state: String  // active | queued | done | stopped
     var started: Date
@@ -26,7 +26,68 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var mode: String
     var notes: [String] = []
     var steps: [Step] = []
-    var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
+    var isOpen: Bool { state == "active" || state == "queued" }
+    /// Seconds from start to end, or to now while it is open. nil when the app
+    /// went away before the end was recorded.
+    var duration: Double? { (ended ?? (isOpen ? Date() : nil))?.timeIntervalSince(started) }
+}
+
+/// The brain numbers tasks and commands from 1 again in every session, while
+/// history keeps them all. So a session may only touch its own records.
+extension [TaskRecord] {
+    static func recordID(session: String, task: String) -> String { "\(session)/\(task)" }
+
+    private func position(session: String, where match: (TaskRecord) -> Bool) -> Int? {
+        let prefix = Self.recordID(session: session, task: "")
+        return firstIndex { $0.id.hasPrefix(prefix) && match($0) }
+    }
+
+    /// Add or update the record of a task. The newest task comes first.
+    func updating(_ t: TaskUpdated, session: String, mode: String, now: Date = Date()) -> [TaskRecord] {
+        let id = Self.recordID(session: session, task: t.task_id)
+        let old = first { $0.id == id }
+        var record = old ?? TaskRecord(id: id, title: t.title, state: t.state, started: now, mode: mode)
+        record.state = t.state
+        record.title = t.title
+        if let notes = t.notes { record.notes = notes }
+        if t.state == "done" || t.state == "stopped" { record.ended = record.ended ?? now }
+        return old == nil ? [record] + self : map { $0.id == id ? record : $0 }
+    }
+
+    /// Add a step to the session's active task, or replace the one with its id.
+    func adding(_ step: Step, session: String) -> [TaskRecord] {
+        guard let i = position(session: session, where: { $0.state == "active" }) else { return self }
+        var out = self
+        if let j = out[i].steps.firstIndex(where: { $0.id == step.id }) { out[i].steps[j] = step } else { out[i].steps.append(step) }
+        return out
+    }
+
+    /// Put a command's timings on its step.
+    func timing(_ c: ClockReport, session: String) -> [TaskRecord] {
+        guard let i = position(session: session, where: { $0.steps.contains { $0.id == c.cmd_id } }),
+              let j = self[i].steps.firstIndex(where: { $0.id == c.cmd_id }) else { return self }
+        var out = self
+        var step = out[i].steps[j]
+        (step.see, step.send, step.think, step.act, step.app, step.check) = (c.obs, c.net, c.inf, c.disp, c.app, c.fb)
+        out[i].steps[j] = step
+        return out
+    }
+
+    /// Nothing more will be reported for the session's open tasks.
+    func closing(session: String, now: Date = Date()) -> [TaskRecord] {
+        let prefix = Self.recordID(session: session, task: "")
+        return map { $0.id.hasPrefix(prefix) ? $0.stoppedIfOpen(at: now) : $0 }
+    }
+}
+
+extension TaskRecord {
+    func stoppedIfOpen(at end: Date?) -> TaskRecord {
+        guard isOpen else { return self }
+        var record = self
+        record.state = "stopped"
+        record.ended = ended ?? end
+        return record
+    }
 }
 
 extension Step {
@@ -62,9 +123,10 @@ struct HistoryStore {
         return HistoryStore(url: dir.appendingPathComponent("history.json"))
     }
 
+    /// Tasks still open in the file belong to a run that crashed. Their end is unknown.
     func load() -> [TaskRecord] {
         guard let d = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
+        return ((try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []).map { $0.stoppedIfOpen(at: nil) }
     }
 
     func save(_ tasks: [TaskRecord]) {

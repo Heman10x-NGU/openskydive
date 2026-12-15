@@ -62,6 +62,9 @@ public enum BrainLaunch {
     /// Child environment variable holding the bearer token the WebSocket upgrade must carry.
     public static let tokenVariable = "OPENSKYDIVE_TOKEN"
 
+    /// Child environment variable that makes the brain exit when its stdin reaches end of file.
+    public static let exitWithParentVariable = "OPENSKYDIVE_EXIT_WITH_PARENT"
+
     /// A fresh 32-byte token as 64 hex digits (the system generator is cryptographically secure).
     public static func newToken() -> String {
         (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()

@@ -48,6 +48,66 @@ import Testing
         #expect(!b.running)
     }
 
+    /// A stand-in brain that says what its stdin is, then waits for end of file.
+    func standIn(_ name: String) throws -> (brain: BrainProcess, script: URL) {
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("openskydive-brain-\(UUID().uuidString)")
+        try """
+        #!/bin/sh
+        [ -p /dev/stdin ] && echo "stdin=pipe exit_with_parent=$OPENSKYDIVE_EXIT_WITH_PARENT"
+        echo "OPENSKYDIVE_READY port=28765"
+        exec cat
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let b = BrainProcess()
+        b.install = BrainLaunch.Install(python: script.path)
+        b.logURL = scratchLog(name)
+        b.startTimeout = 5
+        return (b, script)
+    }
+
+    func exits(_ p: Process, within seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        return !p.isRunning
+    }
+
+    /// The kernel closes our end of the pipe when the app dies, which is what
+    /// closing it here stands for.
+    @Test func brainReadsEndOfFileWhenTheAppGoesAway() throws {
+        let (b, script) = try standIn("lifeline")
+        defer { try? FileManager.default.removeItem(at: script) }
+        #expect(b.start(host: "127.0.0.1", port: 0, providerSpec: "fake:demo", keys: [:]) == .started)
+        let p = try #require(b.process), lifeline = try #require(b.lifeline)
+        #expect(b.logHead().contains("stdin=pipe exit_with_parent=1"))
+        // Another child of the app must not hold the pipe open.
+        let other = Process()
+        other.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        other.arguments = ["30"]
+        try other.run()
+        defer { other.terminate() }
+        #expect(!exits(p, within: 0.3))  // held open while the app lives
+        try lifeline.fileHandleForWriting.close()
+        #expect(exits(p, within: 2))
+        #expect(p.terminationReason == .exit && p.terminationStatus == 0)  // end of file, no signal
+        #expect(other.isRunning)
+        b.stop()
+        #expect(b.process == nil && b.lifeline == nil)
+    }
+
+    @Test func stoppingOrFailingLetsGoOfTheLifeline() throws {
+        let (b, script) = try standIn("stop")
+        defer { try? FileManager.default.removeItem(at: script) }
+        #expect(b.start(host: "127.0.0.1", port: 0, providerSpec: "fake:demo", keys: [:]) == .started)
+        b.stop()
+        #expect(b.process == nil && b.lifeline == nil)
+        b.install = BrainLaunch.Install(python: "/usr/bin/false")
+        guard case .failed = b.start(host: "127.0.0.1", port: 0, providerSpec: "fake:demo", keys: [:]) else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(b.process == nil && b.lifeline == nil)
+    }
+
     @Test(.enabled(if: BrainProcessTests.hasVenv)) func startsTheRepoBrainAndStopsIt() throws {
         let b = BrainProcess()
         b.install = BrainLaunch.Install(python: Self.venvPython, root: Self.root)

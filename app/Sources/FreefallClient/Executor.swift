@@ -259,6 +259,7 @@ public final class Executor {
         }
     }
 
+    /// Runs on the exec queue and takes `stateLock`, which main takes too: never call `DispatchQueue.main.sync` under that lock.
     func postAll(_ evs: [OSEvent], to target: PostTarget) throws {
         do {
             for e in evs {

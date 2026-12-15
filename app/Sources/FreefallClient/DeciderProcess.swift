@@ -6,6 +6,9 @@ import FreefallCore
 /// when the app quits. It never installs or downloads anything, and a server
 /// someone else started at that address is used as it is and never stopped.
 /// Nothing waits for it: until it answers, the brain uses the built-in rules.
+/// It is third-party code that ignores stdin, so unlike the brain it outlives a
+/// crash of the app. The next launch then finds it at its address, uses it, and
+/// does not stop it on quit. A clean quit does stop it.
 /// Output goes to ~/Library/Logs/OpenSkydive/decider.log.
 public final class DeciderProcess: @unchecked Sendable {
     /// The model `make decider` serves. Keep in step with the Makefile.

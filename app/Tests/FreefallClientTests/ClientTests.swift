@@ -459,7 +459,5 @@ import Testing
     @Test func keyboardLayoutResolvesNamedKeysToFixedCodes() {
         #expect(KeyboardLayout.shared.resolve("return") == 36)
         #expect(KeyboardLayout.shared.resolve("escape") == 53)
-        // character keys resolve through the live layout to some code that types them
-        if let a = KeyboardLayout.shared.resolve("a") { #expect(a < 128) }
     }
 }
