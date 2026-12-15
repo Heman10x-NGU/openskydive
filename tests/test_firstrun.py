@@ -36,6 +36,7 @@ def test_doctor_all_good(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     assert doctor_fixes(ALL_OK, {"openrouter", "openai"}, set(), Config()) == []
+    monkeypatch.setattr("freefall.cli._port_open", lambda *_: True)
     assert doctor_notes(Config()) == []
 
 
@@ -50,7 +51,10 @@ def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     assert "Microphone is blocked for Terminal" in text
     assert "No model is reachable" in text and "fake:demo" in text
     assert not any("MISSING" in f for f in fixes)
-    assert "offline 'local' checker" in doctor_notes(Config())[0]
+    assert "offline 'local' checker" in doctor_notes(Config(decider="openai:gpt-6-luna"))[0]
+    monkeypatch.setattr("freefall.cli._port_open", lambda *_: False)
+    (note,) = doctor_notes(Config())
+    assert "built-in rules answer" in note and "make decider" in note
 
 
 def test_doctor_points_to_a_model_you_have_a_key_for(monkeypatch):
@@ -64,6 +68,11 @@ def test_doctor_local_server_counts_as_a_model(monkeypatch):
     _clear_keys(monkeypatch)
     fixes = doctor_fixes(ALL_OK, set(), {"ollama"}, Config(provider="ollama:llama3", decider="local"))
     assert fixes == []
+
+
+def test_doctor_accepts_a_chatgpt_plan_without_a_key(monkeypatch):
+    _clear_keys(monkeypatch)
+    assert doctor_fixes(ALL_OK, set(), set(), Config(provider="codex", decider="local")) == []
 
 
 def test_serve_falls_back_to_local_decider(monkeypatch):

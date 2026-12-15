@@ -4,7 +4,8 @@ import asyncio
 import hmac
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
@@ -48,6 +49,17 @@ class Decision(BaseModel):
     levels: int | None = Field(None, ge=2, le=10)
 
 
+def control_sockets():
+    """Brains that may have the app connected, likeliest first: the one started
+    last, the default port, then the others, newest first."""
+    paths = [active_socket_path(), socket_path(8765)]
+    others = {}
+    for path in Path(paths[0]).parent.glob("control-*.sock"):
+        with suppress(OSError):  # its brain may quit right now
+            others[path] = path.lstat().st_mtime
+    return list(dict.fromkeys([*paths, *sorted(others, key=others.get, reverse=True)]))
+
+
 class Bridge:
     def __init__(self):
         self.local = None
@@ -59,12 +71,7 @@ class Bridge:
 
     async def call(self, op, **args):
         port_env = os.getenv("FREEFALL_PORT")
-        candidates = (
-            [socket_path(int(port_env))]
-            if port_env
-            else [active_socket_path(), socket_path(8765)]
-        )
-        for path in candidates:
+        for path in [socket_path(int(port_env))] if port_env else control_sockets():
             try:
                 reader, writer = await asyncio.open_unix_connection(path, limit=16 << 20)
             except (FileNotFoundError, ConnectionRefusedError, OSError):
@@ -72,15 +79,18 @@ class Bridge:
             try:
                 writer.write(json.dumps(dict(op=op, **args)).encode() + b"\n")
                 await writer.drain()
-                response = json.loads(await reader.readline())
+                line = await reader.readline()
             finally:
                 writer.close()
+            if not line:  # never send it to another brain: it may have run already
+                raise ValueError("OpenSkydive stopped before it answered")
+            response = json.loads(line)
             if "error" in response:
                 raise ValueError(response["error"])
             if "value" in response:
                 await self.close()
                 return response["value"]
-            break
+            # {"offline": true}: no app is connected to this brain, try the next.
         if not self.local:
             self.local = Session(load_config())
         return await self.local.call(op, **args)

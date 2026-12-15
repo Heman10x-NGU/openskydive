@@ -20,7 +20,8 @@ help:
 	@echo "make doctor      check permissions, keys and models, with fixes in plain words"
 	@echo "make demo        safe dry run in the terminal with the scripted demo model (no key)"
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
-	@echo "make decider     run a local decision model on http://127.0.0.1:8000 (first run downloads it)"
+	@echo "make decider     install and run the default decision model, OpenDecider nano, on http://127.0.0.1:8000"
+	@echo "                 (first run downloads 0.8 GB; after that the app starts it by itself)"
 	@echo "make test        Python tests and Swift tests"
 	@echo "make clean       remove .venv and build output"
 

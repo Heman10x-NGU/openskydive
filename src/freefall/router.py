@@ -165,6 +165,9 @@ async def is_addressed_to_agent(
     return False
 
 
+MIN_COMMAND_P = 0.6  # typed prose is easy to undo; a sentence run as a command is not
+
+
 async def _is_focused_command(text: str, decider: Decider | None, timeout_s: float) -> bool:
     """Command or prose? Asked only for text no rule settles. Prose when unsure."""
     name = getattr(decider, "name", "")
@@ -176,7 +179,9 @@ async def _is_focused_command(text: str, decider: Decider | None, timeout_s: flo
         answers = await asyncio.wait_for(decider.decide([dq.focused_intent()], text=text), timeout=timeout_s)
     except Exception:
         return False
-    return bool(answers) and answers[0].choice == "command"
+    if not answers or answers[0].choice != "command":
+        return False
+    return (answers[0].probabilities or {}).get("command", 1.0) >= MIN_COMMAND_P
 
 
 async def route_utterance(

@@ -415,6 +415,8 @@ class LiveAgent:
         return {"ok": True, "done": done}
 
     async def tool_check(self, question: str = "") -> dict:
+        if not getattr(self.decider, "supports_images", False):  # it would make an answer up
+            return {"ok": False, "error": "no verifier can see the screen: judge from the newest frame yourself"}
         if self.last_act_t is not None:
             # look at a frame taken after the last action
             await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.15, timeout=1.2)

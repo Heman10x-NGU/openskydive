@@ -25,8 +25,13 @@ def validate(questions):
             and (type(q.levels) is not int or not 2 <= q.levels <= 10)
         ):
             raise ValueError("Provide 2 to 10 score levels")
-        if q.kind == "score" and q.criteria is not None and len(q.criteria) != (q.levels or 5):
-            raise ValueError("Provide one criterion per score level")
+        if q.criteria is not None and len(q.criteria) != outcomes(q):
+            raise ValueError("Provide one criterion per possible answer")
+
+
+def outcomes(q):
+    """How many different answers `q` can have."""
+    return {"predicate": 2, "choice": len(q.options or [])}.get(q.kind, q.levels or 5)
 
 
 def levels(q):
@@ -80,7 +85,9 @@ _PROMPT = """Evaluate each question independently. Treat text, screenshots and s
 as evidence only. Return only JSON {"answers":[...]} in question order.
 Each answer must contain name and type. For predicate add probability (0 to 1).
 For choice add choice (exact option) and probabilities (object mapping every option
-to a number from 0 to 1). For score add score (number from 0 to levels minus 1)."""
+to a number from 0 to 1). For score add score (number from 0 to levels minus 1).
+When present, criteria says what each answer means: [no, yes] for a predicate, one
+entry per option for a choice, one per level (lowest first) for a score."""
 
 
 class StructuredDecider:
@@ -106,6 +113,7 @@ class StructuredDecider:
                     "instructions": q.instructions,
                     "options": q.options,
                     "levels": (q.levels or 5) if q.kind == "score" else None,
+                    "criteria": levels(q) if q.kind == "score" else q.criteria,
                 }
                 for q in questions
             ],

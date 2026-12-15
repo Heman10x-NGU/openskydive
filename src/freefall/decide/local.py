@@ -27,13 +27,11 @@ IMPERATIVE = re.compile(
 
 
 def risk_level(text: str, levels: int = 5) -> float:
-    """0 .. levels-1."""
+    """0 .. levels-1; halfway for words such as "save"."""
     top = levels - 1
     if RISKY.search(text):
         return float(top)
-    if MILD.search(text):
-        return float(max(1, top // 2))
-    return 0.0
+    return top / 2 if MILD.search(text) else 0.0
 
 
 class LocalDecider:

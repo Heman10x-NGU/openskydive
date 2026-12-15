@@ -7,6 +7,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import __version__
 from .config import Config, load_config, split_spec
@@ -16,6 +17,7 @@ DEFAULT_PING_MODELS = {
     "anthropic": "anthropic:claude-haiku-5-5",
     "gemini": "gemini:gemini-3.1-flash-lite",
     "openrouter": "openrouter:google/gemini-3.1-flash-lite",
+    "deepseek": "deepseek:deepseek-flash",
 }
 
 
@@ -60,9 +62,7 @@ def _vendor_has_key(cfg: Config, spec: str) -> bool:
     if vendor == "codex":
         return True  # signs in with ChatGPT, no key
     if vendor in {"systemone", "opendecider"}:
-        from .decide.systemone import is_loopback
-
-        return is_loopback(rest or cfg.base_url("systemone")) or bool(cfg.api_key("systemone") or cfg.api_key("typesafe"))
+        return True  # the user named this server; most need no key, and one that does answers 401
     key_vendor = {
         "claude": "anthropic", "google": "gemini", "gemini-live": "gemini", "gemini-computer-use": "gemini",
         "openai-realtime": "openai", "realtime": "openai",
@@ -120,13 +120,16 @@ async def _local_servers(cfg: Config) -> list[tuple[str, str]]:
     import httpx
 
     out = []
-    async with httpx.AsyncClient(timeout=0.5) as c:
+    async with httpx.AsyncClient(timeout=0.5, trust_env=False) as c:
         for vendor in ("ollama", "lmstudio", "vllm"):
             url = cfg.base_url(vendor)
             try:
                 r = await c.get(f"{url}/models")
-                n = len(r.json().get("data", [])) if r.status_code == 200 else 0
-                out.append((vendor, f"reachable at {url} ({n} models)"))
+                reply = r.json() if r.status_code == 200 else {"data": []}
+                if "data" not in reply:  # OpenDecider has vLLM's default port, and cannot plan
+                    out.append((vendor, f"not running (another server answers at {url})"))
+                    continue
+                out.append((vendor, f"reachable at {url} ({len(reply.get('data') or [])} models)"))
             except Exception:
                 out.append((vendor, f"not running ({url})"))
     return out
@@ -170,7 +173,7 @@ def doctor_fixes(perms: list[tuple[str, str, str]], key_vendors: set[str], local
                      f"{host_app}, then quit and reopen it. Shortcut: "
                      f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'")
     vendor, _ = split_spec(cfg.provider)
-    usable = bool(key_vendors) or bool(local_up)
+    usable = bool(key_vendors) or bool(local_up) or vendor == "codex"  # codex: uses the ChatGPT sign-in
     if not usable:
         fixes.append("No model is reachable: no API key in the environment and no local server running. Pick one: "
                      "export OPENROUTER_API_KEY=... (one key, many models), or paste a key in OpenSkydive.app > "
@@ -185,12 +188,32 @@ def doctor_fixes(perms: list[tuple[str, str, str]], key_vendors: set[str], local
     return fixes
 
 
+def _decider_down(cfg: Config) -> str | None:
+    """A plain sentence when the configured decision server is on this Mac and
+    not running, else None. A refused connection takes well under a millisecond."""
+    from .providers._http import is_loopback
+
+    vendor, rest = split_spec(cfg.decider)
+    if vendor not in {"systemone", "opendecider"}:
+        return None
+    url = rest or cfg.base_url("systemone")
+    if not is_loopback(url):
+        return None
+    at = urlsplit(url)
+    if _port_open(at.hostname or "", at.port or (443 if at.scheme == "https" else 80)):
+        return None
+    return (f"The decision model at {at.scheme}://{at.netloc} is not running, so the built-in rules answer. "
+            "Start it with: make decider")
+
+
 def doctor_notes(cfg: Config) -> list[str]:
     """Things that work but could be better. Not problems."""
     notes = []
+    if down := _decider_down(cfg):
+        notes.append(down)
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(f"The safety checker {cfg.decider} has no key, so OpenSkydive uses the offline 'local' checker. "
-                     "That works; set OPENAI_API_KEY for a smarter one.")
+                     "That works; for a smarter one without a key, run: make decider")
     return notes
 
 
@@ -204,9 +227,11 @@ def pointer_check(cfg: Config) -> tuple[str, str | None]:
 def _port_open(host: str, port: int) -> bool:
     import socket
 
-    with socket.socket() as s:
-        s.settimeout(0.3)
-        return s.connect_ex((host, port)) == 0
+    try:
+        with socket.create_connection((host, port), timeout=0.3):
+            return True
+    except OSError:
+        return False
 
 
 def cmd_doctor(args) -> int:
@@ -228,7 +253,7 @@ def cmd_doctor(args) -> int:
     except Exception as exc:
         print(f"\nDisplays: error {exc}")
     print("\nProvider keys (env var names only, values never printed):")
-    for vendor in ("openai", "anthropic", "gemini", "openrouter", "openai-compatible", "typesafe", "deepgram"):
+    for vendor in ("openai", "anthropic", "gemini", "openrouter", "deepseek", "openai-compatible", "typesafe", "deepgram"):
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")
@@ -291,6 +316,9 @@ async def _run_async(args, cfg: Config) -> int:
     decider_spec = cfg.decider
     if not _vendor_has_key(cfg, decider_spec):
         out(f"decider {decider_spec}: key missing, using offline 'local' decider")
+        decider_spec = "local"
+    elif down := _decider_down(cfg):
+        out(down)
         decider_spec = "local"
     decider = get_decider(decider_spec, cfg)
     out(f"provider={provider.name} decider={getattr(decider, 'name', decider_spec)}")
@@ -537,7 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
     r.add_argument("--provider", help="vendor:model, e.g. openrouter:google/gemini-3.1-flash-lite")
-    r.add_argument("--decider", help="local | openai:gpt-6-luna | structured:<provider> | jev")
+    r.add_argument("--decider", help="systemone:<url> (default: OpenDecider nano on this Mac) | local | openai:gpt-6-luna | structured:<provider> | jev")
     r.add_argument("--text", help="task text")
     r.add_argument("--voice", action="store_true", help="listen on the microphone")
     r.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
@@ -603,6 +631,8 @@ def serve_notes(cfg: Config) -> list[str]:
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
         cfg.decider = "local"
+    elif down := _decider_down(cfg):
+        notes.append(down)  # it is asked again for each decision, so it may start later
     if not _vendor_has_key(cfg, cfg.provider):
         vendor, _ = split_spec(cfg.provider)
         env = KEY_ENV_FOR.get(vendor, f"a {vendor} key")

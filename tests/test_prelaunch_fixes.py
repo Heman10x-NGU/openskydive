@@ -14,7 +14,8 @@ from freefall.decide.jev import wire_answers, wire_questions
 from freefall.decide.local import LocalDecider
 from freefall.decide.structured import answers, validate
 from freefall.safety.gate import SafetyGate
-from freefall.server.session import MAX_AX_CHOICES, Session
+from freefall.live.resolve import MAX_AX_CHOICES
+from freefall.server.session import Session
 from test_tier0_and_safety import run, ws_client, ws_send, ws_until
 
 
@@ -127,10 +128,9 @@ def test_score_range_follows_the_number_of_levels():
 # ----------------------------------------------------------- risk criteria
 
 def test_risk_levels_say_what_they_mean():
-    criteria = wire_questions([risk()])["risk"]["criteria"]
-    assert len(set(criteria)) == 5
-    assert [c.split(":")[0] for c in criteria] == ["Harmless", "Minor", "Moderate", "Serious", "Critical"]
-    assert "irreversible or costly" in criteria[-1]
+    question = wire_questions([risk()])["risk"]
+    assert question["type"] == "score"
+    assert [c.split(":")[0] for c in question["criteria"]] == ["Harmless", "Hard to undo"]
 
 
 @pytest.mark.parametrize("question, count", [
@@ -142,9 +142,14 @@ def test_other_scales_fall_back_to_numbered_levels(question, count):
     assert criteria == [f"Level {i} on a scale from 0 to {count - 1}" for i in range(count)]
 
 
-def test_criteria_must_match_the_levels():
+@pytest.mark.parametrize("question", [
+    Question("x", "score", "?", levels=3, criteria=["low", "high"]),
+    Question("x", "predicate", "?", criteria=["yes"]),
+    Question("x", "choice", "?", options=["a", "b"], criteria=["only a"]),
+])
+def test_criteria_must_match_the_possible_answers(question):
     with pytest.raises(ValueError, match="criterion"):
-        validate([Question("x", "score", "?", levels=3, criteria=["low", "high"])])
+        validate([question])
 
 
 # ---------------------------------------------------------- long AX lists
@@ -194,10 +199,11 @@ def test_tier1_finds_an_element_late_in_the_ax_order(monkeypatch, target, title,
     cmd, picker = choose(monkeypatch, target, elements, title)
     assert cmd is not None and cmd.target_label == title and cmd.args["y"] == y + 5
     assert len(picker.options) == MAX_AX_CHOICES + 1 and picker.options[-1] == "none of these"
-    # Numbered top to bottom, the same way in the options and in the sanitized list.
-    shown = picker.text.splitlines()[1:-1]
-    heights = [int(line.split("@(")[1].split(",")[1]) for line in shown]
-    assert len(shown) == MAX_AX_CHOICES and heights == sorted(heights)
+    # Numbered top to bottom.
+    heights = {f"{e['title']} button": e["y"] for e in elements}
+    shown = [heights[o.split(". ", 1)[1]] for o in picker.options[:-1]]
+    assert shown == sorted(shown)
+    assert picker.text == f"User request: click {target}"
 
 
 def test_tier1_best_match_survives_many_partial_matches(monkeypatch):
@@ -225,4 +231,4 @@ def test_tier1_keeps_a_target_made_of_stop_words(monkeypatch):
 def test_tier1_short_lists_keep_every_visible_element(monkeypatch):
     elements = rows(MAX_AX_CHOICES)[::-1] + [dict(rows(1)[0], title="Hidden", w=0), "junk"]
     _, picker = choose(monkeypatch, "row", elements, "nothing")
-    assert picker.options == [f"{i + 1}. AXButton 'Row {i}'" for i in range(MAX_AX_CHOICES)] + ["none of these"]
+    assert picker.options == [f"{i + 1}. Row {i} button" for i in range(MAX_AX_CHOICES)] + ["none of these"]

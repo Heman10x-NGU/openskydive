@@ -4,7 +4,12 @@ import asyncio
 import hmac
 import json
 import os
+import signal
+import socket
 import struct
+import threading
+import time
+from contextlib import suppress
 from pathlib import Path
 
 from websockets.asyncio.server import serve as listen
@@ -25,6 +30,21 @@ def socket_path(port):
 
 def active_socket_path():
     return socket_path(0).parent / "control-active.sock"
+
+
+def remove_dead_sockets(directory):
+    """Delete the control sockets of brains that were killed. A young one may
+    belong to a brain that is just starting, so it stays."""
+    for path in directory.glob("control-*.sock"):
+        with suppress(OSError):
+            if path.is_symlink() or time.time() - path.stat().st_mtime < 60:
+                continue
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(0.2)
+                try:
+                    probe.connect(str(path))
+                except ConnectionRefusedError:
+                    path.unlink()
 
 
 class Hub:
@@ -107,6 +127,8 @@ class Hub:
         try:
             writer.write(json.dumps(result).encode() + b"\n")
             await writer.drain()
+        except ConnectionError:
+            pass  # the caller hung up
         finally:
             writer.close()
 
@@ -118,16 +140,29 @@ async def serve(host, port, cfg):
         sock = socket_path(actual_port)
         active = sock.parent / "control-active.sock"
         tmp_link = sock.parent / f".control-active-{os.getpid()}.sock"
+
+        def remove_sockets():
+            with suppress(OSError):
+                sock.unlink(missing_ok=True)
+                if active.is_symlink() and os.readlink(active) == sock.name:
+                    active.unlink(missing_ok=True)
+
+        def terminate():  # the app stops its brain this way; Python would skip `finally`
+            remove_sockets()
+            loop.remove_signal_handler(signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
+
+        loop = asyncio.get_running_loop()
         async with await asyncio.start_unix_server(hub.control, sock):
+            if threading.current_thread() is threading.main_thread():
+                loop.add_signal_handler(signal.SIGTERM, terminate)
             try:
+                remove_dead_sockets(sock.parent)
                 tmp_link.unlink(missing_ok=True)
                 os.symlink(sock.name, tmp_link)
                 os.replace(tmp_link, active)
                 print(f"OPENSKYDIVE_READY port={actual_port}", flush=True)
                 await asyncio.Future()
             finally:
-                try:
-                    if active.is_symlink() and os.readlink(active) == sock.name:
-                        active.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                loop.remove_signal_handler(signal.SIGTERM)
+                remove_sockets()

@@ -110,7 +110,7 @@ import Testing
         #expect(BrainCatalog.keyAccounts.contains("TYPESAFE_API_KEY") && BrainCatalog.keyAccounts.contains("DEEPSEEK_API_KEY"))
         #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.choice(id: "fake")) == .dryRun)
         #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.chatGPT) == .drive)
-        #expect(BrainCatalog.ollamaModels(Data(#"{"models":[{"name":"a:1"},{"name":"b"}]}"#.utf8)) == ["a:1", "b"])
+        #expect(BrainCatalog.ollamaModels(Data(#"{"models":[{"name":"a:1"},{"name":"b"}]}"#.utf8)).map(\.name) == ["a:1", "b"])
         #expect(BrainCatalog.ollamaModels(Data("<html>".utf8)).isEmpty)
     }
 
@@ -119,11 +119,19 @@ import Testing
             #expect(BrainCatalog.readsImages(m), "\(m)")
         }
         for m in ["llama3.2", "llama3.2:3b", "qwen2.5:7b", "gemma3:1b", "vlad/mistral", ""] { #expect(!BrainCatalog.readsImages(m), "\(m)") }
+        // What Ollama itself says about a model wins over its name.
+        let tags = #"""
+        {"models": [{"name": "embeddinggemma-2", "capabilities": ["vision", "embedding"]}, {"name": "qwen2.5vl-text", "capabilities": ["completion"]},
+                    {"name": "qwen3.5:9b", "capabilities": ["completion", "vision"]}, {"name": "gemma4", "capabilities": ["vision", "completion"]},
+                    {"name": "llava:7b"}, {"name": "llama3.2"}]}
+        """#
+        #expect(BrainCatalog.ollamaModels(Data(tags.utf8)).map(\.readsImages) == [false, false, true, true, true, false])
         let missing = BrainCatalog.choice(id: "ollama").defaultModel
+        func installed(_ names: String...) -> [OllamaModel] { names.map { OllamaModel(name: $0) } }
         #expect(missing == "qwen3-vl:2b")
-        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: ["llama3.2", "llava:7b"]) == "llava:7b")
-        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: ["llama3.2", "qwen2.5:7b"]) == nil)
-        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: ["llava:7b", missing]) == nil)
+        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llama3.2", "llava:7b")) == "llava:7b")
+        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llama3.2", "qwen2.5:7b")) == nil)
+        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llava:7b", missing)) == nil)
     }
 
     // MARK: Overlay color by voice
@@ -142,7 +150,8 @@ import Testing
 
     @Test func decisionModelsHaveTheDocumentedSpecs() {
         #expect(DecisionModel.allCases.map { $0.spec(server: "http://127.0.0.1:8000") }
-            == ["local", "systemone:http://127.0.0.1:8000", "openai:gpt-6-luna", "typesafe:jev-latest"])
+            == ["systemone:http://127.0.0.1:8000", "local", "openai:gpt-6-luna", "typesafe:jev-latest"])
+        #expect(DecisionModel.standard == .server && DecisionModel.standard.name == "OpenDecider nano (local)")
         #expect(DecisionModel.server.spec(server: "nonsense") == "systemone:http://127.0.0.1:8000")
         #expect(DecisionModel.serverURL(" https://decide.example/ ") == "https://decide.example/")
         #expect(DecisionModel.serverURL("file:///etc/passwd") == nil && DecisionModel.serverURL("http://") == nil)

@@ -14,6 +14,10 @@ def question(q):
     item = {"name": q.name, "type": q.kind, "instructions": q.instructions}
     if q.kind == "choice":
         item["choices"] = [{"value": option} for option in q.options]
+        for choice, meaning in zip(item["choices"], q.criteria or ()):
+            choice["description"] = meaning
+    elif q.kind == "predicate" and q.criteria:  # this API has no field for it
+        item["instructions"] += " No: {}. Yes: {}.".format(*q.criteria)
     elif q.kind == "score":
         item["levels"] = [
             {"label": str(i), "description": label} for i, label in enumerate(levels(q))

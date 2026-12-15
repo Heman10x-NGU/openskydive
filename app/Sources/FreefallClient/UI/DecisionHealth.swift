@@ -6,6 +6,8 @@ public enum DecisionHealth: Equatable, Sendable {
     /// It answers, with the name of its model when it gives one.
     case running(model: String?)
     case notRunning
+    /// This app started it and it still loads its model.
+    case starting
     /// macOS does not let the app ask: plain http to another network. The brain
     /// is not bound by that rule, so the server may well run.
     case unknown

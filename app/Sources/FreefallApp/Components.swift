@@ -224,9 +224,9 @@ struct BrainSetup: View {
         if let models = state.ollamaModels, !models.isEmpty {
             SettingRow(title: "Model", note: "Choose one that reads images.") {
                 SkyMenu("Model", selection: Binding(get: { state.model(for: brain) }, set: { state.pick(model: $0, for: brain) }),
-                        options: models.map { ($0, $0) })
+                        options: models.map { ($0.name, $0.name) })
             }
-            if !models.contains(where: BrainCatalog.readsImages) {
+            if !models.contains(where: \.readsImages) {
                 Text("OpenSkydive needs a model that reads images. Run: ollama pull \(brain.defaultModel)")
                     .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }

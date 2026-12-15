@@ -48,12 +48,17 @@ import Testing
         #expect(!b.running)
     }
 
-    @Test(.enabled(if: BrainProcessTests.hasVenv)) func startsTheRepoBrainAndStopsIt() {
+    @Test(.enabled(if: BrainProcessTests.hasVenv)) func startsTheRepoBrainAndStopsIt() throws {
         let b = BrainProcess()
         b.install = BrainLaunch.Install(python: Self.venvPython, root: Self.root)
         b.logURL = scratchLog("live")
         let port = freePort()
-        let out = b.start(host: "127.0.0.1", port: port, providerSpec: "fake:demo", keys: ["OPENAI_API_KEY": ""])
+        // A home of its own, with a path short enough for the control socket. In
+        // the real one it would take the app's place for MCP.
+        let home = "/tmp/osd-\(UUID().uuidString.prefix(8))"
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let out = b.start(host: "127.0.0.1", port: port, providerSpec: "fake:demo", keys: ["OPENAI_API_KEY": "", "HOME": home])
         #expect(out == .started, "log: \(b.logTail())")
         #expect(b.running && b.spec == "fake:demo")
         #expect(BrainProcess.listening(host: "127.0.0.1", port: port))

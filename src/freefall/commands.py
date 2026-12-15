@@ -505,7 +505,11 @@ def coordinate_space(provider, override: str | None = None) -> str:
     return space if space in COORDINATE_SPACES else PIXELS
 
 
+# These write points on the grid even when asked for pixels: Gemini, Gemma 4,
+# Qwen3-VL, and Qwen 3.5 and later. Qwen2.5-VL writes pixels.
+GRID_MODELS = re.compile(r"gemini|gemma-?4|qwen-?3(?:-?vl|\.\d)", re.I)
+
+
 def model_space(model: str) -> str:
     """Convention by model id, for adapters that serve many vendors' models."""
-    low = model.lower()
-    return NORM1000 if ("gemini" in low or "qwen3-vl" in low or "qwen3vl" in low) else PIXELS
+    return NORM1000 if GRID_MODELS.search(model) else PIXELS

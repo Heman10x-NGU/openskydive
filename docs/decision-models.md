@@ -6,8 +6,8 @@ A decision model answers small typed questions ("how risky is this click?", "is 
 
 | Model | Runs on | Sees screenshots | Key | Setting |
 |---|---|---|---|---|
-| Built-in rules | Any Mac | No | None | `local` |
-| [OpenDecider nano](https://huggingface.co/manjunathshiva/opendecider-nano) (about 400M parameters, experimental) | Apple Silicon Mac (or Linux; requires PyTorch) | No | None | `systemone:http://127.0.0.1:8000` |
+| [OpenDecider nano](https://huggingface.co/manjunathshiva/opendecider-nano) (395M parameters, the default) | Apple Silicon Mac (or Linux; requires PyTorch) | No | None | `systemone:http://127.0.0.1:8000` |
+| Built-in rules (the fallback) | Any Mac | No | None | `local` |
 | [OpenDecider small, MLX 4-bit](https://huggingface.co/manjunathshiva/opendecider-small-mlx-4bit) (4B) | Apple Silicon, 2.6 GB of memory | No | None | `systemone:http://127.0.0.1:8000` |
 | [OpenDecider small, GGUF](https://huggingface.co/manjunathshiva/opendecider-small-GGUF) (4B) | Ollama or LM Studio | No | None | `systemone:http://127.0.0.1:8000` |
 | Your own checkpoint | Your server | No | None on this Mac | `systemone:<url>` |
@@ -15,37 +15,60 @@ A decision model answers small typed questions ("how risky is this click?", "is 
 | OpenAI Decisions | Cloud | Yes | `OPENAI_API_KEY` | `openai:gpt-6-luna` |
 | TypeSafe Jev | Cloud | Yes | `TYPESAFE_API_KEY` | `typesafe:jev-latest` |
 
-Start with OpenDecider nano. Its authors report 18 ms per question on an Apple M4 Max. To measure your own Mac, run `opendecider bench-speed manjunathshiva/opendecider-nano`.
+OpenDecider nano is the default in the app and in the terminal. While it is not running, the built-in rules answer. To measure your own Mac, run `~/.openskydive/decider-venv/bin/opendecider bench-speed manjunathshiva/opendecider-nano`.
 
 Text-only models read the command and the task, never the screen. OpenSkydive therefore skips two visual checks when you use one: whether the screen shows the task is done, and whether an unexpected change makes the plan stale. A task then ends when the planner says it is done, without a second opinion. To keep both checks, use a model that sees screenshots.
 
 ## Use a model
 
-In **OpenSkydive.app**, open **Settings** and paste the URL (such as `http://127.0.0.1:8000`) under **Decision model**.
+For the default, run `make decider` once (see the next section). To use another model in **OpenSkydive.app**, open **Settings > Decision model**. For a server of your own, choose **OpenDecider nano (local)** and paste its URL.
 
 For terminal runs, pass the setting for one command:
 
 ```bash
-openskydive run --decider systemone:http://127.0.0.1:8000 --text "open Safari"
+openskydive run --decider openai:gpt-6-luna --text "open Safari"
 ```
 
 Or set the CLI default in `~/.config/freefall/config.toml` (terminal runs only; the app uses its own Settings):
 
 ```toml
-decider = "systemone:http://127.0.0.1:8000"
+decider = "openai:gpt-6-luna"
 ```
 
 `opendecider:<url>` is another name for `systemone:<url>`.
 
-## OpenDecider nano (optional / experimental)
+## OpenDecider nano (default)
 
-The fastest way to try it in an isolated venv (`~/.openskydive/decider-venv`, pinned to `opendecider[serve]==0.9.0` and a fixed model revision) is:
+Install and start it:
 
 ```bash
 make decider
 ```
 
-Or install manually:
+This uses an isolated venv (`~/.openskydive/decider-venv`), `opendecider[serve]==0.9.0`, and a fixed model revision. The first run downloads 0.8 GB.
+
+Once it is installed, the app starts it when you use the default address and stops it when you quit. Its log is `~/Library/Logs/OpenSkydive/decider.log`. The app leaves a server that you started yourself running, and it never downloads the model: if the model is missing, Settings shows the command to run.
+
+When nothing answers at the address, each question falls back in well under a millisecond: the built-in rules judge risk, fuzzy clicks go to the planner, and dictated text is typed.
+
+### Measured results
+
+Measured on 2026-12-16 on an Apple Silicon Mac (MPS), through the same code paths the app uses. The wording and thresholds were chosen on the tuning cases. The held-out cases were not used for tuning. All cases are short English phrases written for this test, so the numbers are a rough check of everyday use.
+
+| Question | Tuning cases | Held-out cases | Median time |
+|---|---|---|---|
+| Risk: harmless steps under 0.6 | 42 of 42 | 29 of 32 | 49 ms |
+| Risk: risky steps at 0.6 or more | 38 of 40 | 26 of 29 | 49 ms |
+| Fuzzy click: right control, or correctly none | 30 of 34, no wrong click | 22 of 28, 1 wrong click | 54 ms |
+| Addressed to your Mac | 36 of 36 | 22 of 24 | 45 ms |
+| In a text field: dictated text kept as text | 19 of 20 | 14 of 15 | 54 to 72 ms |
+| In a text field: commands recognized | 15 of 15 | 10 of 12 | 54 to 72 ms |
+
+- A missed click is safe: the planner looks at the screen instead.
+- The safety rules run before the model, so "Delete", "Send", "Buy", and "Submit" ask you first whatever it answers.
+- Nano ranks risky steps above harmless ones well (AUC, the chance that a risky step scores above a harmless one, is 0.96 on held-out cases), but its raw scores are low. OpenSkydive shifts them so that its dividing line matches the 0.6 threshold (`RISK_SHIFT` in `decide/systemone.py`). Other models are read as they answer.
+
+### Manual install
 
 ```bash
 python3 -m venv ~/.opendecider
@@ -54,7 +77,7 @@ pip install "opendecider[serve]==0.9.0"
 opendecider serve --model manjunathshiva/opendecider-nano --host 127.0.0.1
 ```
 
-The first start downloads 0.8 GB. Keep `--host 127.0.0.1`: the default, `0.0.0.0`, lets other computers on your network reach the server.
+Keep `--host 127.0.0.1`: the default, `0.0.0.0`, lets other computers on your network reach the server.
 
 Check that it answers:
 
@@ -97,9 +120,9 @@ OpenSkydive sends:
 {
   "state": {"text": "Task: ...", "context": {}},
   "questions": {
-    "risk": {"type": "score", "instructions": "...", "criteria": ["Level 0 ...", "Level 1 ..."]},
+    "risk": {"type": "score", "instructions": "...", "criteria": ["Harmless: ...", "Hard to undo: ..."]},
     "target": {"type": "choice", "instructions": "...", "criteria": {"OK": "OK", "Cancel": "Cancel"}},
-    "addressed_to_agent": {"type": "noul", "instructions": "..."}
+    "addressed_to_agent": {"type": "noul", "instructions": "...", "criteria": {"false": "...", "true": "..."}}
   }
 }
 ```
@@ -116,7 +139,7 @@ Your server returns one answer per question:
 }
 ```
 
-`score` runs from 0 to the number of levels minus 1. `probabilities` is optional, but when present it must list every option.
+`criteria` says what each answer means. A `noul` question may leave it out. `score` runs from 0 to the number of levels minus 1. `probabilities` is optional, but when present it must list every option.
 
 ## Cloudflare Clef
 
@@ -141,7 +164,7 @@ openskydive run --decider "systemone:http://127.0.0.1:30000?model=Cloudflare/cle
 ## Cloud models
 
 ```bash
-export OPENAI_API_KEY=...      # then use openai:gpt-6-luna (the default)
+export OPENAI_API_KEY=...      # then use openai:gpt-6-luna
 export TYPESAFE_API_KEY=...    # then use typesafe:jev-latest
 ```
 

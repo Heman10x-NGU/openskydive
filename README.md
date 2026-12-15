@@ -10,7 +10,7 @@ OpenSkydive is an open-source computer-use agent for macOS. It turns speech into
 - "Scroll down", "new tab", "open Safari", and clicks on a control you name exactly need no model and no screenshot.
 - Drive mode uses your real pointer. Background mode works inside one app while your pointer stays yours.
 - Ask how to do something, and it can draw a box or a label on the screen to show you.
-- A small decision model can check who you are talking to and how risky an action is. You can run one locally.
+- A small decision model on your Mac, OpenDecider nano, checks who you are talking to and how risky an action is. Built-in rules do it until you install the model with `make decider`.
 
 > **Status:** early development (`v0.1.0`). You build it from source, and there is no notarized download yet.
 
@@ -26,6 +26,8 @@ open app/build/OpenSkydive.app
 ```
 
 Then pick a model in the app, allow the permissions it asks for, and press <kbd>⌃</kbd><kbd>Space</kbd>. Press <kbd>Esc</kbd> twice to stop everything.
+
+For better safety and speech checks, run `make decider` once. It downloads the default [local decision model](#local-decision-model) (0.8 GB).
 
 To package a drag-to-Applications disk image, run `make dmg`. It writes `app/build/OpenSkydive.dmg`. The image is for this Mac only: it contains `OpenSkydive.app`, which runs the Python brain from this folder's `.venv`. It doesn't include a Python environment, so the app can't start its brain on another Mac.
 
@@ -108,33 +110,31 @@ claude mcp add openskydive -- "$PWD/.venv/bin/openskydive" mcp
 
 On its own, the MCP server only plans: it stays in dry run and sends no input. When OpenSkydive.app is running, `openskydive mcp` automatically finds the app's active local control socket (`~/.freefall/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. A task runs in the app's current mode unless the call names another one. If you run a brain manually on a fixed port, pass `-e FREEFALL_PORT=<port>`.
 
-## Local decision models (optional / experimental)
+## Local decision model
 
 A decision model answers small typed questions with calibrated probabilities: whether speech is addressed to your Mac, which UI control a fuzzy `"click X"` refers to (Tier 1), and how risky an action is.
 
-- In the app, pick one under **Settings > Decision model**. The app starts with the built-in rules (`local`), which need no model and no key.
-- In the terminal, the default is OpenAI's `gpt-6-luna`, or the built-in rules when `OPENAI_API_KEY` isn't set. Change it with `--decider` or in `~/.config/freefall/config.toml`. The app's own setting overrides that file.
-
-| Model | Size | Runs on | Sees screenshots |
-|---|---|---|---|
-| [opendecider-nano](https://huggingface.co/manjunathshiva/opendecider-nano) | 395M (~0.8 GB) | Apple Silicon Mac (or Linux) | No |
-| [opendecider-small](https://huggingface.co/manjunathshiva/opendecider-small) ([MLX 4-bit](https://huggingface.co/manjunathshiva/opendecider-small-mlx-4bit), [GGUF](https://huggingface.co/manjunathshiva/opendecider-small-GGUF)) | 4B | Apple Silicon, or Ollama | No |
-| [Cloudflare/clef](https://huggingface.co/Cloudflare/clef) | 27B | A data center GPU | Yes |
-| [Your own Jev-training checkpoint](docs/decision-models.md#your-own-checkpoint-jev-training) | Yours | Your server | No |
-
-To try `opendecider-nano` locally in an isolated venv (`~/.openskydive/decider-venv`, never touching the brain's `.venv`):
+The default, in the app and in the terminal, is OpenDecider nano on your Mac. Install it once:
 
 ```bash
 make decider
 ```
 
-Then choose **Local server** under **Settings > Decision model** — Settings checks `http://127.0.0.1:8000/health` and shows when it is running. For terminal runs, add one line to `~/.config/freefall/config.toml`:
+This creates an isolated venv (`~/.openskydive/decider-venv`, separate from the brain's `.venv`), downloads the model, and serves it on `http://127.0.0.1:8000`.
 
-```toml
-decider = "systemone:http://127.0.0.1:8000"
-```
+- After that, the app starts the model by itself and stops it when you quit. If a server already runs at that address, the app uses it and leaves it running.
+- The app never downloads the model. Until the model runs, the built-in rules (`local`) answer instead, and nothing waits for it.
+- Terminal runs use the model while it is running. Keep `make decider` or the app open.
+- To pick another one, open **Settings > Decision model**, pass `--decider`, or set `decider` in `~/.config/freefall/config.toml`. The app's own setting overrides that file.
 
-[Setup for every model, and how to serve your own →](docs/decision-models.md)
+| Model | Size | Runs on | Sees screenshots |
+|---|---|---|---|
+| [opendecider-nano](https://huggingface.co/manjunathshiva/opendecider-nano) (default) | 395M (~0.8 GB) | Apple Silicon Mac (or Linux) | No |
+| [opendecider-small](https://huggingface.co/manjunathshiva/opendecider-small) ([MLX 4-bit](https://huggingface.co/manjunathshiva/opendecider-small-mlx-4bit), [GGUF](https://huggingface.co/manjunathshiva/opendecider-small-GGUF)) | 4B | Apple Silicon, or Ollama | No |
+| [Cloudflare/clef](https://huggingface.co/Cloudflare/clef) | 27B | A data center GPU | Yes |
+| [Your own Jev-training checkpoint](docs/decision-models.md#your-own-checkpoint-jev-training) | Yours | Your server | No |
+
+[Measured accuracy, setup for every model, and how to serve your own →](docs/decision-models.md)
 
 ## Safety and privacy
 
@@ -149,7 +149,7 @@ decider = "systemone:http://127.0.0.1:8000"
 **What leaves your Mac**
 
 - With on-device voice, audio stays on your Mac and silence costs nothing. A live session is different: it streams your voice and screen to the provider for as long as it is on.
-- Screenshots go to the planner you pick. A cloud decision model receives them too if you pick one. The app uses built-in rules until you do; terminal runs use OpenAI's when `OPENAI_API_KEY` is set. With a local planner and a local decider, nothing is sent.
+- Screenshots go to the planner you pick. A cloud decision model receives them too if you pick one. The default one runs on your Mac. With a local planner and a local decider, nothing is sent.
 - Password fields are left out of the list of controls.
 - There is no telemetry.
 

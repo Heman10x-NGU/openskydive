@@ -16,8 +16,10 @@ def wire_questions(questions):
         item = {"instructions": q.instructions, "type": q.kind}
         if q.kind == "predicate":
             item["type"] = "noul"
+            if q.criteria:
+                item["criteria"] = dict(zip(("false", "true"), q.criteria))
         elif q.kind == "choice":
-            item["criteria"] = {option: option for option in q.options}
+            item["criteria"] = dict(zip(q.options, q.criteria or q.options))
         else:
             item["criteria"] = levels(q)
         items[q.name] = item

@@ -6,23 +6,29 @@ Specs (docs/decision-models.md):
   systemone:https://host?model=Cloudflare/clef&images=1   multimodal server
 """
 
-from ipaddress import ip_address
+from math import exp, log
 from time import perf_counter
 from urllib.parse import parse_qs, urlsplit
 
-from ..providers._http import client
+from ..providers._http import client, is_loopback
 from .jev import wire_answers, wire_questions
 from .structured import answers, validate
 
 
-def is_loopback(url):
-    host = urlsplit(url).hostname or ""
-    if host == "localhost":
-        return True
-    try:
-        return ip_address(host).is_loopback
-    except ValueError:
-        return False
+# OpenDecider nano puts risky steps above harmless ones, but is timid about it:
+# its own dividing line is a score near 0.2. This log-odds shift moves that line
+# to the gate's default threshold of 0.6. It keeps the order of the scores.
+# Measured in docs/decision-models.md; other models are read as they answer.
+RISK_SHIFT = {"opendecider-nano": 1.8}
+
+
+def calibrate_risk(score, levels, model):
+    """A risk score from `model` on the scale the safety gate expects."""
+    shift, top = RISK_SHIFT.get(model), levels - 1
+    p = score / top
+    if shift is None or not 0 < p < 1:
+        return score
+    return top / (1 + exp(-shift - log(p / (1 - p))))
 
 
 class SystemOneDecider:
@@ -60,7 +66,12 @@ class SystemOneDecider:
             f"{self.base_url}/v1/systemone", json=body, headers=headers, timeout=30
         )
         response.raise_for_status()
-        return answers(questions, wire_answers(response.json()), self.name, start)
+        reply = response.json()
+        result = answers(questions, wire_answers(reply), self.name, start)
+        for question, answer in zip(questions, result):
+            if question.name == "risk":
+                answer.score = calibrate_risk(answer.score, question.levels or 5, reply.get("model"))
+        return result
 
 
 def create(spec_rest, config):

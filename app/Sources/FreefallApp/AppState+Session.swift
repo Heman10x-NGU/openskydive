@@ -7,6 +7,7 @@ extension AppState {
     /// Start the local brain if needed (and allowed), then open the session.
     func connect() {
         closeSession()
+        syncDecider()
         let mine = connection
         status = .connecting
         guard autoStartBrain, BrainLaunch.localEndpoint(brainURL) != nil else {
@@ -250,6 +251,7 @@ extension AppState {
     func shutDown(grace: TimeInterval = 0.5) {
         turnOff()
         closeSession()
+        deciderProcess.stop()
         guard let p = brain.process, p.isRunning else { return }  // only a brain this app started
         p.terminate()
         let deadline = Date().addingTimeInterval(grace)

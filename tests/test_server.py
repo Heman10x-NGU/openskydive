@@ -13,6 +13,7 @@ from websockets.asyncio.client import unix_connect
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from freefall.config import Config
+from freefall.decide.fake import FakeDecider
 from freefall.mcp import build
 from freefall.providers.fake import FakeProvider
 from freefall.server import Hub
@@ -272,7 +273,7 @@ def test_http_auth(monkeypatch):
     asyncio.run(run())
 
 
-def test_sdk_tools():
+def test_sdk_tools(monkeypatch):
     async def run():
         async with (
             client() as (ws, s),
@@ -287,6 +288,10 @@ def test_sdk_tools():
             ].mimeType == "image/jpeg"
             assert (await c.call_tool("freefall_set_mode", {"mode": "drive"})).isError
             q = dict(name="ok", kind="predicate", instructions="Ready?")
+            # A text-only model says so; it never answers about a screen it cannot see.
+            blind = await c.call_tool("freefall_decide", {"questions": [q]})
+            assert blind.isError and "cannot see the screen" in blind.content[0].text
+            monkeypatch.setattr("freefall.server.session.get_decider", lambda *_: FakeDecider(supports_images=True))
             assert (
                 "probability"
                 in (await c.call_tool("freefall_decide", {"questions": [q]})).content[0].text

@@ -48,6 +48,9 @@ SENSITIVE_TYPE_APPS = frozenset({
     "warp",
     "ghostty",
     "alacritty",
+    "kitty",
+    "wezterm",
+    "hyper",
     "system settings",
     # A session's target app may be named by bundle id.
     "com.apple.terminal",
@@ -55,6 +58,9 @@ SENSITIVE_TYPE_APPS = frozenset({
     "dev.warp.warp-stable",
     "com.mitchellh.ghostty",
     "org.alacritty",
+    "net.kovidgoyal.kitty",
+    "com.github.wez.wezterm",
+    "co.zeit.hyper",
     "com.apple.systempreferences",
 })
 CONFIRM_COMBOS = [
@@ -75,6 +81,7 @@ SAFE_COMBOS = [
     {"cmd", "="}, {"cmd", "-"}, {"shift", "tab"}, {"cmd", "shift", "tab"}, {"control", "tab"},
 ]
 CHECK_VERBS = {"click", "double", "drag", "type", "press"}
+MAX_LABEL = 80  # characters of a control's name the decider reads
 
 
 @dataclass
@@ -97,6 +104,17 @@ def is_field_dictation(cmd: Command) -> bool:
     return cmd.verb == "type" and cmd.role in TEXT_FIELD_ROLES and bool(cmd.app.strip())
 
 
+def describe_action(cmd: Command) -> str:
+    """The command in the words a decider reads best: `click the "Bold" button in Notes`."""
+    words = cmd.raw
+    label = " ".join((cmd.target_label or "").split())[:MAX_LABEL]
+    if label and cmd.verb in {"click", "double"}:
+        role = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", (cmd.role or "").removeprefix("AX")).lower()
+        verb = "double-click" if cmd.verb == "double" else "click"
+        words = f'{verb} the "{label}" {role}'.rstrip()
+    return f"{words} in {cmd.app}" if cmd.app else words
+
+
 def normalized_score(a: Answer, levels: int) -> float | None:
     if a.score is None:
         return None
@@ -114,7 +132,7 @@ class SafetyGate:
         threshold: float = 0.6,
         timeout_s: float = 2.5,
         mode: str = "mutating",
-        levels: int = 5,
+        levels: int = len(q.RISK_CRITERIA),
         confirm: Callable[[Command, Verdict], Awaitable[bool]] | None = None,
         live: bool = False,
     ):
@@ -172,15 +190,7 @@ class SafetyGate:
 
     async def risk(self, cmd: Command, frame: Frame | None, context: str) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)
-        meta = []
-        if cmd.target_label:
-            meta.append(f"target_label={cmd.target_label!r}")
-        if cmd.role:
-            meta.append(f"role={cmd.role!r}")
-        if cmd.app:
-            meta.append(f"app={cmd.app!r}")
-        meta_str = f" ({', '.join(meta)})" if meta else ""
-        text = f"Proposed action: {cmd.raw}{meta_str}\n{context}".strip()
+        text = f"Proposed action: {describe_action(cmd)}\n{context}".strip()
         images = [frame] if frame is not None else []
         t0 = time.perf_counter()
         answers = None

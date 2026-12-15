@@ -66,7 +66,9 @@ CONFIG_PATHS = [
 @dataclass
 class Config:
     provider: str = "openrouter:google/gemini-3.1-flash-lite"
-    decider: str = "openai:gpt-6-luna"
+    # OpenDecider nano on this Mac (`make decider`). While it is not running, the
+    # built-in rules answer (docs/decision-models.md).
+    decider: str = "systemone:http://127.0.0.1:8000"
     dry_run: bool = True
 
     # capture

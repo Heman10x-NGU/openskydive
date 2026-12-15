@@ -78,7 +78,7 @@ final class AppState: ObservableObject {
     @Published var signingIn = false
     @Published var signInError: String?
     /// Models Ollama has on this Mac; nil when Ollama does not answer.
-    @Published var ollamaModels: [String]?
+    @Published var ollamaModels: [OllamaModel]?
     /// What the local decision server answered; nil while asking.
     @Published var deciderHealth: DecisionHealth?
     @Published var request: Request?
@@ -103,6 +103,7 @@ final class AppState: ObservableObject {
     let history: HistoryStore?
     let overlay = OverlayController()
     let brain = BrainProcess()
+    let deciderProcess = DeciderProcess()
     let voice: ParakeetVoiceEngine
     let mic = MicStreamer()
     let permissions: PermissionsModel
@@ -136,7 +137,7 @@ final class AppState: ObservableObject {
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
         autoStartBrain = defaults.object(forKey: "autoStartBrain") as? Bool ?? true
-        decider = stored("decider", .builtIn)
+        decider = stored("decider", .standard)
         deciderServer = defaults.string(forKey: "deciderServer") ?? DecisionModel.defaultServer
         activation = stored("activation", .handsFree)
         let version = stored("voiceModelVersion", VoiceModelVersion.v2)
@@ -266,12 +267,28 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Ask the local decision server whether it runs. Cancelled, it changes nothing.
+    /// Start the installed local decision model when the brain will ask it, and
+    /// stop the one this app started when it will not.
+    func syncDecider() {
+        guard !isSample else { return }
+        deciderProcess.sync(wanted: decider == .server && DecisionModel.startsWithCommand(deciderServer)
+                            && BrainLaunch.localEndpoint(brainURL) != nil)
+    }
+
+    /// Ask the local decision server whether it runs, and again while the one
+    /// this app started still loads. Cancelled, it changes nothing.
     func checkDecider() async {
         guard !isSample else { return }
         deciderHealth = nil
-        let found = await DecisionHealth.check(deciderServer)
-        if !Task.isCancelled { deciderHealth = found }
+        syncDecider()
+        while !Task.isCancelled {
+            let found = await DecisionHealth.check(deciderServer)
+            guard !Task.isCancelled else { return }
+            let loading = found == .notRunning && DecisionModel.startsWithCommand(deciderServer) && deciderProcess.running
+            deciderHealth = loading ? .starting : found
+            guard loading else { return }
+            try? await Task.sleep(for: .seconds(1))
+        }
     }
 
     // MARK: - Memory

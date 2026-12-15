@@ -19,8 +19,8 @@ Report privately: [open a private security advisory](https://github.com/Heman10x
 
 ## What you should know
 
-- The gate reads control names from macOS accessibility data. In an app that provides none, it cannot see that a planner's click lands on "Delete". The decision model then judges the risk, and built-in rules only see the task and the command. Watch those tasks, or use dry run.
-- Screenshots of your screen are sent to the planner you choose, and to a cloud decision model if you pick one. Use local models (`ollama:`, `lmstudio:`, and the built-in rules) if that is not acceptable.
+- The gate reads control names from macOS accessibility data. In an app that provides none, it cannot see that a planner's click lands on "Delete". The decision model then judges the risk, and the default model and the built-in rules only see the task and the command. Watch those tasks, or use dry run.
+- Screenshots of your screen are sent to the planner you choose, and to a cloud decision model if you pick one. Use local models (`ollama:` or `lmstudio:` as the planner, and the default decision model or the built-in rules) if that is not acceptable.
 - `runs/*.jsonl` contains the prompts, typed text, and model output. Keep it private.
 - In the terminal, exclude apps from capture with `--exclude-app <bundle id>` (for example, a password manager).
 - Grant Screen Recording, Accessibility, and Input Monitoring only to OpenSkydive.app, or to the terminal you run it from.

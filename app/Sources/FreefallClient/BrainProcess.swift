@@ -7,7 +7,7 @@ import FreefallCore
 /// it is started only when nothing listens there. Every brain we start gets a
 /// fresh bearer token, so other local processes cannot drive it. Keys come in as environment variables for the child
 /// only; they are never written to disk. Output goes to
-/// ~/Library/Logs/Freefall/brain.log.
+/// ~/Library/Logs/OpenSkydive/brain.log.
 public final class BrainProcess {
     public enum Outcome: Equatable {
         case alreadyRunning  // someone else's brain answered; we use it as is
@@ -26,11 +26,14 @@ public final class BrainProcess {
     public var logURL = BrainProcess.defaultLogURL
     let queue = DispatchQueue(label: "dev.openskydive.brain")
 
-    public static var defaultLogURL: URL {
+    public static var defaultLogURL: URL { logURL(named: "brain.log") }
+
+    /// A file in ~/Library/Logs/OpenSkydive, which is made when missing.
+    public static func logURL(named name: String) -> URL {
         let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Logs/OpenSkydive")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("brain.log")
+        return dir.appendingPathComponent(name)
     }
 
     /// ~/Library/Application Support/OpenSkydive/brain.json, written by `make app`.

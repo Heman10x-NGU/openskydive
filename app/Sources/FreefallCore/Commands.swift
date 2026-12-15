@@ -346,11 +346,17 @@ public enum AppName {
     ]
 
     /// The one installed app called exactly `name` (ignoring case), else the
-    /// installed app `name` is an alias of.
+    /// installed app `name` is an alias of, else the only one spelled the same
+    /// but for spaces: people say "voice memos", its bundle is VoiceMemos.
     public static func match(_ name: String, in installed: [String]) -> String? {
         guard isSafe(name) else { return nil }
         func exactly(_ n: String) -> String? { installed.first { $0.compare(n, options: .caseInsensitive) == .orderedSame } }
-        return exactly(name) ?? aliases[name.lowercased()].flatMap(exactly)
+        func letters(_ n: String) -> String { String(String.UnicodeScalarView(n.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains))) }
+        func spelled() -> String? {
+            let found = Set(installed.filter { !letters($0).isEmpty && letters($0) == letters(name) })
+            return found.count == 1 ? found.first : nil
+        }
+        return exactly(name) ?? aliases[name.lowercased()].flatMap(exactly) ?? spelled()
     }
 }
 

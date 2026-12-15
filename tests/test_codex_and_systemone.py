@@ -586,7 +586,7 @@ QUESTIONS = [
     Question("target", "choice", "Which?", ["a", "b"]),
     Question("risk", "score", "Risk?", levels=3),
 ]
-REPLY = {"model": "opendecider-nano", "answers": {
+REPLY = {"model": "some-checkpoint", "answers": {
     "done": {"type": "noul", "noul": 0.97, "probabilities": {"true": 0.97, "false": 0.03}, "confidence": 0.97},
     "target": {"type": "choice", "choice": "a", "probabilities": {"a": 0.8, "b": 0.2}, "confidence": 0.8},
     "risk": {"type": "score", "score": 1.4, "level": 2, "legend": {"0": "x"},
@@ -674,7 +674,9 @@ def test_cli_accepts_keyless_codex_and_local_decider(no_keys):
     cfg = Config()
     assert _vendor_has_key(cfg, "codex") and _vendor_has_key(cfg, "codex:gpt-6-luna")
     assert _vendor_has_key(cfg, "systemone:http://127.0.0.1:8000") and _vendor_has_key(cfg, "opendecider")
-    assert not _vendor_has_key(cfg, "systemone:https://decide.example.com")
+    # A server the user named is asked, not swapped for the built-in rules in silence.
+    assert _vendor_has_key(cfg, "systemone:http://192.168.1.9:8000")
+    assert _vendor_has_key(cfg, "systemone:https://decide.example.com")
 
 
 # --------------------------------------------------------- supports_images

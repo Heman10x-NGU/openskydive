@@ -59,6 +59,14 @@ import Testing
         #expect(AppName.match(alias, in: ["Safari"]) == nil)
     }
 
+    @Test func spacesDoNotMatter() {
+        let installed = ["VoiceMemos", "FindMy", "ChatGPT", "\u{200E}WhatsApp", "Notes", "No Tes", "C++", "+"]
+        for (said, app) in [("voice memos", "VoiceMemos"), ("Find My", "FindMy"), ("chat gpt", "ChatGPT"), ("whatsapp", "\u{200E}WhatsApp"), ("notes", "Notes")] {
+            #expect(AppName.match(said, in: installed) == app, "\(said)")
+        }
+        for said in ["n otes", "voice", "-", "."] { #expect(AppName.match(said, in: installed) == nil, "\(said)") }  // two fit, or none
+    }
+
     @Test func anAppReallyCalledLikeAnAliasWins() {
         #expect(AppName.match("code", in: ["Visual Studio Code", "Code"]) == "Code")
     }

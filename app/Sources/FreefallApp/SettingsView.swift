@@ -327,8 +327,8 @@ private struct OverlayPane: View {
     }
 }
 
-/// Whether the local decision server runs, and how to start it. OpenSkydive
-/// never starts it by itself.
+/// Whether the local decision server runs, and how to install it. Once it is
+/// installed, OpenSkydive starts it by itself.
 private struct DecisionServerRow: View {
     /// What to ask, and how often the user asked again.
     private struct Probe: Equatable {
@@ -352,7 +352,7 @@ private struct DecisionServerRow: View {
             }
             if state.deciderHealth == .notRunning, DecisionModel.startsWithCommand(state.deciderServer) {
                 CommandRow(command: DecisionModel.serverCommand)
-                Text("Run this in Terminal, in the OpenSkydive folder.").font(Sky.small).foregroundStyle(Sky.ink2)
+                Text("Run this in Terminal, in the OpenSkydive folder. Until it runs, the built-in rules decide.").font(Sky.small).foregroundStyle(Sky.ink2)
             }
         }
         .task(id: Probe(server: state.deciderServer, attempt: attempt)) { await state.checkDecider() }
@@ -367,7 +367,10 @@ private struct DecisionServerRow: View {
         switch state.deciderHealth {
         case .running(let model?): return "Running: \(model)"
         case .running(nil): return "Running"
+        case .notRunning where DecisionModel.startsWithCommand(state.deciderServer) && !state.deciderProcess.installed:
+            return "Not installed. Run: \(DecisionModel.serverCommand)"
         case .notRunning: return "Not running"
+        case .starting: return "Starting"
         case .unknown: return "Cannot check this address without https"
         case nil: return "Checking"
         }
