@@ -1,0 +1,252 @@
+import AppKit
+import Foundation
+import Testing
+@testable import FreefallClient
+@testable import FreefallCore
+
+/// Native commands, cancellation and the rules that keep the agent off our own UI.
+/// Nothing here posts events, opens apps or touches the real clipboard.
+@Suite struct ExecutorSafetyTests {
+    let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
+
+    func drive(_ poster: EventPoster = RecordingPoster()) -> Executor {
+        let ex = Executor(mode: .drive, poster: poster)
+        ex.pointerLocation = { (0, 0) }
+        ex.ownControls = { [] }
+        ex.onBeforeDriveKeyInput = {}
+        return ex
+    }
+
+    // MARK: Cancel and stop
+
+    final class HookPoster: EventPoster {
+        var sent: [OSEvent] = []
+        var hook: (OSEvent) -> Void = { _ in }
+        func post(_ e: OSEvent, to target: PostTarget) throws {
+            sent.append(e)
+            hook(e)
+        }
+    }
+
+    @Test func cancelStopsAGlideBeforeTheClick() {
+        let poster = HookPoster()
+        let ex = drive(poster)
+        ex.mouseSpeed = .slow
+        poster.hook = { [unowned ex] e in if e.kind == .mouseMove, e.x! > 100 { ex.cancel() } }
+        let out = ex.execute(.click(x: 500, y: 500, button: .left, count: 1), mapping: m)
+        #expect(!out.ok && out.error == "cancelled")
+        #expect(!poster.sent.isEmpty && !poster.sent.contains { $0.kind == .mouseDown })
+    }
+
+    @Test func cancelDuringADragReleasesTheButton() {
+        let poster = HookPoster()
+        let ex = drive(poster)
+        poster.hook = { [unowned ex] e in if e.kind == .mouseDrag { ex.cancel() } }
+        #expect(!ex.execute(.drag(x1: 10, y1: 10, x2: 400, y2: 400), mapping: m).ok)
+        #expect(poster.sent.last?.kind == .mouseUp && ex.held.isEmpty)
+        #expect(poster.sent.filter { $0.kind == .mouseDrag }.count == 1)
+    }
+
+    @Test func aCommandQueuedBeforeTheCancelDoesNothing() {
+        let poster = RecordingPoster()
+        let ex = drive(poster)
+        let epoch = ex.epoch
+        ex.cancel()
+        #expect(ex.execute(.press(keys: ["a"]), mapping: nil, epoch: epoch).error == "cancelled")
+        #expect(poster.log.isEmpty)
+        #expect(ex.execute(.press(keys: ["a"]), mapping: nil).ok)
+    }
+
+    /// `launchApp` stands in for an app that does not answer.
+    @MainActor @Test func stopReturnsWhileACommandHangs() async throws {
+        var config = SessionConfig()
+        config.mode = .background
+        let s = ClientSession(config: config)
+        let started = DispatchSemaphore(value: 0), unblock = DispatchSemaphore(value: 0)
+        s.executor.installedApps = { [.init(name: "Hung", url: URL(fileURLWithPath: "/nonexistent/Hung.app"))] }
+        s.executor.launchApp = { _ in
+            started.signal()
+            unblock.wait()
+            return .failure(.timedOut)
+        }
+        var done = 0
+        s.events.commandDone = { _, _ in done += 1 }
+        s.queue = [WireCommand(cmdID: "c", line: "open_app Hung", mode: "background")]
+        s.pump()
+        func hasStarted() -> Bool { started.wait(timeout: .now() + 2) == .success }
+        #expect(hasStarted())
+        let t0 = Date()
+        s.userStop()
+        #expect(Date().timeIntervalSince(t0) < 0.1)
+        #expect(!s.busy && s.inFlight == nil)
+        unblock.signal()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(done == 0)  // the late result is dropped
+    }
+
+    @Test func aTimedOutAXActionIsFinalAndOthersFallBack() {
+        let out = Executor.uncertain(.cannotComplete, via: "ax-press", planned: [])
+        #expect(out?.ok == false && out?.error == "ax_uncertain" && out?.via == "ax-press")
+        for e in [AXError.actionUnsupported, .failure, .invalidUIElement, .attributeUnsupported] {
+            #expect(Executor.uncertain(e, via: "ax-press", planned: []) == nil)
+        }
+    }
+
+    // MARK: Our own windows
+
+    @Test func driveNeverPressesOurOwnStopButton() {
+        let poster = RecordingPoster()
+        let ex = drive(poster)
+        ex.ownControls = { [CGRect(x: 100, y: 100, width: 50, height: 30)] }
+        let click = Command.click(x: 110, y: 110, button: .left, count: 1)
+        #expect(ex.execute(click, mapping: m).error?.hasPrefix("own_control") == true)
+        ex.pointerLocation = { (120, 120) }
+        #expect(ex.execute(.holdMouse(button: .left), mapping: m).error?.hasPrefix("own_control") == true)
+        #expect(poster.log.isEmpty)
+        ex.yieldOwnControls = { false }
+        #expect(!ex.execute(click, mapping: m).ok && poster.log.isEmpty)
+        // The pill steps aside: the click goes through to the app below.
+        ex.yieldOwnControls = { true }
+        #expect(ex.execute(click, mapping: m).ok && !poster.log.isEmpty)
+        ex.yieldOwnControls = nil
+        #expect(ex.execute(.click(x: 300, y: 300, button: .left, count: 1), mapping: m).ok)
+    }
+
+    @MainActor @Test func thePillYieldsExceptWhileAConfirmationWaits() {
+        let o = OverlayController()
+        #expect(o.yieldToAgentClick() && o.yieldUntil > BuddyModel.now)
+        o.model.requestConfirm(id: "c", summary: "Send", countdown: 5)
+        #expect(!o.yieldToAgentClick())
+    }
+
+    @Test func ownControlsAreKeptPerSurface() {
+        let a = CGRect(x: 9001, y: 1, width: 2, height: 2), b = CGRect(x: 9005, y: 1, width: 2, height: 2)
+        OwnWindows.setTakingClicks([a], owner: "test-a")
+        OwnWindows.setTakingClicks([b], owner: "test-b")
+        #expect(OwnWindows.snapshot().takingClicks.contains(a) && OwnWindows.snapshot().takingClicks.contains(b))
+        OwnWindows.setTakingClicks([], owner: "test-a")
+        #expect(!OwnWindows.snapshot().takingClicks.contains(a) && OwnWindows.snapshot().takingClicks.contains(b))
+        OwnWindows.setTakingClicks([], owner: "test-b")
+    }
+
+    @Test func driveGivesUpKeyFocusBeforeItTypesAndOnlyThen() {
+        let poster = RecordingPoster()
+        let ex = drive(poster)
+        var calls: [Int] = []
+        ex.onBeforeDriveKeyInput = { calls.append(poster.log.count) }
+        _ = ex.execute(.click(x: 10, y: 10, button: .left, count: 1), mapping: m)
+        #expect(calls.isEmpty)
+        poster.clear()
+        _ = ex.execute(.type(text: "hi"), mapping: m)
+        _ = ex.execute(.press(keys: ["return"]), mapping: m)
+        #expect(calls == [0, 1])  // before the first key of each command
+    }
+
+    // MARK: copy_region
+
+    func image(_ w: Int, _ h: Int) -> CGImage {
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: h / 2, width: w / 2, height: h - h / 2))  // top-left quarter red
+        return ctx.makeImage()!
+    }
+
+    @Test func copyRegionPutsThePNGCropOnThePasteboard() throws {
+        let ex = drive()
+        let board = NSPasteboard(name: .init("openskydive-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        ex.pasteboard = board
+        let region = Command.copyRegion(x: 10, y: 20, w: 200, h: 100)
+        #expect(ex.execute(region, mapping: m).error == "no_frame")
+        ex.latestFrame.set(image(1000, 1000), mapping: m)
+        let out = ex.execute(region, mapping: m)
+        #expect(out.ok && out.via == "clipboard" && out.observed["size"] == "200x100")
+        let png = try #require(board.data(forType: .png))
+        let rep = try #require(NSBitmapImageRep(data: png))
+        #expect(rep.pixelsWide == 200 && rep.pixelsHigh == 100)
+        #expect((rep.colorAt(x: 5, y: 5)?.redComponent ?? 0) > 0.9)  // from the top left, so not flipped
+        // Dry run leaves the clipboard alone.
+        let dry = Executor(mode: .dryRun)
+        dry.pasteboard = board
+        dry.latestFrame.set(image(1000, 1000), mapping: m)
+        let before = board.changeCount
+        #expect(dry.execute(region, mapping: m).via == "dry-run" && board.changeCount == before)
+    }
+
+    @Test func copyRegionFollowsAMovedCrop() {
+        // The model saw a crop at (100, 100); the newest frame is a crop at (150, 100).
+        let saw = Mapping(shotW: 400, shotH: 400, display: DisplayGeometry(id: 1, x: 100, y: 100, widthPt: 200, heightPt: 200, scale: 2))
+        let now = Mapping(shotW: 400, shotH: 400, display: DisplayGeometry(id: 1, x: 150, y: 100, widthPt: 200, heightPt: 200, scale: 2))
+        let img = image(400, 400)
+        let c = RegionCopy.crop(img, rect: CGRect(x: 100, y: 0, width: 100, height: 100), from: saw, to: now)
+        #expect(c?.width == 100 && c?.height == 100)
+        // Half of it is now left of the frame; all of it would be nil.
+        #expect(RegionCopy.crop(img, rect: CGRect(x: 50, y: 0, width: 100, height: 100), from: saw, to: now)?.width == 50)
+        #expect(RegionCopy.crop(img, rect: CGRect(x: 0, y: 0, width: 50, height: 50), from: saw, to: now) == nil)
+    }
+
+    // MARK: tile
+
+    @Test func tilesOnTheWindowsOwnScreenAndMainMovesToThePrimary() {
+        let primary = ScreenArea(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visible: CGRect(x: 0, y: 33, width: 1512, height: 900))
+        let side = ScreenArea(frame: CGRect(x: 1512, y: 0, width: 1921, height: 1080), visible: CGRect(x: 1512, y: 25, width: 1921, height: 1055))
+        let w = CGRect(x: 1700, y: 100, width: 800, height: 600)
+        func at(_ l: TileLayout, _ win: CGRect) -> CGRect? { WindowTiler.frame(for: l, window: win, screens: [primary, side]) }
+        let left = at(.left, w)!, right = at(.right, w)!
+        #expect(left == CGRect(x: 1512, y: 25, width: 960, height: 1055))
+        #expect(right.minX == left.maxX && right.maxX == side.visible.maxX)
+        #expect(at(.max, w) == side.visible)
+        #expect(at(.main, w) == CGRect(x: 356, y: 183, width: 800, height: 600))
+        #expect(at(.main, CGRect(x: 1600, y: 0, width: 3000, height: 2000)) == primary.visible)
+        #expect(at(.left, CGRect(x: -5000, y: 0, width: 10, height: 10))?.minX == 0)  // off every screen
+        #expect(WindowTiler.frame(for: .left, window: w, screens: []) == nil)
+    }
+
+    // MARK: open_app
+
+    @Test func openAppOnlyEverLaunchesAListedBundle() {
+        let ex = drive()
+        var launched: [String] = []
+        ex.installedApps = { [.init(name: "Notes", url: URL(fileURLWithPath: "/Applications/Notes.app"))] }
+        ex.launchApp = { launched.append($0.path); return .success(4242) }
+        #expect(ex.execute(.openApp(name: "Note"), mapping: nil).error == "app_not_installed")
+        for bad in ["/Applications/Notes.app", "Notes; ls", "https://x", ".."] {
+            #expect(ex.execute(.openApp(name: bad), mapping: nil).error == "bad_app_name")
+        }
+        #expect(launched.isEmpty)
+        #expect(ex.execute(.openApp(name: "NOTES"), mapping: nil).ok)
+        #expect(launched == ["/Applications/Notes.app"])
+        #expect(ex.targetPID(at: nil) == 4242)  // what follows goes to the opened app
+        let dry = Executor(mode: .dryRun)
+        dry.launchApp = { _ in launched.append("dry"); return .success(1) }
+        #expect(dry.execute(.openApp(name: "Notes"), mapping: nil).ok && launched.count == 1)
+    }
+
+    @Test func catalogListsBundlesOneLevelDown() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("apps-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for p in ["A.app/Contents", "Utilities/B.app", "Utilities/Deep/C.app", "notes"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(p), withIntermediateDirectories: true)
+        }
+        #expect(Set(AppCatalog.installed(in: [root]).map(\.name)) == ["A", "B"])
+        #expect(AppCatalog.installed().contains { $0.name == "Calculator" })
+    }
+
+    // MARK: Utterance binding
+
+    @Test func bindingAimsCommandsWithoutAPoint() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        ex.bind(to: 111)
+        #expect(ex.targetPID(at: nil) == 111)
+        ex.bind(to: 222)
+        #expect(ex.targetPID(at: nil) == 222)
+    }
+
+    @Test func boxAndLabelBecomeCallouts() {
+        let box = ClientSession.callout(.box(x: 1, y: 2, w: 3, h: 4, text: "Here"))
+        #expect(box == InkDraw(shape: "box", params: ["x": 1, "y": 2, "w": 3, "h": 4, "text": "Here"], ttlMs: 7000))
+        #expect(ClientSession.callout(.label(x: 1, y: 2, text: "Hi"))?.shape == "label")
+        #expect(ClientSession.callout(.move(x: 1, y: 2)) == nil)
+    }
+}

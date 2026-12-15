@@ -8,6 +8,8 @@ import Foundation
 ///     hold mouse [left|right|middle] | release mouse
 ///     inspect X Y W H     say "short spoken reply"                done "summary"
 ///     task add "..." | task activate ID | task done ID | note "..."
+///     box X Y W H ["caption"]   label X Y "text"   copy_region X Y W H
+///     tile left|right|max|main  open_app "App name"
 ///
 /// Lenient like the Python parser: bullets, numbering, backticks, commas,
 /// `click(10, 20)` and smart quotes are accepted; prose returns nil.
@@ -33,6 +35,11 @@ public enum Command: Equatable, Sendable {
     case taskAdd(text: String)
     case taskActivate(id: Int)
     case taskDone(id: Int)
+    case box(x: Int, y: Int, w: Int, h: Int, text: String?)
+    case label(x: Int, y: Int, text: String)
+    case copyRegion(x: Int, y: Int, w: Int, h: Int)
+    case tile(layout: String)  // a `TileLayout` raw value
+    case openApp(name: String)
 
     public var verb: String {
         switch self {
@@ -51,11 +58,18 @@ public enum Command: Equatable, Sendable {
         case .done: return "done"
         case .note: return "note"
         case .taskAdd, .taskActivate, .taskDone: return "task"
+        case .box: return "box"
+        case .label: return "label"
+        case .copyRegion: return "copy_region"
+        case .tile: return "tile"
+        case .openApp: return "open_app"
         }
     }
 
     /// Commands that change the outside world.
-    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll"].contains(verb) }
+    public var isMutating: Bool {
+        ["click", "double", "drag", "type", "press", "hold", "scroll", "copy_region", "tile", "open_app"].contains(verb)
+    }
 
     /// The screenshot point a pointer command acts on (first point for drag).
     public var point: (x: Int, y: Int)? {
@@ -63,11 +77,15 @@ public enum Command: Equatable, Sendable {
         case .move(let x, let y), .click(let x, let y, _, _), .double(let x, let y), .scroll(let x, let y, _, _):
             return (x, y)
         case .drag(let x1, let y1, _, _): return (x1, y1)
-        case .inspect(let x, let y, let w, let h): return (x + w / 2, y + h / 2)
+        case .inspect(let x, let y, let w, let h), .box(let x, let y, let w, let h, _): return (x + w / 2, y + h / 2)
+        case .label(let x, let y, _): return (x, y)
         default: return nil
         }
     }
 }
+
+/// Where `tile` puts a window.
+public enum TileLayout: String, CaseIterable, Sendable { case left, right, max, main }
 
 public struct ParsedLine: Equatable, Sendable {
     public var raw: String
@@ -83,9 +101,11 @@ public struct ParsedLine: Equatable, Sendable {
 public enum CommandParser {
     public static let maxWaitMs = 10_000
     public static let maxTypeChars = 2_000
+    public static let maxCaptionChars = 200
     static let verbs: Set<String> = [
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
         "wait", "inspect", "say", "done", "task", "note",
+        "box", "label", "copy_region", "tile", "open_app",
     ]
     static let verbAliases: [String: String] = [
         "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -93,7 +113,7 @@ public enum CommandParser {
         "key": "press", "hotkey": "press", "keypress": "press", "sleep": "wait",
         "finish": "done", "write": "type",
     ]
-    static let stringVerbs: Set<String> = ["type", "say", "done", "note"]
+    static let stringVerbs: Set<String> = ["type", "say", "done", "note", "open_app"]
 
     static func unquote(_ text: String) -> String {
         let s = text.trimmingCharacters(in: .whitespaces)
@@ -156,6 +176,15 @@ public enum CommandParser {
         return out
     }
 
+    /// "10 20 some text" -> ([10, 20], "some text") for `n` = 2.
+    static func numsThenText(_ rest: String, _ n: Int) -> (nums: [Int], text: String)? {
+        let pattern = #"^(?:-?\d+(?:\.\d+)?(?:[\s,]+|$)){\#(n)}"#
+        guard let r = rest.range(of: pattern, options: .regularExpression) else { return nil }
+        let tokens = rest[r].split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
+        guard let v = nums(tokens, n) else { return nil }
+        return (v, unquote(String(rest[r.upperBound...])))
+    }
+
     /// Parse one line. nil for blank lines, comments and prose.
     public static func parse(_ line: String, width: Int? = nil, height: Int? = nil, index: Int = 0) -> ParsedLine? {
         let s = clean(line)
@@ -189,6 +218,9 @@ public enum CommandParser {
                 return ok(.type(text: text))
             case "say": return ok(.say(text: text))
             case "done": return ok(.done(text: text))
+            case "open_app":
+                let name = text.trimmingCharacters(in: .whitespaces)
+                return AppName.isSafe(name) ? ok(.openApp(name: name)) : bad("open_app needs an app name, not a path or URL")
             default: return ok(.note(text: text))
             }
         }
@@ -230,6 +262,28 @@ public enum CommandParser {
             guard let v = nums(tokens, 4) else { return bad("inspect needs X Y W H") }
             if v[2] <= 0 || v[3] <= 0 { return bad("inspect needs positive W H") }
             return ok(.inspect(x: v[0], y: v[1], w: v[2], h: v[3]))
+        case "copy_region":
+            guard let v = nums(tokens, 4) else { return bad("copy_region needs X Y W H") }
+            if v[2] <= 0 || v[3] <= 0 { return bad("copy_region needs positive W H") }
+            if !inBounds(v[0], v[1]) { return bad("copy_region point outside screenshot") }
+            return ok(.copyRegion(x: v[0], y: v[1], w: v[2], h: v[3]))
+        case "box":
+            guard let (v, text) = numsThenText(rest, 4) else { return firstIsNum ? bad("box needs X Y W H") : nil }
+            if v[2] <= 0 || v[3] <= 0 { return bad("box needs positive W H") }
+            if !inBounds(v[0], v[1]) { return bad("box point outside screenshot") }
+            if text.count > maxCaptionChars { return bad("box caption longer than \(maxCaptionChars) chars") }
+            return ok(.box(x: v[0], y: v[1], w: v[2], h: v[3], text: text.isEmpty ? nil : text))
+        case "label":
+            guard let (v, text) = numsThenText(rest, 2) else { return firstIsNum ? bad("label needs X Y \"text\"") : nil }
+            if text.isEmpty { return bad("label needs text") }
+            if !inBounds(v[0], v[1]) { return bad("label point outside screenshot") }
+            if text.count > maxCaptionChars { return bad("label text longer than \(maxCaptionChars) chars") }
+            return ok(.label(x: v[0], y: v[1], text: text))
+        case "tile":
+            guard tokens.count == 1, let layout = TileLayout(rawValue: tokens[0].lowercased()) else {
+                return verbWord.first?.isUppercase == true ? nil : bad("tile needs left|right|max|main")
+            }
+            return ok(.tile(layout: layout.rawValue))
         case "press":
             guard let first = tokens.first else { return bad("press needs KEY[+KEY]") }
             let combo = rest.contains("+") ? Keys.parseCombo(rest.replacingOccurrences(of: " ", with: "")) : Keys.parseCombo(first)
@@ -269,6 +323,23 @@ public enum CommandParser {
         default:
             return nil
         }
+    }
+}
+
+/// What `open_app` accepts: a plain app name. Paths, URLs and anything a shell
+/// would interpret are refused before the name is even looked up.
+public enum AppName {
+    static let forbidden = CharacterSet(charactersIn: "/\\:;|&$`<>*?~\"'{}[]!#%=").union(.controlCharacters).union(.newlines)
+
+    public static func isSafe(_ name: String) -> Bool {
+        !name.isEmpty && name.count <= 80 && !name.contains("..") && !name.hasPrefix(".") && !name.hasPrefix("-")
+            && name.rangeOfCharacter(from: forbidden) == nil
+    }
+
+    /// The one installed app called exactly `name` (ignoring case).
+    public static func match(_ name: String, in installed: [String]) -> String? {
+        guard isSafe(name) else { return nil }
+        return installed.first { $0.compare(name, options: .caseInsensitive) == .orderedSame }
     }
 }
 

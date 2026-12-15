@@ -124,6 +124,10 @@ class Brain:
         self.decider = decider
         self.ring = ring
         self.space = coordinate_space(provider, (config or BrainConfig()).coordinate_space)
+        if getattr(provider, "rescales_images", False):
+            # Codex sends the model a smaller copy of the frame, so "pixels"
+            # would be pixels of an image nobody else has. Only the grid holds.
+            self.space = NORM1000
         self.executor = executor
         self.gate = gate
         self.clock = clock
@@ -196,6 +200,10 @@ class Brain:
             answers=[{k: v for k, v in a.__dict__.items() if v is not None} for a in answers],
         )
         return answers
+
+    def _can_see(self) -> bool:
+        """False for text-only deciders: a visual question would get a made-up answer."""
+        return getattr(self.decider, "supports_images", False)
 
     # --------------------------------------------------------------- grounding
     async def ground_target(self, utterance: str, frame: Frame) -> None:
@@ -468,9 +476,11 @@ class Brain:
         assessments = []
         disp_task = asyncio.create_task(dispatcher())
         replan_task = None
-        if self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run:
+        replan_check = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
+        if replan_check and self._can_see():
             replan_task = asyncio.create_task(self._replan_watch(request_t))
         stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        cancel_task = asyncio.create_task(self._cancel_watch()) if hasattr(self.provider, "cancel") else None
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -519,7 +529,10 @@ class Brain:
                 else:
                     parser.feed(chunk)
             else:
-                handle(parser.flush(), self.clock.now(), line_start)
+                if self.killswitch.stopped or self.interrupted.is_set():
+                    stopped = True  # cancelled mid-line: the rest of that line is not a command
+                else:
+                    handle(parser.flush(), self.clock.now(), line_start)
             queue.put_nowait(None)
             await disp_task
         except (asyncio.CancelledError, Exception) as exc:
@@ -535,6 +548,8 @@ class Brain:
         finally:
             if replan_task:
                 replan_task.cancel()
+            if cancel_task:
+                cancel_task.cancel()
             aclose = getattr(stream, "aclose", None)
             if stopped and aclose:
                 try:
@@ -562,6 +577,13 @@ class Brain:
         # App-response watchers keep running into the next turn: they only
         # fill in clocks, and the loop waits for the screen to react itself.
         return n_cmds, stopped
+
+    async def _cancel_watch(self) -> None:
+        """Stop the model as soon as the user takes over (Esc twice, input),
+        even while it has not written anything yet."""
+        while not (self.killswitch.stopped or self.interrupted.is_set()):
+            await asyncio.sleep(0.05)
+        await self.provider.cancel()
 
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not
@@ -612,6 +634,8 @@ class Brain:
 
     async def _early_done(self) -> float | None:
         """step_done about the whole task on the settled frame."""
+        if not self._can_see():
+            return None
         frame = self.ring.newest()
         if frame is None:
             return None
@@ -626,6 +650,8 @@ class Brain:
         return answers[0].probability
 
     async def _verify_done(self, summary: str) -> float | None:
+        if not self._can_see():
+            return None
         await self._settle()  # the done turn may have acted: judge the frame that shows it
         frame = self.ring.newest()
         if frame is None:
@@ -645,6 +671,9 @@ class Brain:
         start = self.clock.now()
         if self.tasks.active() is None:
             self.tasks.add(task, activate=True)
+        prewarm = getattr(self.provider, "prewarm", None)
+        if prewarm is not None:
+            prewarm(system_prompt(self.space, pointer=self.pointer is not None))
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
@@ -676,7 +705,7 @@ class Brain:
             if (
                 self._turn_mutated
                 and self.cfg.early_done_threshold is not None
-                and self.decider is not None
+                and self._can_see()
                 and not self.cfg.dry_run
             ):
                 # Overlap: the planner starts on the same frame while step_done

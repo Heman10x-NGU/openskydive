@@ -2,8 +2,10 @@ import Darwin
 import Foundation
 import FreefallCore
 
-/// Starts the local brain when nothing listens on the brain port, and stops it
-/// when the app quits. Keys come in as environment variables for the child
+/// Starts the local brain and stops it when the app quits. With the default
+/// brain URL the brain gets a free port of its own; with a URL the user typed
+/// it is started only when nothing listens there. Every brain we start gets a
+/// fresh bearer token, so other local processes cannot drive it. Keys come in as environment variables for the child
 /// only; they are never written to disk. Output goes to
 /// ~/Library/Logs/Freefall/brain.log.
 public final class BrainProcess {
@@ -15,6 +17,8 @@ public final class BrainProcess {
 
     public private(set) var process: Process?
     public private(set) var spec: String?
+    /// Where our brain listens, the token it expects, and the URL setting it was started for.
+    private var endpoint: (url: URL, token: String, brainURL: String)?
     public var startTimeout: TimeInterval = 25
     /// Overrides for tests; the app uses the defaults.
     public var install: BrainLaunch.Install? = BrainProcess.readInstall()
@@ -49,6 +53,13 @@ public final class BrainProcess {
 
     public var running: Bool { process?.isRunning == true }
 
+    /// The URL and token to connect with when our brain serves `brainURL`;
+    /// nil when someone else's does. Valid once `ensure` has called back.
+    public func connection(for brainURL: String) -> (url: URL, token: String)? {
+        guard running, let e = endpoint, e.brainURL == brainURL else { return nil }
+        return (e.url, e.token)
+    }
+
     /// True when something accepts TCP connections on host:port.
     public static func listening(host: String, port: Int) -> Bool {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -74,18 +85,23 @@ public final class BrainProcess {
             return
         }
         queue.async { [self] in
-            if running, spec != providerSpec { stopNow() }
-            if Self.listening(host: ep.host, port: ep.port) {
-                let mine = running
-                DispatchQueue.main.async { done(mine ? .started : .alreadyRunning) }
+            if running, spec != providerSpec || endpoint?.brainURL != brainURL { stopNow() }
+            if running {
+                DispatchQueue.main.async { done(.started) }
                 return
             }
-            let outcome = start(host: ep.host, port: ep.port, providerSpec: providerSpec, keys: keys)
+            let port = BrainLaunch.launchPort(brainURL: brainURL, port: ep.port)
+            if port != 0, Self.listening(host: ep.host, port: port) {
+                DispatchQueue.main.async { done(.alreadyRunning) }
+                return
+            }
+            let outcome = start(host: ep.host, port: port, providerSpec: providerSpec, keys: keys, brainURL: brainURL)
             DispatchQueue.main.async { done(outcome) }
         }
     }
 
-    func start(host: String, port: Int, providerSpec: String, keys: [String: String]) -> Outcome {
+    /// `port` 0 lets the system pick; the brain then reports it on stdout.
+    func start(host: String, port: Int, providerSpec: String, keys: [String: String], brainURL: String = Freefall.defaultBrainURL) -> Outcome {
         let cmd: BrainLaunch.Command
         do {
             cmd = try BrainLaunch.command(
@@ -101,6 +117,8 @@ public final class BrainProcess {
         var env = ProcessInfo.processInfo.environment
         for (k, v) in keys where !v.isEmpty { env[k] = v }
         env["PYTHONUNBUFFERED"] = "1"
+        let token = BrainLaunch.newToken()
+        env[BrainLaunch.tokenVariable] = token
         p.environment = env
         let log = logURL
         FileManager.default.createFile(atPath: log.path, contents: nil)
@@ -117,15 +135,28 @@ public final class BrainProcess {
         spec = providerSpec
         let deadline = Date().addingTimeInterval(startTimeout)
         while Date() < deadline {
-            if Self.listening(host: host, port: port) { return .started }
+            // Stdout goes to the log file, so the READY line is read from there.
+            let ready = BrainLaunch.readyPort(in: logHead()) ?? (port != 0 && Self.listening(host: host, port: port) ? port : nil)
+            if let ready, p.isRunning, let url = BrainLaunch.sessionURL(host: host, port: ready) {
+                endpoint = (url, token, brainURL)
+                return .started
+            }
             if !p.isRunning { break }
-            Thread.sleep(forTimeInterval: 0.2)
+            Thread.sleep(forTimeInterval: 0.05)
         }
         let tail = logTail()
         if p.isRunning { p.terminate() }
         process = nil
         spec = nil
+        endpoint = nil
         return .failed(BrainLaunch.explain(logTail: tail, port: port))
+    }
+
+    /// The start of this launch's log, where the READY line is.
+    func logHead(bytes: Int = 16_000) -> String {
+        guard let h = try? FileHandle(forReadingFrom: logURL) else { return "" }
+        defer { try? h.close() }
+        return String(decoding: (try? h.read(upToCount: bytes)) ?? Data(), as: UTF8.self)
     }
 
     func logTail(bytes: Int = 4000) -> String {
@@ -143,6 +174,7 @@ public final class BrainProcess {
         }
         process = nil
         spec = nil
+        endpoint = nil
     }
 
     /// Stop the brain we started (no-op for a brain someone else runs).

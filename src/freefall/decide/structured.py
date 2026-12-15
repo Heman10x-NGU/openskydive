@@ -81,6 +81,7 @@ class StructuredDecider:
     def __init__(self, provider: Provider):
         self.provider = provider
         self.name = f"structured:{provider.name}"
+        self.supports_images = bool(getattr(provider, "supports_images", False))
 
     async def decide(
         self, questions: list[Question], *, text="", images=(), state=None

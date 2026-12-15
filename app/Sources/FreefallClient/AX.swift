@@ -8,13 +8,41 @@ public struct AXNode: CustomStringConvertible {
 
     public init(_ element: AXUIElement) { self.element = element }
 
-    public static func application(pid: pid_t) -> AXNode { AXNode(AXUIElementCreateApplication(pid)) }
+    /// Longest wait for one answer from another app, in seconds.
+    public static let messagingTimeout: Float = 0.25
+
+    /// Set once on the system-wide element, which is the default for every
+    /// element of this process. A timeout set on an app element does not
+    /// carry over to its children.
+    private static let globalTimeout: Void = {
+        _ = AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), messagingTimeout)
+    }()
+
+    public static func application(pid: pid_t) -> AXNode {
+        _ = globalTimeout
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, messagingTimeout)
+        return AXNode(app)
+    }
     public static var systemWide: AXNode { AXNode(AXUIElementCreateSystemWide()) }
 
     public func attr(_ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(element, name as CFString, &value)
         return err == .success ? value : nil
+    }
+
+    /// Several attributes in one round trip. Attributes the element lacks are
+    /// left out; nil when the app did not answer.
+    public func attrs(_ names: [String]) -> [String: CFTypeRef]? {
+        var out: CFArray?
+        let err = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(), &out)
+        guard err == .success, let values = out as? [CFTypeRef], values.count == names.count else { return nil }
+        let present = zip(names, values).filter { _, v in
+            // Missing attributes come back as an AXValue wrapping an AXError, or as null.
+            !(CFGetTypeID(v) == AXValueGetTypeID() && AXValueGetType(v as! AXValue) == .axError) && CFGetTypeID(v) != CFNullGetTypeID()
+        }
+        return Dictionary(uniqueKeysWithValues: present.map { ($0, $1) })
     }
 
     public func string(_ name: String) -> String? {
@@ -76,6 +104,10 @@ public struct AXNode: CustomStringConvertible {
     /// Frame in Quartz global points (top-left origin).
     public var frame: CGRect? {
         guard let p = attr(kAXPositionAttribute), let s = attr(kAXSizeAttribute) else { return nil }
+        return Self.rect(position: p, size: s)
+    }
+
+    static func rect(position p: CFTypeRef, size s: CFTypeRef) -> CGRect? {
         var point = CGPoint.zero
         var size = CGSize.zero
         guard CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
@@ -95,14 +127,11 @@ public struct AXNode: CustomStringConvertible {
         return AXUIElementIsAttributeSettable(element, name as CFString, &settable) == .success && settable.boolValue
     }
 
-    @discardableResult
-    public func perform(_ action: String) -> Bool {
-        AXUIElementPerformAction(element, action as CFString) == .success
-    }
+    /// `.cannotComplete` means the app may or may not have done it.
+    public func perform(_ action: String) -> AXError { AXUIElementPerformAction(element, action as CFString) }
 
-    @discardableResult
-    public func set(_ name: String, _ value: CFTypeRef) -> Bool {
-        AXUIElementSetAttributeValue(element, name as CFString, value) == .success
+    public func set(_ name: String, _ value: CFTypeRef) -> AXError {
+        AXUIElementSetAttributeValue(element, name as CFString, value)
     }
 
     /// Hit test. On an application element the app itself answers, so this
@@ -194,6 +223,50 @@ public enum AXPermission {
     }
 }
 
+/// The app an utterance or command is about.
+public struct BoundApp: Equatable, Sendable {
+    public var pid: pid_t
+    public var name: String
+    public init(pid: pid_t, name: String) {
+        self.pid = pid
+        self.name = name
+    }
+}
+
+/// Remembers the last frontmost app that is not OpenSkydive. Readable from any thread.
+public final class FrontmostTracker: @unchecked Sendable {
+    public static let shared = FrontmostTracker()
+    private let lock = NSLock()
+    private var last: BoundApp?
+    let ownPID: pid_t
+    let frontmost: () -> BoundApp?
+    let alive: (pid_t) -> Bool
+    private var observer: NSObjectProtocol?
+
+    init(ownPID: pid_t = ProcessInfo.processInfo.processIdentifier,
+         frontmost: @escaping () -> BoundApp? = { Apps.frontmost.map { BoundApp(pid: $0.processIdentifier, name: $0.localizedName ?? "") } },
+         alive: @escaping (pid_t) -> Bool = { NSRunningApplication(processIdentifier: $0).map { !$0.isTerminated } ?? false }) {
+        self.ownPID = ownPID
+        self.frontmost = frontmost
+        self.alive = alive
+        observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
+        ) { [weak self] _ in _ = self?.current() }
+        _ = current()
+    }
+
+    deinit { if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) } }
+
+    public func current() -> BoundApp? {
+        let front = frontmost()
+        lock.lock()
+        defer { lock.unlock() }
+        if let front, front.pid != ownPID { last = front }
+        if let l = last, !alive(l.pid) { last = nil }
+        return last
+    }
+}
+
 /// Finding running apps by name or bundle id.
 public enum Apps {
     public static func find(_ nameOrBundle: String) -> NSRunningApplication? {
@@ -205,6 +278,10 @@ public enum Apps {
     }
 
     public static var frontmost: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
+
+    /// The app the user works in: the frontmost one, or the last one that was
+    /// while one of our own windows is in front.
+    public static var lastNonSelfFrontmostApp: BoundApp? { FrontmostTracker.shared.current() }
 
     /// The app that owns the on-screen window under a global point.
     public static func pidAt(_ p: CGPoint, excluding: Set<pid_t> = []) -> pid_t? {

@@ -11,10 +11,16 @@ from .base import Answer, Question
 class FakeDecider:
     name = "fake"
 
-    def __init__(self, answers: dict[str, Any] | None = None, delay_s: float = 0.0):
+    def __init__(
+        self, answers: dict[str, Any] | None = None, delay_s: float = 0.0, supports_images: bool | None = None
+    ):
         # name -> probability (predicate) | choice str (choice) | score float (score)
         self.answers = answers or {}
         self.delay_s = delay_s
+        # A script that answers a visual question stands in for a vision backend.
+        self.supports_images = (
+            bool({"step_done", "needs_replan"} & self.answers.keys()) if supports_images is None else supports_images
+        )
         self.calls: list[dict[str, Any]] = []
 
     async def decide(

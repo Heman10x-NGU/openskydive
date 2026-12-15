@@ -1,0 +1,113 @@
+import AVFoundation
+import FluidAudio
+import Foundation
+
+/// The real models behind `ParakeetVoiceEngine`: Silero speech detection and
+/// Parakeet TDT 0.6B transcription, both CoreML on the Neural Engine.
+public enum FluidVoice {
+    public static let load: VoiceModelLoader = { version, folder, progress in
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let detector = try await VadManager(modelDirectory: folder)
+        let asrVersion: AsrModelVersion = version == .v3 ? .v3 : .v2
+        // FluidAudio stores the files next to the folder name it is given.
+        let target = folder.appendingPathComponent(AsrModels.defaultCacheDirectory(for: asrVersion).lastPathComponent)
+        let models = try await AsrModels.downloadAndLoad(to: target, version: asrVersion) { p in
+            // Downloading is the first half of FluidAudio's scale; compiling takes
+            // a few seconds at the end.
+            if case .downloading = p.phase { progress(min(0.95, p.fractionCompleted * 1.9)) }
+        }
+        let manager = AsrManager(config: .default)
+        try await manager.loadModels(models)
+        return VoiceModels(detector: SileroDetector(detector), transcriber: ParakeetTranscriber(manager: manager))
+    }
+}
+
+actor SileroDetector: SpeechDetecting {
+    private let manager: VadManager
+    private var state = VadStreamState.initial()
+
+    init(_ manager: VadManager) { self.manager = manager }
+
+    func process(_ chunk: [Float], pause: Double) async throws -> SpeechEvent? {
+        let result = try await manager.processStreamingChunk(chunk, state: state, config: Self.segmentation(pause: pause))
+        state = result.state
+        return result.event.map { $0.isStart ? .started : .ended }
+    }
+
+    func reset() { state = .initial() }
+
+    /// FluidAudio starts counting silence at the end of the first silent
+    /// chunk, so that chunk is taken off the requested pause.
+    static func segmentation(pause: Double) -> VadSegmentationConfig {
+        let chunk = Double(VoiceAudio.chunk) / Double(VoiceAudio.sampleRate)
+        return VadSegmentationConfig(minSilenceDuration: max(0, pause - chunk))
+    }
+}
+
+struct ParakeetTranscriber: SpeechTranscribing {
+    let manager: AsrManager
+
+    func transcribe(_ samples: [Float]) async throws -> String {
+        var state = try TdtDecoderState()  // each utterance stands alone
+        return try await manager.transcribe(samples, decoderState: &state).text
+    }
+}
+
+/// The default microphone as 16 kHz mono Float32. Follows device changes
+/// (AirPods connected, a display unplugged) while running.
+public final class MicrophoneSource: VoiceAudioSource {
+    static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(VoiceAudio.sampleRate), channels: 1, interleaved: false)!
+
+    enum MicrophoneError: LocalizedError {
+        case noInput
+        var errorDescription: String? { "no input device" }
+    }
+
+    private let engine = AVAudioEngine()
+    private var onSamples: (@Sendable ([Float]) -> Void)?
+    private var observer: NSObjectProtocol?
+
+    public init() {}
+
+    public func start(_ onSamples: @escaping @Sendable ([Float]) -> Void) throws {
+        self.onSamples = onSamples
+        try open()
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            guard let self, self.onSamples != nil else { return }
+            self.engine.inputNode.removeTap(onBus: 0)
+            do { try self.open() } catch { NSLog("OpenSkydive: microphone lost: %@", error.localizedDescription) }
+        }
+    }
+
+    public func stop() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        onSamples = nil
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    private func open() throws {
+        guard let onSamples else { return }
+        let input = engine.inputNode
+        let native = input.outputFormat(forBus: 0)
+        guard native.sampleRate > 0, native.channelCount > 0, let converter = AVAudioConverter(from: native, to: Self.format) else {
+            throw MicrophoneError.noInput
+        }
+        input.installTap(onBus: 0, bufferSize: 2048, format: native) { buffer, _ in
+            let samples = Self.samples(buffer, converter)
+            if !samples.isEmpty { onSamples(samples) }
+        }
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            throw error
+        }
+    }
+
+    static func samples(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter) -> [Float] {
+        guard let out = converter.convertChunk(buffer), let p = out.floatChannelData else { return [] }
+        return Array(UnsafeBufferPointer(start: p[0], count: Int(out.frameLength)))
+    }
+}

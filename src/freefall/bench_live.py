@@ -115,6 +115,7 @@ class CountingDecider:
     def __init__(self, inner, counter: dict):
         self.inner = inner
         self.name = getattr(inner, "name", "decider")
+        self.supports_images = getattr(inner, "supports_images", False)
         self.counter = counter
 
     async def decide(self, questions, **kw):

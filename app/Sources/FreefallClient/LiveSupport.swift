@@ -15,7 +15,8 @@ public enum AXSearch {
     /// instance the capture is bound to (pid plus start time) when there is
     /// one, else the target by name, bundle id or pid; nil when it is not
     /// running. Never another app then, not even the frontmost one. Only a
-    /// session without a target falls back to the frontmost app.
+    /// session without a target falls back to the frontmost app (the last one
+    /// that was not OpenSkydive).
     public static func app(target: String?, bound: ProcessIdentity? = nil) -> NSRunningApplication? {
         if let t = target {
             if let b = bound {
@@ -24,9 +25,7 @@ public enum AXSearch {
             }
             return ScreenCapturer.targetProcess(t)
         }
-        let own = ProcessInfo.processInfo.processIdentifier
-        if let f = Apps.frontmost, f.processIdentifier != own { return f }
-        return nil
+        return Apps.lastNonSelfFrontmostApp.flatMap { NSRunningApplication(processIdentifier: $0.pid) }
     }
 
     /// Password fields (NSSecureTextField reports role AXTextField with
@@ -35,33 +34,112 @@ public enum AXSearch {
         role == "AXSecureTextField" || subrole == "AXSecureTextField"
     }
 
-    public static func elements(of a: NSRunningApplication?, mapping: Mapping?, limit: Int = 300, maxNodes: Int = 4000) -> (String?, [AXElementInfo]) {
-        guard let a, let m = mapping else { return (nil, []) }
-        let root = AXNode.application(pid: a.processIdentifier)
+    public static func elements(of a: NSRunningApplication?, mapping: Mapping?) -> (String?, [AXElementInfo]) {
+        let s = snapshot(of: a, mapping: mapping)
+        return (s.app, s.elements)
+    }
+
+    public struct Snapshot: Sendable {
+        public var app: String?
+        public var elements: [AXElementInfo] = []
+        /// Elements are missing: the caps were hit or the app stopped answering.
+        public var truncated = false
+    }
+
+    public static let elementLimit = 300
+    static let nodeLimit = 4000
+    /// Total time for one snapshot, seconds.
+    static let timeBudget = 1.5
+
+    public static func snapshot(of a: NSRunningApplication?, mapping: Mapping?) -> Snapshot {
+        guard let a, let m = mapping else { return Snapshot() }
+        wakeAccessibility(pid: a.processIdentifier)
+        let deadline = Date().addingTimeInterval(timeBudget)
+        let out = collect(roots: AXNode.application(pid: a.processIdentifier).allWindows, mapping: m,
+                          read: Self.read, value: { $0.value }, expired: { Date() >= deadline })
+        return Snapshot(app: a.localizedName, elements: out.elements, truncated: out.truncated)
+    }
+
+    /// Chrome and Electron build their accessibility tree only once a client
+    /// asks for it. Done once per process instance.
+    static func wakeAccessibility(pid: pid_t) {
+        guard let id = ProcessIdentity.of(pid) else { return }
+        wakeLock.lock()
+        let known = woken.contains(id)
+        wakeLock.unlock()
+        guard !known else { return }
+        // An app that did not answer in time is asked again next time.
+        guard AXNode.application(pid: pid).set("AXManualAccessibility", kCFBooleanTrue) != .cannotComplete else { return }
+        wakeLock.lock()
+        woken.append(id)
+        if woken.count > 64 { woken.removeFirst() }
+        wakeLock.unlock()
+    }
+    private static let wakeLock = NSLock()
+    nonisolated(unsafe) private static var woken: [ProcessIdentity] = []
+
+    /// What one element reports, without its value: the value is read only
+    /// after the secure-field check.
+    struct Read<Node> {
+        var role = "", subrole = "", title = "", label = "", id = "", placeholder = ""
+        var frame: CGRect?
+        var children: [Node] = []
+    }
+
+    static func read(_ n: AXNode) -> Read<AXNode>? {
+        guard let v = n.attrs([kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXIdentifierAttribute,
+                               kAXPlaceholderValueAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute]) else { return nil }
+        func s(_ k: String) -> String { v[k] as? String ?? "" }
+        var r = Read<AXNode>(role: s(kAXRoleAttribute), subrole: s(kAXSubroleAttribute), title: s(kAXTitleAttribute),
+                             label: s(kAXDescriptionAttribute), id: s(kAXIdentifierAttribute), placeholder: s(kAXPlaceholderValueAttribute))
+        if let p = v[kAXPositionAttribute], let size = v[kAXSizeAttribute] { r.frame = AXNode.rect(position: p, size: size) }
+        r.children = (v[kAXChildrenAttribute] as? [AXUIElement] ?? []).map(AXNode.init)
+        return r
+    }
+
+    /// The walk itself, over any tree, so the caps and the secure-field rule
+    /// are testable. `read` returns nil for an element that did not answer.
+    static func collect<Node>(roots: [Node], mapping m: Mapping, limit: Int = elementLimit, maxNodes: Int = nodeLimit,
+                              read: (Node) -> Read<Node>?, value: (Node) -> String?, expired: () -> Bool = { false })
+        -> (elements: [AXElementInfo], truncated: Bool)
+    {
         var out: [AXElementInfo] = []
-        var stack = root.allWindows
+        var truncated = false
+        var stack = roots
         var seen = 0
-        while let n = stack.popLast(), seen < maxNodes, out.count < limit {
+        while let n = stack.last {
+            if seen >= maxNodes || out.count >= limit || expired() { return (out, true) }
+            stack.removeLast()
             seen += 1
-            let role = n.role
-            if isSecure(role: role, subrole: n.subrole) { continue }  // and nothing under it
-            if roles.contains(role), let f = n.frame, f.width > 1, f.height > 1,
+            guard let r = read(n) else { truncated = true; continue }
+            if isSecure(role: r.role, subrole: r.subrole) { continue }  // and nothing under it
+            if roles.contains(r.role), let f = r.frame, f.width > 1, f.height > 1,
                let p0 = m.toShot(f.minX, f.minY), let p1 = m.toShot(min(f.maxX, m.display.x + m.display.widthPt - 0.5),
                                                                      min(f.maxY, m.display.y + m.display.heightPt - 0.5))
             {
-                let title = n.title, label = n.label, id = n.identifier
-                let placeholder = n.string("AXPlaceholderValue") ?? ""
-                let value = String((n.value ?? "").prefix(120))
-                if !(title.isEmpty && label.isEmpty && id.isEmpty && placeholder.isEmpty && value.isEmpty) {
-                    out.append(AXElementInfo(role: role, title: title.nilIfEmpty, label: label.nilIfEmpty, placeholder: placeholder.nilIfEmpty,
-                                             id: id.nilIfEmpty, value: value.nilIfEmpty,
+                let text = String((value(n) ?? "").prefix(120))
+                if !(r.title.isEmpty && r.label.isEmpty && r.id.isEmpty && r.placeholder.isEmpty && text.isEmpty) {
+                    out.append(AXElementInfo(role: r.role, title: r.title.nilIfEmpty, label: r.label.nilIfEmpty, placeholder: r.placeholder.nilIfEmpty,
+                                             id: r.id.nilIfEmpty, value: text.nilIfEmpty,
                                              x: p0.x, y: p0.y, w: max(1, p1.x - p0.x), h: max(1, p1.y - p0.y)))
                 }
             }
             // Text fields and buttons rarely hold more actionable children.
-            if !AXNode.textRoles.contains(role) { stack.append(contentsOf: n.children.reversed()) }
+            if !AXNode.textRoles.contains(r.role) { stack.append(contentsOf: r.children.reversed()) }
         }
-        return (a.localizedName, out)
+        return (out, truncated)
+    }
+
+    /// The element with keyboard focus in app `pid`. Blocks on that app for
+    /// up to a few `AXNode.messagingTimeout`s: call it off the main thread.
+    public static func focusedTextFieldSnapshot(for pid: pid_t) -> FocusedElement {
+        wakeAccessibility(pid: pid)
+        guard let f = AXNode.application(pid: pid).focused,
+              let v = f.attrs([kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute])
+        else { return .none }
+        func s(_ k: String) -> String { v[k] as? String ?? "" }
+        return FocusedElement(role: s(kAXRoleAttribute), subrole: s(kAXSubroleAttribute),
+                              names: [s(kAXTitleAttribute), s(kAXDescriptionAttribute), s(kAXPlaceholderValueAttribute)])
     }
 
     /// The app's on-screen window rectangles in frame pixels (the same
@@ -70,6 +148,28 @@ public enum AXSearch {
     public static func windowRects(of a: NSRunningApplication?, mapping: Mapping?) -> [[Int]] {
         guard let a, let m = mapping else { return [] }
         return CaptureSource.maskRects(windows: ScreenCapturer.windowBounds(pid: a.processIdentifier), mapping: m)
+    }
+}
+
+/// What had keyboard focus when an utterance began.
+public struct FocusedElement: Equatable, Sendable {
+    public var isTextField: Bool
+    public var role: String
+    public var title: String
+    public static let none = FocusedElement(isTextField: false, role: "", title: "")
+
+    public init(isTextField: Bool, role: String, title: String) {
+        self.isTextField = isTextField
+        self.role = role
+        self.title = title
+    }
+
+    /// `names` in order of preference; the first non-empty one is the title.
+    /// A password field says so in its role, so the brain never treats it as prose.
+    init(role: String, subrole: String, names: [String]) {
+        let secure = AXSearch.isSecure(role: role, subrole: subrole)
+        self.init(isTextField: AXNode.textRoles.contains(role) && !secure, role: secure ? "AXSecureTextField" : role,
+                  title: names.first { !$0.isEmpty } ?? "")
     }
 }
 

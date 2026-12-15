@@ -120,7 +120,7 @@ struct InkView: View {
             switch ink.shape {
             case "circle":
                 Circle().stroke(ink.color, lineWidth: 2.5).frame(width: r.width, height: r.height)
-            case "text":
+            case "text", "label":
                 Text(ink.text ?? "").font(Theme.Typography.headline).foregroundStyle(ink.color)
             default:
                 RoundedRectangle(cornerRadius: 6).stroke(ink.color, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
@@ -211,9 +211,26 @@ public final class OverlayController {
         }
     }
 
+    /// Until then the pill lets clicks through, so an agent click under it
+    /// reaches the app and never our own Stop button.
+    var yieldUntil = 0.0
+
+    /// Let the agent's next drive-mode click pass through the pill. Refused
+    /// while a confirmation waits: that answer must come from the user.
+    public func yieldToAgentClick() -> Bool {
+        onMain {
+            guard model.confirm == nil else { return false }
+            yieldUntil = BuddyModel.now + 0.5
+            panels.forEach { $0.ignoresMouseEvents = true }
+            OwnWindows.setTakingClicks([])
+            return true
+        }
+    }
+
     func step() {
         let pointer = Displays.pointer
         model.advance(pointer: pointer)
+        guard BuddyModel.now >= yieldUntil else { return }
         // Clicks pass through except over a pill.
         let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
         // The pill takes clicks once the pointer reaches it, so drive mode

@@ -18,10 +18,13 @@ public protocol EventPoster: AnyObject {
 public enum PostError: Error, CustomStringConvertible, Equatable {
     case createFailed(String)
     case noPostAccess
+    /// Stopped (Esc twice, a new utterance, user input) before the event went out.
+    case cancelled
     public var description: String {
         switch self {
         case .createFailed(let k): return "could not create \(k) event"
         case .noPostAccess: return "no permission to post events (Accessibility)"
+        case .cancelled: return "cancelled"
         }
     }
 }

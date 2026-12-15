@@ -1,6 +1,7 @@
 """WebSocket sessions and an owner-only local control channel."""
 
 import asyncio
+import hmac
 import json
 import os
 import struct
@@ -28,6 +29,20 @@ class Hub:
         self.sessions = set()
 
     async def websocket(self, ws):
+        token = os.environ.get("OPENSKYDIVE_TOKEN", "")
+        if token:
+            headers = getattr(ws.request, "headers", None)
+            if headers is None:
+                auth_values = []
+            elif hasattr(headers, "get_all"):
+                auth_values = headers.get_all("Authorization")
+            else:
+                val = headers.get("Authorization")
+                auth_values = [val] if val is not None else []
+            expected = f"Bearer {token}"
+            if len(auth_values) != 1 or not hmac.compare_digest(auth_values[0], expected):
+                await ws.close(1008, "unauthorized")
+                return
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
@@ -94,6 +109,8 @@ class Hub:
 
 async def serve(host, port, cfg):
     hub = Hub(cfg)
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None]):
-        async with await asyncio.start_unix_server(hub.control, socket_path(port)):
+    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None]) as server:
+        actual_port = server.sockets[0].getsockname()[1] if server.sockets else port
+        print(f"OPENSKYDIVE_READY port={actual_port}", flush=True)
+        async with await asyncio.start_unix_server(hub.control, socket_path(actual_port)):
             await asyncio.Future()

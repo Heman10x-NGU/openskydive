@@ -185,7 +185,12 @@ final class AppState: ObservableObject {
     func openSession() {
         session?.close()
         var cfg = SessionConfig()
-        if let u = URL(string: brainURL) { cfg.brainURL = u }
+        if let ours = brain.connection(for: brainURL) {
+            cfg.brainURL = ours.url
+            cfg.brainToken = ours.token
+        } else if let u = URL(string: brainURL) {
+            cfg.brainURL = u
+        }
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
         cfg.capture.includeOwnWindows = letModelSeeFreefall

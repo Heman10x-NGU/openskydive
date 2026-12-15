@@ -8,7 +8,7 @@ public struct ExecOutcome: Sendable {
     public var ok: Bool
     public var error: String?
     /// How it was done: "ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events",
-    /// "hid-events", "dry-run", "virtual", "noop".
+    /// "hid-events", "ax-window", "clipboard", "workspace", "dry-run", "virtual", "noop".
     public var via: String
     /// Session-clock time when the OS event (or AX call) was issued.
     public var postedAt: Double?
@@ -50,13 +50,40 @@ public struct ExecOutcome: Sendable {
 ///
 /// Tracks held keys and buttons and releases them on stop, NACK or crash.
 /// Every posted event carries `Freefall.eventTag`.
+///
+/// `execute` runs on one queue at a time. `cancel`, `releaseAll` and `held`
+/// are safe from any thread and never wait for another app.
 public final class Executor {
     public var mode: InputMode
     /// App name or bundle id to aim background input at; nil = the app under the point.
     public var targetApp: String?
     public let poster: EventPoster
     public let clock: SessionClock
-    public private(set) var held = HeldState()
+    public var held: HeldState { stateLock.withLock { heldState } }
+    private var heldState = HeldState()
+    /// Guards `heldState`, `lastPID`, the epoch and posting. Never held during
+    /// an Accessibility call or a sleep, so Stop cannot be stalled by a hung app.
+    let stateLock = NSRecursiveLock()
+    private var currentEpoch = 0
+    /// Epoch of the command being executed; touched only by `execute`.
+    private var activeEpoch = 0
+    public var mouseSpeed = MouseSpeed.fast
+    /// App the current utterance was spoken at; used when a command has no
+    /// point and nothing was clicked since.
+    private var boundPID: pid_t?
+    /// Parts of our own windows that take clicks (Stop, Confirm).
+    var ownControls: () -> [CGRect] = { OwnWindows.snapshot().takingClicks }
+    /// Asked to get our own controls out of the way of a drive-mode click;
+    /// false (or nil) refuses the click. Runs on the executing thread.
+    public var yieldOwnControls: (() -> Bool)?
+    /// Runs before drive mode types, so the keys cannot land in our own text field.
+    public var onBeforeDriveKeyInput: () -> Void = OwnWindows.resignKeyFocus
+    /// Newest captured frame, for `copy_region`.
+    public let latestFrame = LatestFrame()
+    var pasteboard = NSPasteboard.general
+    var screens: () -> [ScreenArea] = ScreenArea.current
+    var installedApps: () -> [AppCatalog.Entry] = { AppCatalog.installed() }
+    var launchApp: (URL) -> Result<pid_t, AppCatalog.LaunchError> = AppCatalog.launch
     /// Our own pid, never targeted.
     let ownPID = ProcessInfo.processInfo.processIdentifier
     /// Where the last pid-targeted command went (keyboard follows the last click).
@@ -144,14 +171,38 @@ public final class Executor {
             return Apps.find(name)?.processIdentifier
         }
         if let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
-        if let last = lastPID { return last }
-        if let f = Apps.frontmost?.processIdentifier, f != ownPID { return f }
-        return nil
+        let (last, bound) = stateLock.withLock { (lastPID, boundPID) }
+        return last ?? bound ?? Apps.lastNonSelfFrontmostApp?.pid
     }
+
+    /// A new utterance was spoken at `pid`: commands without a point go there.
+    public func bind(to pid: pid_t?) {
+        stateLock.withLock {
+            if lastPID != pid {
+                releaseAll()
+                lastPID = nil
+            }
+            boundPID = pid
+        }
+    }
+
+    // MARK: - Cancel
+
+    /// Pass to `execute` the epoch read when the command was queued; a
+    /// `cancel()` in between makes it do nothing.
+    public var epoch: Int { stateLock.withLock { currentEpoch } }
+
+    /// The running command posts nothing further.
+    public func cancel() { stateLock.withLock { currentEpoch += 1 } }
+
+    var cancelled: Bool { epoch != activeEpoch }
 
     // MARK: - Execute
 
-    public func execute(_ cmd: Command, mapping: Mapping?) -> ExecOutcome {
+    public func execute(_ cmd: Command, mapping: Mapping?, epoch: Int? = nil) -> ExecOutcome {
+        activeEpoch = epoch ?? self.epoch
+        if cancelled { return ExecOutcome(ok: false, error: "\(PostError.cancelled)", via: "none") }
+        if mode != .dryRun, let out = native(cmd, mapping: mapping) { return out }
         var planHeld = held
         let planned: [OSEvent]
         do {
@@ -164,11 +215,15 @@ public final class Executor {
         }
         switch mode {
         case .dryRun:
-            held = planHeld
+            stateLock.withLock { heldState = planHeld }
             for e in planned { try? poster.post(e, to: .system) }
             return ExecOutcome(ok: true, via: cmd.isMutating || cursor != nil ? "dry-run" : "noop", postedAt: clock.now(),
                                planned: planned, cursor: cursor)
         case .drive:
+            if hitsOwnControls(planned), yieldOwnControls?() != true {
+                return ExecOutcome(ok: false, error: "own_control: OpenSkydive's own Stop or Confirm button covers that point",
+                                   via: "none", planned: planned, cursor: cursor)
+            }
             // A release without a point (`release_mouse`) always goes through.
             if targetApp != nil, planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
                 // HID events land on the frontmost window under the point:
@@ -183,9 +238,10 @@ public final class Executor {
                     return out
                 }
             }
+            if planned.contains(where: { $0.kind == .keyDown || $0.kind == .unicode }) { onBeforeDriveKeyInput() }
             let t = clock.now()
             do {
-                try postAll(planned, to: .system)
+                try postAll(EventPlanner.paced(planned, speed: mouseSpeed, from: pointerLocation()), to: .system)
             } catch {
                 return ExecOutcome(ok: false, error: "\(error)", via: "hid-events", planned: planned, cursor: cursor)
             }
@@ -195,19 +251,35 @@ public final class Executor {
         }
     }
 
+    func hitsOwnControls(_ planned: [OSEvent]) -> Bool {
+        let own = ownControls()
+        guard !own.isEmpty else { return false }
+        return CaptureSource.pressPoints(planned, pointer: pointerLocation()).contains { p in
+            own.contains { $0.contains(CGPoint(x: p.x, y: p.y)) }
+        }
+    }
+
     func postAll(_ evs: [OSEvent], to target: PostTarget) throws {
         do {
             for e in evs {
-                try poster.post(e, to: target)
-                if e.kind != .sleep { postedCount += 1 }
-                // Track only events actually posted, including partial chords and drags.
-                switch e.kind {
-                case .keyDown:
-                    if let key = e.key, !held.keys.contains(key) { held.keys.append(key) }
-                case .keyUp: held.keys.removeAll { $0 == e.key }
-                case .mouseDown: held.button = e.button
-                case .mouseUp: held.button = nil
-                default: break
+                if e.kind == .sleep {
+                    if cancelled { throw PostError.cancelled }
+                    try poster.post(e, to: target)
+                    continue
+                }
+                try stateLock.withLock {
+                    if cancelled { throw PostError.cancelled }
+                    try poster.post(e, to: target)
+                    postedCount += 1
+                    // Track only events actually posted, including partial chords and drags.
+                    switch e.kind {
+                    case .keyDown:
+                        if let key = e.key, !heldState.keys.contains(key) { heldState.keys.append(key) }
+                    case .keyUp: heldState.keys.removeAll { $0 == e.key }
+                    case .mouseDown: heldState.button = e.button
+                    case .mouseUp: heldState.button = nil
+                    default: break
+                    }
                 }
             }
         } catch {
@@ -220,7 +292,7 @@ public final class Executor {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none", planned: planned, cursor: cursor) }
 
         switch cmd {
-        case .say, .done, .note, .taskAdd, .taskActivate, .taskDone:
+        case .say, .done, .note, .taskAdd, .taskActivate, .taskDone, .box, .label:
             return ExecOutcome(ok: true, via: "noop", postedAt: clock.now(), planned: planned)
         case .wait(let ms):
             usleep(useconds_t(max(0, ms)) * 1000)
@@ -234,11 +306,16 @@ public final class Executor {
         }
 
         guard let pid = targetPID(at: cursor) else { return fail("no_target_app") }
-        if !held.isEmpty && lastPID != pid {
-            releaseAll()
-            return fail("target_changed")
+        let changed = stateLock.withLock { () -> Bool in
+            if !heldState.isEmpty && lastPID != pid {
+                releaseAll()
+                return true
+            }
+            lastPID = pid
+            return false
         }
-        lastPID = pid
+        if changed { return fail("target_changed") }
+        AXSearch.wakeAccessibility(pid: pid)
         let app = AXNode.application(pid: pid)
 
         // AX first.
@@ -267,22 +344,38 @@ public final class Executor {
         return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
     }
 
+    /// What to report when an AX action did not succeed. `.cannotComplete`
+    /// (a timeout) means the app may already have acted, for example a button
+    /// that opened a modal dialog. Falling back to events could then click or
+    /// type twice, so the outcome is final. Nil: nothing happened, fall back.
+    static func uncertain(_ err: AXError, via: String, planned: [OSEvent], cursor: CGPoint? = nil) -> ExecOutcome? {
+        err == .cannotComplete ? ExecOutcome(ok: false, error: "ax_uncertain", via: via, planned: planned, cursor: cursor) : nil
+    }
+
+    func cancelledOutcome(_ planned: [OSEvent]) -> ExecOutcome {
+        ExecOutcome(ok: false, error: "\(PostError.cancelled)", via: "none", planned: planned)
+    }
+
     /// Press a button-like element, or focus a text element.
     func axClick(_ hit: AXNode, planned: [OSEvent], cursor: CGPoint) -> ExecOutcome? {
         var node: AXNode? = hit
         for _ in 0..<4 {
             guard let n = node else { break }
             if n.isText {
+                if cancelled { return cancelledOutcome(planned) }
                 let t = clock.now()
-                guard n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
+                let err = n.set(kAXFocusedAttribute, kCFBooleanTrue)
+                guard err == .success else { return Self.uncertain(err, via: "ax-focus", planned: planned, cursor: cursor) }
                 lastFocused = n
                 var obs = n.summary
                 obs["focused"] = String(AXNode.application(pid: n.pid).focused.map { CFEqual($0.element, n.element) } ?? false)
                 return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: obs, planned: planned, cursor: cursor)
             }
             if AXNode.pressRoles.contains(n.role), n.actions.contains(kAXPressAction) {
+                if cancelled { return cancelledOutcome(planned) }
                 let t = clock.now()
-                guard n.perform(kAXPressAction) else { return nil }
+                let err = n.perform(kAXPressAction)
+                guard err == .success else { return Self.uncertain(err, via: "ax-press", planned: planned, cursor: cursor) }
                 return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: n.summary, planned: planned, cursor: cursor)
             }
             node = n.parent
@@ -297,18 +390,24 @@ public final class Executor {
         let before = field.value ?? ""
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).
-        if field.isSettable(kAXSelectedTextAttribute), field.set(kAXSelectedTextAttribute, text as CFString) {
+        if field.isSettable(kAXSelectedTextAttribute) {
+            if cancelled { return cancelledOutcome(planned) }
+            let err = field.set(kAXSelectedTextAttribute, text as CFString)
+            if let out = Self.uncertain(err, via: "ax-insert", planned: planned) { return out }
             let after = field.value ?? ""
-            if after != before, after.contains(text) {
+            if err == .success, after != before, after.contains(text) {
                 var obs = field.summary
                 if !field.isSecure { obs["value"] = after }
                 return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)
             }
         }
         // 2) Set the whole value.
-        if field.isSettable(kAXValueAttribute), field.set(kAXValueAttribute, (before + text) as CFString) {
+        if field.isSettable(kAXValueAttribute) {
+            if cancelled { return cancelledOutcome(planned) }
+            let err = field.set(kAXValueAttribute, (before + text) as CFString)
+            if let out = Self.uncertain(err, via: "ax-value", planned: planned) { return out }
             let after = field.value ?? ""
-            if after == before + text {
+            if err == .success, after == before + text {
                 var obs = field.summary
                 if !field.isSecure { obs["value"] = after }
                 return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: obs, planned: planned)
@@ -327,20 +426,25 @@ public final class Executor {
         default: return nil
         }
         guard f.actions.contains(action) else { return nil }
+        if cancelled { return cancelledOutcome(planned) }
         let t = clock.now()
-        guard f.perform(action) else { return nil }
+        let err = f.perform(action)
+        guard err == .success else { return Self.uncertain(err, via: "ax-confirm", planned: planned) }
         return ExecOutcome(ok: true, via: "ax-confirm", postedAt: t, observed: f.summary, planned: planned)
     }
 
     // MARK: - Stop
 
     /// Release every held key and button. Returns the names released
-    /// (for `computer.input.nack.released`).
+    /// (for `computer.input.nack.released`). Waits at most for one event
+    /// being posted, never for an app.
     @discardableResult
     public func releaseAll() -> [String] {
-        let names = held.names
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let names = heldState.names
         guard !names.isEmpty else { return [] }
-        let evs = EventPlanner.releaseAll(&held)
+        let evs = EventPlanner.releaseAll(&heldState)
         switch mode {
         case .dryRun: break
         case .drive: for e in evs { try? poster.post(e, to: .system) }

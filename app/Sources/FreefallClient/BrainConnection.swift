@@ -5,6 +5,8 @@ import FreefallCore
 /// envelopes, binary frames are media. Callbacks arrive on the main queue.
 public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     public let url: URL
+    /// Bearer token of a brain this app started.
+    let token: String?
     public var onEvent: ((Envelope) -> Void)?
     public var onMedia: ((MediaFrame) -> Void)?
     public var onOpen: (() -> Void)?
@@ -15,10 +17,22 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     public private(set) var sentFrames = 0
     public private(set) var sentEvents = 0
 
-    public init(url: URL) { self.url = url }
+    public init(url: URL, token: String? = nil) {
+        self.url = url
+        self.token = token
+    }
+
+    /// The WebSocket upgrade request. The token never leaves this Mac unencrypted.
+    var request: URLRequest {
+        var r = URLRequest(url: url)
+        if let token, !token.isEmpty, url.scheme == "wss" || BrainLaunch.localEndpoint(url.absoluteString) != nil {
+            r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return r
+    }
 
     public func connect() {
-        let t = session.webSocketTask(with: url)
+        let t = session.webSocketTask(with: request)
         t.maximumMessageSize = 16 << 20
         task = t
         t.resume()

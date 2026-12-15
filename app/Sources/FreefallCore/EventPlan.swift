@@ -74,9 +74,37 @@ public struct HeldState: Equatable, Sendable {
     public var names: [String] { keys + (button.map { ["mouse_\($0.rawValue)"] } ?? []) }
 }
 
+/// How the real pointer travels in drive mode.
+public enum MouseSpeed: String, Codable, CaseIterable, Sendable {
+    /// Jump to the target and click at once.
+    case fast
+    /// Glide there over `EventPlanner.glideMs`, so the user can follow and take over.
+    case slow
+}
+
 public enum EventPlanner {
     public static let scrollPxPerLine = 40
     public static let typeChunk = 20  // CGEventKeyboardSetUnicodeString takes up to 20 UTF-16 units
+
+    /// A slow glide: `glideSteps` pointer moves spread over `glideMs`.
+    public static let glideMs = 180
+    public static let glideSteps = 15
+
+    /// `events` with the first pointer move replaced by an eased glide from
+    /// `start`. Unchanged for `.fast`, or when the plan does not begin with a move.
+    public static func paced(_ events: [OSEvent], speed: MouseSpeed, from start: (x: Double, y: Double)) -> [OSEvent] {
+        guard speed == .slow, let first = events.first, first.kind == .mouseMove || first.kind == .mouseDrag,
+              let x = first.x, let y = first.y, abs(x - start.x) + abs(y - start.y) > 2 else { return events }
+        let glide = (1...glideSteps).flatMap { i -> [OSEvent] in
+            let t = Double(i) / Double(glideSteps)
+            let k = t * t * (3 - 2 * t)
+            var step = first
+            step.x = i == glideSteps ? x : start.x + (x - start.x) * k
+            step.y = i == glideSteps ? y : start.y + (y - start.y) * k
+            return [step, OSEvent(.sleep, ms: glideMs / glideSteps)]
+        }
+        return glide + events.dropFirst()
+    }
 
     public enum PlanError: Error, Equatable { case noMapping }
 
@@ -177,7 +205,8 @@ public enum EventPlanner {
             return [OSEvent(.keyUp, key: k, flags: held.flags)]
         case .wait(let ms):
             return [OSEvent(.sleep, ms: ms)]
-        case .inspect, .say, .done, .note, .taskAdd, .taskActivate, .taskDone:
+        case .inspect, .say, .done, .note, .taskAdd, .taskActivate, .taskDone,
+             .box, .label, .copyRegion, .tile, .openApp:  // run by the client itself, not as input events
             return []
         }
     }

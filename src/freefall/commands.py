@@ -7,6 +7,8 @@ One command per line; a line is executed as soon as its newline arrives.
     press KEY[+KEY]     hold KEY | release KEY                  wait MS
     hold mouse [left|right|middle] | release mouse
     inspect X Y W H     say "short spoken reply"                done "summary"
+    box X Y W H ["caption"]       label X Y "text"              copy_region X Y W H
+    tile left|right|max|main      open_app "AppName"
     task add "..." | task activate ID | task done ID | note "..."
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
 
@@ -17,6 +19,7 @@ not start with a verb are ignored (kept in `LineParser.prose`).
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Union
@@ -26,6 +29,7 @@ from .act.keys import MODIFIERS, normalize_key, parse_combo
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
     "wait", "inspect", "say", "done", "task", "note", "point",
+    "box", "label", "copy_region", "tile", "open_app",
 }
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -36,10 +40,28 @@ VERB_ALIASES = {
 # Commands that change the outside world (used by safety and timing).
 MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll"}
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
+COORDINATE_VERBS = POINTER | {"box", "label", "copy_region"}
 STRING_VERBS = {"type", "say", "done", "note", "point"}
+TILE_POSITIONS = {"left", "right", "max", "main"}
+FORBIDDEN_APP_SUBSTRINGS = ("/", "\\", "://", "..", ";", "|", "$", "`")
 MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
+MAX_APP_NAME_CHARS = 128
+
+
+def validate_app_name(name: str) -> str | None:
+    """Return a clean macOS app name, or None if unsafe/malformed."""
+    s = name.strip()
+    if not s or len(s) > MAX_APP_NAME_CHARS:
+        return None
+    if not s.isprintable() or any(ch in "\r\n\t\x00" for ch in s):
+        return None
+    if s[0] in ".-":
+        return None
+    if any(bad in s for bad in FORBIDDEN_APP_SUBSTRINGS):
+        return None
+    return s
 
 
 @dataclass
@@ -51,6 +73,9 @@ class Command:
     # The line as the model wrote it, when `raw` was rewritten (coordinates
     # converted from the model's grid). Shown back to that model.
     source: str | None = None
+    target_label: str = ""
+    role: str = ""
+    app: str = ""
 
     def summary(self) -> str:
         return self.raw
@@ -210,6 +235,73 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad("inspect needs positive W H")
         return Command("inspect", {"x": v[0], "y": v[1], "w": v[2], "h": v[3]}, raw, index)
 
+    if verb == "box":
+        m_box = re.match(
+            rf"^\s*({_NUM})[\s,]+({_NUM})[\s,]+({_NUM})[\s,]+({_NUM})(?:[\s,]+(.*))?$",
+            rest,
+        )
+        if m_box is None:
+            return bad('box needs X Y W H ["caption"]') if tokens and re.match(_NUM, tokens[0]) else (
+                None if m.group(1)[0].isupper() else bad('box needs X Y W H ["caption"]')
+            )
+        v = _nums([m_box.group(1), m_box.group(2), m_box.group(3), m_box.group(4)], 4)
+        if v is None:
+            return bad('box needs X Y W H ["caption"]')
+        if not in_bounds(v[0], v[1]):
+            return bad("box point outside screenshot")
+        if v[2] <= 0 or v[3] <= 0:
+            return bad("box needs positive W H")
+        args: dict[str, Any] = {"x": v[0], "y": v[1], "w": v[2], "h": v[3]}
+        tail = (m_box.group(5) or "").strip()
+        if tail:
+            caption = _unquote(tail)
+            if caption:
+                args["text"] = caption
+        return Command("box", args, raw, index)
+
+    if verb == "label":
+        m_lbl = re.match(rf"^\s*({_NUM})[\s,]+({_NUM})[\s,]+(.+)$", rest)
+        if m_lbl is None:
+            return bad('label needs X Y "text"') if tokens and re.match(_NUM, tokens[0]) else (
+                None if m.group(1)[0].isupper() else bad('label needs X Y "text"')
+            )
+        xy = _nums([m_lbl.group(1), m_lbl.group(2)], 2)
+        if xy is None:
+            return bad('label needs X Y "text"')
+        if not in_bounds(*xy):
+            return bad("label point outside screenshot")
+        text = _unquote(m_lbl.group(3))
+        if not text.strip():
+            return bad("label needs text")
+        return Command("label", {"x": xy[0], "y": xy[1], "text": text}, raw, index)
+
+    if verb == "copy_region":
+        v = _nums(tokens, 4)
+        if v is None:
+            return bad("copy_region needs X Y W H")
+        if not in_bounds(v[0], v[1]):
+            return bad("copy_region point outside screenshot")
+        if v[2] <= 0 or v[3] <= 0:
+            return bad("copy_region needs positive W H")
+        return Command("copy_region", {"x": v[0], "y": v[1], "w": v[2], "h": v[3]}, raw, index)
+
+    if verb == "tile":
+        if not tokens:
+            return None if m.group(1)[0].isupper() else bad("tile needs left|right|max|main")
+        pos = tokens[0].lower()
+        if len(tokens) != 1 or pos not in TILE_POSITIONS:
+            return None if m.group(1)[0].isupper() and pos not in TILE_POSITIONS else bad("tile needs left|right|max|main")
+        return Command("tile", {"position": pos}, raw, index)
+
+    if verb == "open_app":
+        quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]
+        if not quoted and m.group(1)[0].isupper():
+            return None
+        name = validate_app_name(_unquote(rest))
+        if name is None:
+            return bad('open_app needs a clean application name')
+        return Command("open_app", {"app": name}, raw, index, app=name)
+
     if verb == "press":
         if not tokens:
             return bad("press needs KEY[+KEY]")
@@ -298,24 +390,41 @@ def format_command(cmd: Command) -> str:
         return f"scroll {a['x']} {a['y']} {a['dx']} {a['dy']}"
     if cmd.verb == "inspect":
         return f"inspect {a['x']} {a['y']} {a['w']} {a['h']}"
+    if cmd.verb == "box":
+        tail = f" {json.dumps(a['text'])}" if a.get("text") else ""
+        return f"box {a['x']} {a['y']} {a['w']} {a['h']}{tail}"
+    if cmd.verb == "label":
+        return f"label {a['x']} {a['y']} {json.dumps(a['text'])}"
+    if cmd.verb == "copy_region":
+        return f"copy_region {a['x']} {a['y']} {a['w']} {a['h']}"
     return cmd.raw
 
 
 def grid_to_frame(cmd: Command, width: int, height: int) -> Command:
     """Convert a command written on the 0-1000 grid to frame pixels.
 
-    Points and inspect sizes are scaled; scroll amounts (DX DY) stay as they
-    are, since the grammar defines them as an amount to scroll, not a place.
+    Points and inspect/box/copy_region sizes are scaled; scroll amounts (DX DY)
+    stay as they are, since the grammar defines them as an amount to scroll,
+    not a place.
     """
-    if cmd.verb not in POINTER:
+    if cmd.verb not in COORDINATE_VERBS:
         return cmd
     a = dict(cmd.args)
     for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2")):
         if kx in a:
             a[kx], a[ky] = grid_to_px(a[kx], width), grid_to_px(a[ky], height)
-    if cmd.verb == "inspect":
+    if cmd.verb in {"inspect", "box", "copy_region"}:
         a["w"], a["h"] = grid_len_to_px(a["w"], width), grid_len_to_px(a["h"], height)
-    out = Command(cmd.verb, a, cmd.raw, cmd.index, source=cmd.raw)
+    out = Command(
+        cmd.verb,
+        a,
+        cmd.raw,
+        cmd.index,
+        source=cmd.raw,
+        target_label=cmd.target_label,
+        role=cmd.role,
+        app=cmd.app,
+    )
     out.raw = format_command(out)
     return out
 

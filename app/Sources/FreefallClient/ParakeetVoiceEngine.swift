@@ -1,0 +1,388 @@
+import Combine
+import Foundation
+import FreefallCore
+
+// MARK: - What the engine is built from (replaceable in tests)
+
+public enum SpeechEvent: Equatable, Sendable { case started, ended }
+
+/// Finds where speech starts and ends in a continuous stream.
+public protocol SpeechDetecting: Sendable {
+    /// Feed the next `VoiceAudio.chunk` samples. `pause` is the silence, in
+    /// seconds, that ends an utterance.
+    func process(_ chunk: [Float], pause: Double) async throws -> SpeechEvent?
+    /// Forget the stream so far.
+    func reset() async
+}
+
+public protocol SpeechTranscribing: Sendable {
+    func transcribe(_ samples: [Float]) async throws -> String
+}
+
+/// Where samples come from: the microphone, or a test. `start` delivers 16 kHz
+/// mono samples in order, on any thread.
+public protocol VoiceAudioSource: AnyObject {
+    func start(_ onSamples: @escaping @Sendable ([Float]) -> Void) throws
+    func stop()
+}
+
+public enum VoiceAudio {
+    public static let sampleRate = 16_000
+    /// Samples per detector step (256 ms), fixed by the Silero model.
+    public static let chunk = 4096
+}
+
+public enum VoiceModelVersion: String, CaseIterable, Sendable {
+    case v2  // English
+    case v3  // 25 European languages
+}
+
+public struct VoiceModels: Sendable {
+    public var detector: any SpeechDetecting
+    public var transcriber: any SpeechTranscribing
+    public init(detector: any SpeechDetecting, transcriber: any SpeechTranscribing) {
+        self.detector = detector
+        self.transcriber = transcriber
+    }
+}
+
+/// Downloads (first run only) and loads the models in a folder, reporting 0...1.
+public typealias VoiceModelLoader = @Sendable (VoiceModelVersion, URL, @escaping @Sendable (Double) -> Void) async throws -> VoiceModels
+
+/// What the user was looking at when an utterance began.
+public struct VoiceContext: Equatable, Sendable {
+    public var app: BoundApp?
+    public var focused: FocusedElement
+    public init(app: BoundApp?, focused: FocusedElement) {
+        self.app = app
+        self.focused = focused
+    }
+}
+
+// MARK: - Engine
+
+/// One-button voice. While on, the microphone feeds a speech detector on this
+/// Mac; each utterance is transcribed on the Neural Engine when it ends.
+/// Silence costs nothing and no audio leaves the Mac.
+///
+/// Starting to speak calls `onSpeechStarted` at once and records the app, the
+/// focused field and (through `prefetchAX`) the app's elements, so they are
+/// ready when the transcript is.
+@MainActor
+public final class ParakeetVoiceEngine: ObservableObject {
+    public enum ModelState: Equatable, Sendable { case idle, downloading(Double), ready, failed(String) }
+
+    public enum State: Equatable, Sendable {
+        case off
+        case preparing  // on, waiting for the models or the microphone
+        case listening
+        case hearing  // the user is speaking
+        case transcribing
+    }
+
+    public enum Mode: String, CaseIterable, Sendable {
+        case handsFree  // one tap on, one tap off
+        case holdToTalk  // the key itself marks start and end
+    }
+
+    @Published public private(set) var modelState: ModelState = .idle
+    @Published public private(set) var state: State = .off
+    @Published public private(set) var isOn = false
+    public var mode: Mode = .handsFree { didSet { if mode != oldValue { turnOff() } } }
+    public var version: VoiceModelVersion {
+        didSet {
+            guard version != oldValue else { return }
+            loading?.cancel()
+            loading = nil
+            models = nil
+            modelState = .idle
+            closeMicrophone()
+            if isOn { prepareModels() }
+        }
+    }
+    /// Silence that ends an utterance, seconds. The detector works in 256 ms
+    /// steps, so the default closes after two silent steps.
+    public var endOfSpeechPause = 0.38
+
+    /// Fires as soon as speech is detected, with the app it is about.
+    public var onSpeechStarted: ((BoundApp?) -> Void)?
+    public var onTranscript: ((String, VoiceContext, AXResult?) -> Void)?
+    /// Loudness 0...1, for the waveform.
+    public var onLevel: ((Double) -> Void)?
+    public var onError: ((String) -> Void)?
+    public var boundApp: () -> BoundApp? = { Apps.lastNonSelfFrontmostApp }
+    /// Runs off the main thread; may block on the app for a moment.
+    public var focusedElement: @Sendable (pid_t) -> FocusedElement = { AXSearch.focusedTextFieldSnapshot(for: $0) }
+    public var prefetchAX: (@MainActor (BoundApp?) async -> AXResult?)?
+
+    /// Longest utterance, and shortest one worth transcribing, in samples.
+    static let maxSamples = 60 * VoiceAudio.sampleRate
+    static let minSamples = VoiceAudio.sampleRate * 3 / 10
+
+    private enum Input: Sendable { case samples([Float]), released }
+
+    private struct Utterance {
+        var app: BoundApp?
+        var focused: Task<FocusedElement, Never>
+        var ax: Task<AXResult?, Never>
+        var samples: [Float]
+    }
+
+    private let source: any VoiceAudioSource
+    private let loader: VoiceModelLoader
+    private let modelsFolder: URL
+    private let requestMicrophone: @Sendable () async -> Bool
+    private var models: VoiceModels?
+    private var loading: Task<Void, Never>?
+    private var input: AsyncStream<Input>.Continuation?
+    private var opening = false
+    /// Identifies one microphone session; work from an older one is dropped.
+    private var session = 0
+    private var pending: [Float] = []
+    private var preRoll: [Float] = []
+    private var utterance: Utterance?
+    /// Transcriptions run one after another, so transcripts keep their order.
+    private var lastTranscription: Task<Void, Never>?
+    private var transcribing = 0
+    /// Bumped by `cancel`: transcripts still in the works are dropped.
+    private var cancelEpoch = 0
+
+    public init(version: VoiceModelVersion = .v2, source: any VoiceAudioSource = MicrophoneSource(),
+                modelsFolder: URL = ParakeetVoiceEngine.defaultModelsFolder,
+                loader: @escaping VoiceModelLoader = FluidVoice.load,
+                requestMicrophone: @escaping @Sendable () async -> Bool = { await Permissions.requestMicrophoneAccess() }) {
+        self.version = version
+        self.source = source
+        self.modelsFolder = modelsFolder
+        self.loader = loader
+        self.requestMicrophone = requestMicrophone
+    }
+
+    /// ~/Library/Application Support/OpenSkydive/models
+    nonisolated public static var defaultModelsFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("OpenSkydive/models", isDirectory: true)
+    }
+
+    // MARK: - Models
+
+    /// Download and load in the background; returns at once. Calling it again
+    /// after a failure retries, and resumes a partial download.
+    public func prepareModels() {
+        guard models == nil, loading == nil else { return }
+        modelState = .downloading(0)
+        refreshState()
+        let version = version
+        let (loader, folder) = (loader, modelsFolder)
+        loading = Task { [weak self] in
+            let result: Result<VoiceModels, Error>
+            do {
+                result = .success(try await loader(version, folder) { p in
+                    Task { @MainActor in self?.downloadProgress(p, version: version) }
+                })
+            } catch {
+                result = .failure(error)
+            }
+            guard let self, !Task.isCancelled, self.version == version else { return }
+            self.loading = nil
+            switch result {
+            case .success(let m):
+                self.models = m
+                self.modelState = .ready
+                if self.isOn { await self.openMicrophone() }
+            case .failure(let e):
+                self.modelState = .failed(e.localizedDescription)
+                self.isOn = false
+            }
+            self.refreshState()
+        }
+    }
+
+    private func downloadProgress(_ p: Double, version: VoiceModelVersion) {
+        guard version == self.version, case .downloading(let now) = modelState, p > now else { return }
+        modelState = .downloading(min(1, p))
+    }
+
+    // MARK: - The button
+
+    public func toggle() { isOn ? turnOff() : turnOn() }
+
+    /// Starts listening, after the models and the microphone permission if needed.
+    public func turnOn() {
+        guard !isOn else { return }
+        isOn = true
+        refreshState()
+        if models == nil { prepareModels() } else { Task { await openMicrophone() } }
+    }
+
+    /// Microphone off. A sentence already finished is still transcribed; one
+    /// cut off in the middle is dropped.
+    public func turnOff() {
+        isOn = false
+        closeMicrophone()
+    }
+
+    /// Stop everything, including transcripts in the works (Esc twice).
+    public func cancel() {
+        cancelEpoch += 1
+        turnOff()
+    }
+
+    /// The hotkey went down: toggles hands-free, or starts talking in hold mode.
+    public func keyDown() {
+        if mode == .handsFree { toggle() } else { turnOn() }
+    }
+
+    /// The hotkey went up: ends the utterance in hold mode.
+    public func keyUp() {
+        guard mode == .holdToTalk, isOn else { return }
+        isOn = false
+        // Queued behind the samples already captured, so the last word is kept.
+        if let input { input.yield(.released) } else { refreshState() }
+    }
+
+    // MARK: - Microphone
+
+    private func openMicrophone() async {
+        guard isOn, models != nil, input == nil, !opening else { return }
+        opening = true
+        let allowed = await requestMicrophone()
+        opening = false
+        guard isOn, models != nil else { return refreshState() }
+        guard allowed else { return fail("Microphone access is off. Allow it in System Settings > Privacy & Security > Microphone.") }
+        let (stream, continuation) = AsyncStream<Input>.makeStream()
+        do {
+            try source.start { continuation.yield(.samples($0)) }
+        } catch {
+            return fail("Microphone unavailable: \(error.localizedDescription)")
+        }
+        session += 1
+        input = continuation
+        let mine = session
+        if mode == .holdToTalk { beginUtterance() }
+        refreshState()
+        Task { [weak self] in
+            await self?.models?.detector.reset()
+            for await item in stream {
+                guard let self, self.session == mine else { return }
+                switch item {
+                case .samples(let s): await self.ingest(s, session: mine)
+                case .released: self.released()
+                }
+            }
+        }
+    }
+
+    private func fail(_ why: String) {
+        isOn = false
+        refreshState()
+        onError?(why)
+    }
+
+    private func closeMicrophone() {
+        if let input {
+            source.stop()
+            input.finish()
+            self.input = nil
+        }
+        session += 1
+        pending = []
+        preRoll = []
+        utterance?.ax.cancel()
+        utterance = nil
+        onLevel?(0)
+        refreshState()
+    }
+
+    private func refreshState() {
+        let next: State
+        if utterance != nil { next = .hearing }
+        else if transcribing > 0 { next = .transcribing }
+        else if !isOn { next = .off }
+        else { next = input == nil ? .preparing : .listening }
+        if next != state { state = next }
+    }
+
+    // MARK: - Speech
+
+    private func ingest(_ samples: [Float], session mine: Int) async {
+        onLevel?(AudioLevel.level(samples))
+        if mode == .holdToTalk {
+            utterance?.samples += samples
+            return
+        }
+        pending += samples
+        while pending.count >= VoiceAudio.chunk, let detector = models?.detector {
+            let chunk = Array(pending.prefix(VoiceAudio.chunk))
+            pending.removeFirst(VoiceAudio.chunk)
+            let event: SpeechEvent?
+            do {
+                event = try await detector.process(chunk, pause: endOfSpeechPause)
+            } catch {
+                if session == mine { onError?("Speech detection failed: \(error.localizedDescription)") }
+                continue
+            }
+            guard session == mine else { return }  // turned off meanwhile
+            handle(event, chunk: chunk)
+            if let u = utterance, u.samples.count >= Self.maxSamples {
+                finishUtterance()
+                await detector.reset()
+                guard session == mine else { return }
+            }
+        }
+    }
+
+    private func handle(_ event: SpeechEvent?, chunk: [Float]) {
+        if event == .started, utterance == nil { beginUtterance() }
+        utterance?.samples += chunk
+        if event == .ended { finishUtterance() }
+        preRoll = chunk
+    }
+
+    private func beginUtterance() {
+        let app = boundApp()
+        let focusedElement = focusedElement
+        let focused = Task.detached { app.map { focusedElement($0.pid) } ?? .none }
+        onSpeechStarted?(app)
+        let prefetchAX = prefetchAX
+        // Detection lags the first sound, so the chunk before it is kept too.
+        utterance = Utterance(app: app, focused: focused, ax: Task { await prefetchAX?(app) }, samples: preRoll)
+        refreshState()
+    }
+
+    private func released() {
+        finishUtterance()
+        if isOn { beginUtterance() } else { closeMicrophone() }  // pressed again already, or done
+    }
+
+    private func finishUtterance() {
+        guard let u = utterance else { return }
+        utterance = nil
+        defer { refreshState() }
+        guard u.samples.count >= Self.minSamples, let transcriber = models?.transcriber else { return u.ax.cancel() }
+        let (previous, epoch) = (lastTranscription, cancelEpoch)
+        transcribing += 1
+        lastTranscription = Task { [weak self] in
+            await previous?.value
+            await self?.transcribe(u, with: transcriber, epoch: epoch)
+            self?.transcribing -= 1
+            self?.refreshState()
+        }
+    }
+
+    private func transcribe(_ u: Utterance, with transcriber: any SpeechTranscribing, epoch: Int) async {
+        guard epoch == cancelEpoch else { return }
+        let text: String
+        do {
+            text = try await transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            if epoch == cancelEpoch { onError?("Transcription failed: \(error.localizedDescription)") }
+            return
+        }
+        guard !text.isEmpty else { return }
+        let context = VoiceContext(app: u.app, focused: await u.focused.value)
+        let ax = await u.ax.value
+        guard epoch == cancelEpoch else { return }
+        onTranscript?(text, context, ax)
+    }
+}

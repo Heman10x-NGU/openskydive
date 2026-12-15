@@ -4,6 +4,8 @@ import FreefallCore
 
 public struct SessionConfig {
     public var brainURL = URL(string: Freefall.defaultBrainURL)!
+    /// Bearer token of a brain this app started (`BrainProcess.connection`).
+    public var brainToken: String?
     public var mode: InputMode = .dryRun
     public var driveConsent = false
     public var targetApp: String?
@@ -12,7 +14,10 @@ public struct SessionConfig {
     /// Without an overlay (freefall-client), confirmations are answered by this policy.
     public var autoConfirm: Bool? = nil
     public var staleMs: Double = 1500
+    /// Fly the companion to each target. The command never waits for it.
     public var flyBeforeActing = true
+    /// How the real pointer travels in drive mode.
+    public var mouseSpeed = MouseSpeed.fast
     /// Stop a running command when the user touches the mouse or keyboard.
     /// nil = by mode: on for drive and dry-run, off for background (the user
     /// keeps working while Freefall acts inside another app; Esc twice still
@@ -41,6 +46,8 @@ public struct SessionEvents {
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
     public var liveActivity: (LiveActivity) -> Void = { _ in }
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
+    /// `auth.chatgpt.status` and `auth.chatgpt.login` answers: (event type, data).
+    public var auth: (String, JSONValue) -> Void = { _, _ in }
     public init() {}
 }
 
@@ -85,8 +92,10 @@ public final class ClientSession {
         self.config = config
         self.overlay = overlay
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
-        connection = BrainConnection(url: config.brainURL)
+        connection = BrainConnection(url: config.brainURL, token: config.brainToken)
         history = FrameHistory(staleMs: config.staleMs)
+        executor.mouseSpeed = config.mouseSpeed
+        if let overlay { executor.yieldOwnControls = { [weak overlay] in overlay?.yieldToAgentClick() ?? false } }
     }
 
     // MARK: - Lifecycle
@@ -138,6 +147,7 @@ public final class ClientSession {
         appObservers.removeAll()
         capturing = true  // no more retries
         capturer?.stop()
+        executor.latestFrame.clear()
         tap?.stop()
         stateTimer?.invalidate()
         connection.close()
@@ -259,13 +269,13 @@ public final class ClientSession {
         let t0 = Date()
         axWork.async { [weak self] in
             let app = AXSearch.app(target: target, bound: bound)
-            let (name, els) = AXSearch.elements(of: app, mapping: mapping)
+            let snap = AXSearch.snapshot(of: app, mapping: mapping)
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.send(EventType.axResult, AXResult(queryID: q.query_id, app: name, elements: els, windows: wins,
-                                                          frame: mapping.map { [$0.shotW, $0.shotH] }))
-                self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
+                self.send(EventType.axResult, AXResult(queryID: q.query_id, app: snap.app, elements: snap.elements, windows: wins,
+                                                          frame: mapping.map { [$0.shotW, $0.shotH] }, truncated: snap.truncated))
+                self.events.axQuery(q, snap.elements.count, Date().timeIntervalSince(t0) * 1000)
             }
         }
     }
@@ -278,6 +288,7 @@ public final class ClientSession {
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping
+        if let image = f.image { executor.latestFrame.set(image, mapping: f.mapping) }
         events.frame(f)
     }
 
@@ -371,6 +382,8 @@ public final class ClientSession {
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
                 events.liveActivity(a)
             }
+        case EventType.authChatGPTStatus, EventType.authChatGPTLogin:
+            events.auth(env.type, env.data)
         case EventType.clockReport:
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
         case EventType.error:
@@ -393,15 +406,32 @@ public final class ClientSession {
         }
     }
 
-    func ink(_ i: InkDraw) {
-        guard let o = overlay, let m = latest else { return }
+    /// How long `box` and `label` callouts stay up.
+    static let calloutMs = 7000
+
+    /// `box` and `label` as ink; nil for other commands.
+    static func callout(_ c: Command) -> InkDraw? {
+        switch c {
+        case .box(let x, let y, let w, let h, let text):
+            var params: [String: JSONValue] = ["x": .number(Double(x)), "y": .number(Double(y)), "w": .number(Double(w)), "h": .number(Double(h))]
+            if let text { params["text"] = .string(text) }
+            return InkDraw(shape: "box", params: .object(params), ttlMs: calloutMs)
+        case .label(let x, let y, let text):
+            return InkDraw(shape: "label", params: ["x": .number(Double(x)), "y": .number(Double(y)), "text": .string(text)], ttlMs: calloutMs)
+        default:
+            return nil
+        }
+    }
+
+    func ink(_ i: InkDraw, mapping: Mapping? = nil) {
+        guard let o = overlay, let m = mapping ?? latest else { return }
         let x = i.params["x"]?.double ?? 0, y = i.params["y"]?.double ?? 0
         let w = i.params["w"]?.double ?? i.params["r"].map { ($0.double ?? 10) * 2 } ?? 40
         let h = i.params["h"]?.double ?? w
         let a = m.toGlobal(x, y), b = m.toGlobal(x + w, y + h)
         let color = Theme.Palette.canopy
         o.model.draw(.init(shape: i.shape, rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y), color: color,
-                           until: BuddyModel.now + Double(i.ttl_ms ?? 1200) / 1000, text: i.params["text"]?.string))
+                           until: BuddyModel.now + Double(i.ttl_ms ?? 1200) / 1000, text: i.text ?? i.params["text"]?.string))
     }
 
     // MARK: - Commands
@@ -437,25 +467,24 @@ public final class ClientSession {
             }
             return
         }
-        // The Drop flies to the target first; the action fires on landing.
-        var target: CGPoint?
-        if let pt = command.point, let m = mapping {
-            let g = m.toGlobal(Double(pt.x), Double(pt.y))
-            target = CGPoint(x: g.x, y: g.y)
+        if let callout = Self.callout(command) {
+            ink(callout, mapping: mapping)
+            finish(cmd, ExecOutcome(ok: true, via: overlay == nil ? "noop" : "overlay", postedAt: clock.now()))
+            return
         }
-        let run = { [weak self] in
-            guard let self, self.generation == ticket else { return }
-            self.work.async {
-                let out = backend.execute(command, mapping: mapping)
-                DispatchQueue.main.async {
-                    if self.generation == ticket { self.finish(cmd, out) }
-                }
+        // A halt() from here on bumps the epoch, and the command does nothing.
+        let epoch = backend.epoch
+        work.async { [weak self] in
+            let out = backend.execute(command, mapping: mapping, epoch: epoch)
+            DispatchQueue.main.async {
+                guard let self, self.generation == ticket else { return }
+                self.finish(cmd, out)
             }
         }
-        if let o = overlay, let t = target, config.flyBeforeActing {
-            o.model.fly(to: t) { run() }
-        } else {
-            run()
+        // The companion follows; the command is already on its way.
+        if config.flyBeforeActing, let o = overlay, let pt = command.point, let m = mapping {
+            let g = m.toGlobal(Double(pt.x), Double(pt.y))
+            o.model.fly(to: CGPoint(x: g.x, y: g.y))
         }
     }
 
@@ -496,6 +525,7 @@ public final class ClientSession {
         case .interrupt: halt(nack: .userInput)
         case .killAll:
             halt(nack: .escape)
+            stopVoice?()
             stopped = true
             overlay?.model.set(state: .paused, text: "Stopped")
         }
@@ -504,9 +534,17 @@ public final class ClientSession {
     public func userStop() {
         stopped = true
         halt(nack: .escape)
+        stopVoice?()
     }
 
-    /// Cancel pending work, release held input, tell the brain.
+    /// Turns the attached microphone off and drops an unfinished utterance.
+    var stopVoice: (() -> Void)?
+    /// Frame geometry each prefetched AX snapshot was mapped with, by query id.
+    var prefetched: [String: Mapping] = [:]
+
+    /// Cancel pending work, release held input, tell the brain. Returns
+    /// without waiting for the running command: that one may be stuck in an
+    /// app that stopped answering, and posts nothing once cancelled.
     func halt(nack scope: NackScope?) {
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
@@ -514,10 +552,10 @@ public final class ClientSession {
         inFlight = nil
         busy = false
         generation = UUID()
-        let released = work.sync {
-            simulation.releaseAll()
-            return executor.releaseAll()
-        }
+        simulation.cancel()
+        simulation.releaseAll()
+        executor.cancel()
+        let released = executor.releaseAll()
         guard let scope else { return }
         if !ids.isEmpty || scope == .escape || !released.isEmpty {
             send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))

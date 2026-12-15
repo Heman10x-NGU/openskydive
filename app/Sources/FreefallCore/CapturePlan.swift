@@ -91,20 +91,27 @@ public enum CaptureSource: String, Equatable, Sendable {
         offTarget(planned, stack: stack, pointer: pointer)?.point
     }
 
+    /// Where `planned` presses, releases or scrolls. A press without a point
+    /// acts at `pointer`; a release without a point is left out.
+    public static func pressPoints(_ planned: [OSEvent], pointer: (x: Double, y: Double)) -> [(x: Double, y: Double)] {
+        planned.compactMap { e in
+            switch e.kind {
+            case .mouseDown, .mouseUp, .scroll:
+                if let x = e.x, let y = e.y { return (x, y) }
+                return e.kind == .mouseDown ? pointer : nil
+            default:
+                return nil
+            }
+        }
+    }
+
     /// Same, plus the window that would take the event instead: another
     /// app's window on top, or nil for a point no window covers (a gap, the
     /// padding, the desktop).
     public static func offTarget(_ planned: [OSEvent], stack: [StackedWindow], pointer: (x: Double, y: Double))
         -> (point: (x: Double, y: Double), blocker: StackedWindow?)?
     {
-        for e in planned {
-            let p: (x: Double, y: Double)
-            switch e.kind {
-            case .mouseDown, .mouseUp, .scroll:
-                if let x = e.x, let y = e.y { p = (x, y) } else if e.kind == .mouseDown { p = pointer } else { continue }
-            default:
-                continue
-            }
+        for p in pressPoints(planned, pointer: pointer) {
             let top = stack.first(where: { $0.contains(p.x, p.y) })
             if top?.isTarget != true { return (p, top) }
         }

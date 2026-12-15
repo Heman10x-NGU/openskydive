@@ -59,6 +59,33 @@ public enum BrainLaunch {
         return (host == "localhost" ? "127.0.0.1" : host, u.port ?? 8765)
     }
 
+    /// Child environment variable holding the bearer token the WebSocket upgrade must carry.
+    public static let tokenVariable = "OPENSKYDIVE_TOKEN"
+
+    /// A fresh 32-byte token as 64 hex digits (the system generator is cryptographically secure).
+    public static func newToken() -> String {
+        (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+    }
+
+    /// The port from the brain's `OPENSKYDIVE_READY port=<N>` line; nil until
+    /// that whole line has been written.
+    public static func readyPort(in output: String) -> Int? {
+        for line in output.split(separator: "\n", omittingEmptySubsequences: false).dropLast() {
+            let words = line.split(whereSeparator: \.isWhitespace)
+            guard words.first == "OPENSKYDIVE_READY",
+                  let p = words.dropFirst().first(where: { $0.hasPrefix("port=") }).flatMap({ Int($0.dropFirst(5)) }),
+                  (1...65535).contains(p) else { continue }
+            return p
+        }
+        return nil
+    }
+
+    public static func sessionURL(host: String, port: Int) -> URL? { URL(string: "ws://\(host):\(port)/v1/session") }
+
+    /// The port to pass to a brain we start. The default URL means "ours", so
+    /// the system picks a free port; a URL the user typed keeps its own.
+    public static func launchPort(brainURL: String, port: Int) -> Int { brainURL == Freefall.defaultBrainURL ? 0 : port }
+
     /// Where `make app` / `scripts/install.sh` recorded the brain.
     public struct Install: Codable, Equatable, Sendable {
         public var python: String?

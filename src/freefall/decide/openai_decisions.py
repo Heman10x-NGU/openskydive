@@ -23,6 +23,7 @@ def question(q):
 
 class OpenAIDecisions:
     name = "openai:gpt-6-luna"
+    supports_images = True
 
     def __init__(self, *, api_key=None, base_url="https://api.openai.com/v1"):
         self.api_key = api_key

@@ -65,13 +65,15 @@ class WireGate(SafetyGate):
         s = self.s
         key = uuid.uuid4().hex
         await s.label("Waiting for you")
+        label_part = f" [{cmd.target_label}]" if cmd.target_label else ""
+        held_part = " (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""
         approved = await s.request(
             key,
             "confirm.request",
             60,
             confirm_id=key,
             cmd_id=s.cmd_id,
-            summary=cmd.raw + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
+            summary=cmd.raw + label_part + held_part,
             countdown_s=60,
         )
         await s.label("Working")
@@ -121,26 +123,56 @@ class WireSink(Executor):
             return ExecResult(cmd, error="dry_run_only")
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
+        if cmd.verb == "box":
+            payload = dict(
+                kind="box",
+                shape="rect",
+                rect=[cmd.args["x"], cmd.args["y"], cmd.args["w"], cmd.args["h"]],
+                params={k: cmd.args[k] for k in ("x", "y", "w", "h")},
+                color="#4285ff",
+                ttl_ms=2500,
+            )
+            if cmd.args.get("text"):
+                payload["text"] = cmd.args["text"]
+            await s.emit("ink.draw", **payload)
+            return ExecResult(cmd, posted_t=s.clock.now())
+        if cmd.verb == "label":
+            await s.emit(
+                "ink.draw",
+                kind="label",
+                shape="label",
+                point=[cmd.args["x"], cmd.args["y"]],
+                params={"x": cmd.args["x"], "y": cmd.args["y"]},
+                text=cmd.args["text"],
+                color="#4285ff",
+                ttl_ms=2500,
+            )
+            return ExecResult(cmd, posted_t=s.clock.now())
         if cmd.verb in ("task", "note"):
             await s.publish_tasks()
         if s.local:
             return await super().execute(cmd, frame)
         s.validate_mode(s.mode)
-        if stale(cmd, frame, s.ring.newest(), s.clock.now()):
+        if frame is not None and stale(cmd, frame, s.ring.newest(), s.clock.now()):
             return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit(
                 "ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200
             )
+        seq = frame.seq if frame is not None else 0
         item = dict(
             cmd_id=s.cmd_id,
             line=cmd.raw,
-            seq=frame.seq,
-            frame_seq=frame.seq,
+            seq=seq,
+            frame_seq=seq,
             mode=s.mode,
         )
-        if point := target(cmd, frame):
+        if getattr(s, "bound_pid", None) is not None:
+            item["pid"] = s.bound_pid
+        if frame is not None and (point := target(cmd, frame)):
             item["target"] = point
+        elif cmd.verb in POINTER and "x" in cmd.args and "y" in cmd.args:
+            item["target"] = dict(x=cmd.args["x"], y=cmd.args["y"], display=s.display)
         await s.label("Working")
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if not reply or reply.get("ok") is not True:

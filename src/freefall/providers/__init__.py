@@ -5,7 +5,7 @@ import importlib
 import inspect
 from typing import Any
 
-from ..config import Config, split_spec
+from ..config import DEFAULT_MODELS, Config, split_spec
 from .base import Frame, Message, Provider, ProviderError, StreamTiming, ToolSpec
 
 __all__ = ["get_provider", "VENDORS", "Provider", "Message", "Frame", "ToolSpec", "StreamTiming", "ProviderError"]
@@ -23,6 +23,8 @@ VENDORS: dict[str, str] = {
     "gemini-live": "gemini_live",
     "gemini-computer-use": "gemini_computer_use",
     "openrouter": "openrouter",
+    "codex": "codex_sub",
+    "deepseek": "openai_compatible",
     "openai-compatible": "openai_compatible",
     "ollama": "openai_compatible",
     "lmstudio": "openai_compatible",
@@ -52,6 +54,7 @@ def instantiate(module: Any, suffix: str, rest: str, config: Config, **extra: An
 def get_provider(spec: str, config: Config | None = None) -> Provider:
     config = config or Config()
     vendor, model = split_spec(spec)
+    model = model or DEFAULT_MODELS.get(vendor, "")
     mod_name = VENDORS.get(vendor)
     if mod_name is None:
         raise ValueError(f"unknown provider vendor {vendor!r}; known: {', '.join(sorted(VENDORS))}")

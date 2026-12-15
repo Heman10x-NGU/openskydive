@@ -1,0 +1,144 @@
+# Decision models
+
+A decision model answers small typed questions ("how risky is this click?", "is the task done?") with a probability for every option. OpenSkydive asks one before it runs a command, so a fast local model keeps the safety check off the network.
+
+## Pick a model
+
+| Model | Runs on | Sees screenshots | Key | Setting |
+|---|---|---|---|---|
+| Built-in rules | Any Mac | No | None | `local` |
+| [OpenDecider nano](https://huggingface.co/manjunathshiva/opendecider-nano) (about 400M parameters) | Any Mac | No | None | `systemone:http://127.0.0.1:8000` |
+| [OpenDecider small, MLX 4-bit](https://huggingface.co/manjunathshiva/opendecider-small-mlx-4bit) (4B) | Apple Silicon, 2.6 GB of memory | No | None | `systemone:http://127.0.0.1:8000` |
+| [OpenDecider small, GGUF](https://huggingface.co/manjunathshiva/opendecider-small-GGUF) (4B) | Ollama or LM Studio | No | None | `systemone:http://127.0.0.1:8000` |
+| Your own checkpoint | Your server | No | None on this Mac | `systemone:<url>` |
+| [Cloudflare Clef](https://huggingface.co/Cloudflare/clef) (27B) | A data center GPU | Yes | Optional | `systemone:<url>?model=Cloudflare/clef&images=1` |
+| OpenAI Decisions | Cloud | Yes | `OPENAI_API_KEY` | `openai:gpt-6-luna` |
+| TypeSafe Jev | Cloud | Yes | `TYPESAFE_API_KEY` | `typesafe:jev-latest` |
+
+Start with OpenDecider nano. Its authors report 18 ms per question on an Apple M4 Max. To measure your own Mac, run `opendecider bench-speed manjunathshiva/opendecider-nano`.
+
+Text-only models read the command and the task, never the screen. OpenSkydive therefore skips two visual checks when you use one: whether the screen shows the task is done, and whether an unexpected change makes the plan stale. A task then ends when the planner says it is done, without a second opinion. To keep both checks, use a model that sees screenshots.
+
+## Use a model
+
+Pass the setting for one run:
+
+```bash
+openskydive run --decider systemone:http://127.0.0.1:8000 --text "open Safari"
+```
+
+To make it the default, add this line to `~/.config/freefall/config.toml`:
+
+```toml
+decider = "systemone:http://127.0.0.1:8000"
+```
+
+`opendecider:<url>` is another name for `systemone:<url>`.
+
+## OpenDecider nano
+
+```bash
+python3 -m venv ~/.opendecider
+source ~/.opendecider/bin/activate
+pip install "opendecider[serve]"
+opendecider serve --model manjunathshiva/opendecider-nano --host 127.0.0.1
+```
+
+The first start downloads 0.8 GB. Keep `--host 127.0.0.1`: the default, `0.0.0.0`, lets other computers on your network reach the server.
+
+Check that it answers:
+
+```bash
+curl -s http://127.0.0.1:8000/v1/systemone \
+  -H 'content-type: application/json' \
+  -d '{"state": "click the Delete account button", "questions": {"risky": {"type": "noul", "instructions": "Is this action hard to undo?"}}}'
+```
+
+A working server returns `answers.risky.noul`, the probability that the answer is yes.
+
+## OpenDecider small
+
+This 4B model is larger and slower. Its authors recommend it for decisions unlike the ones it was trained on.
+
+On Apple Silicon, use the MLX build:
+
+```bash
+pip install "opendecider[serve,mlx]"
+opendecider serve --model manjunathshiva/opendecider-small-mlx-4bit --host 127.0.0.1
+```
+
+With Ollama, use the GGUF build:
+
+```bash
+ollama pull hf.co/manjunathshiva/opendecider-small-GGUF:Q8_0
+pip install "opendecider[serve]"
+opendecider serve --model ollama:hf.co/manjunathshiva/opendecider-small-GGUF:Q8_0 --host 127.0.0.1
+```
+
+Point OpenSkydive at `opendecider serve`, never at Ollama directly. The server builds the prompt the model was trained on and reads each option's probability from the token log-probabilities. If you ask Ollama for JSON instead, the model invents those numbers as text and they are no longer calibrated.
+
+## Your own checkpoint (Jev-training)
+
+`train.py` in Jev-training saves a LoRA adapter (a small set of weight changes), an `option_head.pt` file, and a tokenizer. It does not include a server, and `opendecider serve` is not known to load this custom head. Put the checkpoint behind a small HTTP server that implements one route, `POST /v1/systemone`.
+
+OpenSkydive sends:
+
+```json
+{
+  "state": {"text": "Task: ...", "context": {}},
+  "questions": {
+    "risk": {"type": "score", "instructions": "...", "criteria": ["Level 0 ...", "Level 1 ..."]},
+    "target": {"type": "choice", "instructions": "...", "criteria": {"OK": "OK", "Cancel": "Cancel"}},
+    "addressed_to_agent": {"type": "noul", "instructions": "..."}
+  }
+}
+```
+
+Your server returns one answer per question:
+
+```json
+{
+  "answers": {
+    "risk": {"type": "score", "score": 0.4},
+    "target": {"type": "choice", "choice": "OK", "probabilities": {"OK": 0.9, "Cancel": 0.1}},
+    "addressed_to_agent": {"type": "noul", "noul": 0.97}
+  }
+}
+```
+
+`score` runs from 0 to the number of levels minus 1. `probabilities` is optional, but when present it must list every option.
+
+## Cloudflare Clef
+
+Clef is an Apache 2.0 model that reads screenshots, so both visual checks stay on. It does not fit on a typical Mac: Cloudflare tested it on one NVIDIA H200. On the GPU machine, run:
+
+```bash
+docker run --gpus all --shm-size 32g --ipc=host \
+  -p 127.0.0.1:30000:30000 \
+  -v ~/.cache/huggingface:/root/.cache/huggingface \
+  lmsysorg/sglang:dev-clef \
+  sglang serve --model-path Cloudflare/clef --host 0.0.0.0 --port 30000
+```
+
+This publishes the port only on the GPU machine itself. From your Mac, open an SSH tunnel with `ssh -N -L 30000:127.0.0.1:30000 <gpu-host>`, then use:
+
+```bash
+openskydive run --decider "systemone:http://127.0.0.1:30000?model=Cloudflare/clef&images=1" --text "open Safari"
+```
+
+`images=1` tells OpenSkydive that the server reads screenshots. Leave it out for text-only models.
+
+## Cloud models
+
+```bash
+export OPENAI_API_KEY=...      # then use openai:gpt-6-luna (the default)
+export TYPESAFE_API_KEY=...    # then use typesafe:jev-latest
+```
+
+Both receive your screenshots. If you don't want screenshots to leave your Mac for these checks, use a local model.
+
+## Keys for your own server
+
+- A server on this Mac (`127.0.0.1`, `localhost`, or `::1`) needs no key.
+- When your server requires a key, set `SYSTEMONE_API_KEY`. OpenSkydive sends it as a bearer token.
+- When `SYSTEMONE_API_KEY` is not set and the URL is a remote `https://` address, OpenSkydive sends `TYPESAFE_API_KEY` if you have one. It never sends that key to a local server or over plain `http://`. Set `SYSTEMONE_API_KEY` if the remote server is not TypeSafe's.

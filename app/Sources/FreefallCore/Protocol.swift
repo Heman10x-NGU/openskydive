@@ -17,6 +17,13 @@ public enum EventType {
     public static let liveStart = "live.start"
     public static let liveStop = "live.stop"
     public static let axResult = "ax.result"
+    /// One finished utterance, transcribed on this Mac (`InputTextFinal`).
+    public static let inputTextFinal = "input.text.final"
+    /// The user started speaking: stop what is running. Empty payload.
+    public static let inputBargeIn = "input.barge_in"
+    // Both ways: the client asks with an empty payload, the brain answers with the same type.
+    public static let authChatGPTStatus = "auth.chatgpt.status"
+    public static let authChatGPTLogin = "auth.chatgpt.login"
     // brain -> client
     public static let liveState = "live.state"
     public static let liveTranscript = "live.transcript"
@@ -195,12 +202,47 @@ public struct AXResult: Codable, Equatable, Sendable {
     public var windows: [[Int]]?
     /// [width, height] of the frame these pixel coordinates belong to.
     public var frame: [Int]?
-    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil) {
+    /// The list is incomplete (node cap, time budget or an app that stopped
+    /// answering), so "only one match" cannot be concluded from it.
+    public var truncated: Bool
+    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil, truncated: Bool = false) {
         query_id = queryID
         self.app = app
         self.elements = elements
         self.windows = windows
         self.frame = frame
+        self.truncated = truncated
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        query_id = try c.decode(String.self, forKey: .query_id)
+        app = try c.decodeIfPresent(String.self, forKey: .app)
+        elements = try c.decode([AXElementInfo].self, forKey: .elements)
+        windows = try c.decodeIfPresent([[Int]].self, forKey: .windows)
+        frame = try c.decodeIfPresent([Int].self, forKey: .frame)
+        truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+    }
+}
+
+/// One utterance with what the user was looking at when they began to speak,
+/// so the brain can pick dictation, a shortcut, an AX click or vision.
+public struct InputTextFinal: Codable, Equatable, Sendable {
+    public var text: String
+    public var focused_is_text: Bool
+    public var focused_role: String
+    public var app_name: String
+    public var app_pid: Int32?
+    /// Elements read while the user spoke; nil when there was no frame to map
+    /// them to, or the frame's geometry changed since.
+    public var ax_snapshot: AXResult?
+    public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil) {
+        self.text = text
+        focused_is_text = focusedIsText
+        focused_role = focusedRole
+        app_name = appName
+        app_pid = appPID
+        ax_snapshot = axSnapshot
     }
 }
 
@@ -376,15 +418,18 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
 }
 
 public struct InkDraw: Codable, Equatable, Sendable {
-    public var shape: String  // circle | rect | arrow | line | text | clear
+    public var shape: String  // circle | rect | arrow | line | text | label | box | clear
     public var params: JSONValue
     public var color: String?
     public var ttl_ms: Int?
-    public init(shape: String, params: JSONValue, color: String? = nil, ttlMs: Int? = nil) {
+    /// Caption of a label or box; `text` shapes carry it in `params`.
+    public var text: String?
+    public init(shape: String, params: JSONValue, color: String? = nil, ttlMs: Int? = nil, text: String? = nil) {
         self.shape = shape
         self.params = params
         self.color = color
         self.ttl_ms = ttlMs
+        self.text = text
     }
 }
 

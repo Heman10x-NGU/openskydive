@@ -2,7 +2,8 @@
 
 Backends: OpenAI Decisions API (`openai:<model>`), structured output on any
 provider (`structured:<provider spec>`), TypeSafe Jev (`jev:...`), and the
-offline `local` heuristic decider in `decide/local.py`.
+offline `local` heuristic decider in `decide/local.py`, and any server that
+speaks `/v1/systemone` (`systemone:<url>`).
 
 Adapter convention: each backend module exposes
 `create(spec_rest: str, config) -> Decider`, where `spec_rest` is the decider
@@ -54,6 +55,9 @@ class Answer:
 @runtime_checkable
 class Decider(Protocol):
     name: str
+    # True only when the backend looks at `images`. The brain skips the visual
+    # questions (step_done, needs_replan) for the others.
+    supports_images: bool = False
 
     async def decide(
         self,

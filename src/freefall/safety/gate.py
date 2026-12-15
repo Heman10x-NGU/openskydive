@@ -30,11 +30,26 @@ DENY_TEXT = re.compile(
     r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I,
 )
+RISKY_LABEL = re.compile(
+    r"\b(delete|remove|erase|trash|send|submit|buy|purchase|pay|publish|post|"
+    r"confirm|unsubscribe|uninstall|quit|reset|sign\s+out|log\s+out)\b",
+    re.I,
+)
+SENSITIVE_TYPE_APPS = frozenset({
+    "terminal",
+    "iterm2",
+    "warp",
+    "ghostty",
+    "alacritty",
+    "system settings",
+})
 CONFIRM_COMBOS = [
     {"cmd", "delete"},
     {"cmd", "shift", "delete"},
     {"cmd", "option", "delete"},
     {"cmd", "q"},
+    {"cmd", "w"},
+    {"cmd", "return"},
     {"cmd", "option", "escape"},
     {"cmd", "control", "q"},
 ]
@@ -89,10 +104,26 @@ class SafetyGate:
         self.held: set[str] = set()
 
     def rule_check(self, cmd: Command) -> Verdict | None:
-        if cmd.verb == "type" and DENY_TEXT.search(cmd.args["text"]):
+        raw = cmd.raw or ""
+        label = cmd.target_label or ""
+        if DENY_TEXT.search(raw) or (label and DENY_TEXT.search(label)):
             return Verdict("deny", "dangerous shell text")
+        if cmd.verb == "type":
+            text = cmd.args.get("text", "")
+            if DENY_TEXT.search(text):
+                return Verdict("deny", "dangerous shell text")
+            if "\n" in text or "\r" in text:
+                return Verdict("confirm", "type contains newline")
+            app_norm = (cmd.app or "").strip().lower().removesuffix(".app")
+            if app_norm and app_norm in SENSITIVE_TYPE_APPS:
+                return Verdict("confirm", f"typing into sensitive app {cmd.app!r}")
         if cmd.verb == "drag" or (cmd.verb == "hold" and cmd.args["key"] != "mouse"):
             return Verdict("confirm", "persistent input or drag")
+        if cmd.verb in {"click", "double", "press"}:
+            if label and RISKY_LABEL.search(label):
+                return Verdict("confirm", f"risky target label {label!r}")
+            if cmd.verb in {"click", "double"} and RISKY_LABEL.search(raw):
+                return Verdict("confirm", f"risky target in {raw!r}")
         if cmd.verb == "press":
             keys = {k.removeprefix("right") if k.startswith("right") and k != "right" else k
                     for k in cmd.args["keys"]}
@@ -100,6 +131,8 @@ class SafetyGate:
                 return Verdict("confirm", "clipboard contents are unknown")
             if any(c <= keys for c in CONFIRM_COMBOS):
                 return Verdict("confirm", f"irreversible key combo {'+'.join(cmd.args['keys'])}")
+            if keys == {"return"} and cmd.role != "AXSearchField":
+                return Verdict("confirm", "bare return outside search field")
         return None
 
     def needs_risk_check(self, cmd: Command) -> bool:
@@ -114,7 +147,15 @@ class SafetyGate:
 
     async def risk(self, cmd: Command, frame: Frame | None, context: str) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)
-        text = f"Proposed action: {cmd.raw}\n{context}".strip()
+        meta = []
+        if cmd.target_label:
+            meta.append(f"target_label={cmd.target_label!r}")
+        if cmd.role:
+            meta.append(f"role={cmd.role!r}")
+        if cmd.app:
+            meta.append(f"app={cmd.app!r}")
+        meta_str = f" ({', '.join(meta)})" if meta else ""
+        text = f"Proposed action: {cmd.raw}{meta_str}\n{context}".strip()
         images = [frame] if frame is not None else []
         t0 = time.perf_counter()
         answers = None
@@ -135,16 +176,19 @@ class SafetyGate:
 
     async def assess(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
-        several streamed commands so risk latency overlaps model writing."""
+        several streamed commands so risk latency overlaps model writing.
+
+        Hard invariant: a decider may ONLY escalate (allow -> confirm),
+        NEVER downgrade a rule verdict (confirm/deny stays confirm/deny).
+        """
         v = self.rule_check(cmd)
-        if v is not None and v.action == "deny":
+        if v is not None and v.action in {"deny", "confirm"}:
             return v
-        if v is None and self.needs_risk_check(cmd):
+        if self.needs_risk_check(cmd):
             score, ms, backend = await self.risk(cmd, frame, context)
             if score is not None and score >= self.threshold:
-                v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
-            else:
-                v = Verdict("allow", "", score, ms, backend)
+                return Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
+            return Verdict("allow", "", score, ms, backend)
         return v or Verdict("allow")
 
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:

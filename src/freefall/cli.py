@@ -57,6 +57,12 @@ def _vendor_has_key(cfg: Config, spec: str) -> bool:
         return _vendor_has_key(cfg, rest)
     if vendor in {"ollama", "lmstudio", "vllm", "openai-compatible"}:
         return True
+    if vendor == "codex":
+        return True  # signs in with ChatGPT, no key
+    if vendor in {"systemone", "opendecider"}:
+        from .decide.systemone import is_loopback
+
+        return is_loopback(rest or cfg.base_url("systemone")) or bool(cfg.api_key("systemone") or cfg.api_key("typesafe"))
     key_vendor = {
         "claude": "anthropic", "google": "gemini", "gemini-live": "gemini", "gemini-computer-use": "gemini",
         "openai-realtime": "openai", "realtime": "openai",
@@ -127,7 +133,7 @@ async def _local_servers(cfg: Config) -> list[tuple[str, str]]:
 
 
 KEY_ENV_FOR = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY",
-               "openrouter": "OPENROUTER_API_KEY"}
+               "openrouter": "OPENROUTER_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
 PERM_PANES = {
     "Screen Recording": ("Privacy_ScreenCapture", "Screen & System Audio Recording",
                          "OpenSkydive cannot see the screen, so the model gets no frames."),

@@ -12,12 +12,20 @@ public final class PCMConverter {
     }
 
     public func convert(_ buffer: AVAudioPCMBuffer) -> [Int16] {
-        let ratio = Self.outputFormat.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
-        guard let out = AVAudioPCMBuffer(pcmFormat: Self.outputFormat, frameCapacity: capacity) else { return [] }
+        guard let out = converter.convertChunk(buffer), let p = out.int16ChannelData else { return [] }
+        return Array(UnsafeBufferPointer(start: p[0], count: Int(out.frameLength)))
+    }
+}
+
+extension AVAudioConverter {
+    /// Convert one buffer of a continuous stream; the resampler keeps its
+    /// short tail for the next one.
+    func convertChunk(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * outputFormat.sampleRate / buffer.format.sampleRate + 32)
+        guard let out = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return nil }
         var fed = false
         var err: NSError?
-        converter.convert(to: out, error: &err) { _, status in
+        convert(to: out, error: &err) { _, status in
             if fed {
                 status.pointee = .noDataNow
                 return nil
@@ -26,8 +34,7 @@ public final class PCMConverter {
             status.pointee = .haveData
             return buffer
         }
-        guard err == nil, let p = out.int16ChannelData else { return [] }
-        return Array(UnsafeBufferPointer(start: p[0], count: Int(out.frameLength)))
+        return err == nil ? out : nil
     }
 }
 
@@ -79,8 +86,14 @@ public enum AudioLevel {
         return (sum / Double(s.count)).squareRoot()
     }
 
-    public static func level(_ s: [Int16]) -> Double {
-        let r = rms(s)
+    public static func level(_ s: [Int16]) -> Double { level(rms: rms(s)) }
+
+    /// Same for samples in -1...1.
+    public static func level(_ s: [Float]) -> Double {
+        s.isEmpty ? 0 : level(rms: Double(s.reduce(0) { $0 + $1 * $1 } / Float(s.count)).squareRoot())
+    }
+
+    static func level(rms r: Double) -> Double {
         guard r > 0 else { return 0 }
         let db = 20 * log10(r)
         return min(1, max(0, (db + 50) / 50))
