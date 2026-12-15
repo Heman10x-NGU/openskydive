@@ -7,13 +7,13 @@ name = "openskydive"
 version = "0.1.0"
 description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS"
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.11"
 authors = [{ name = "OpenSkydive contributors" }]
 classifiers = [
   "Operating System :: MacOS :: MacOS X",
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
+  "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
 ]
 # Exact pins on purpose: this tool injects input into your Mac, so the
 # dependency set is fixed and reviewed. Bump deliberately.

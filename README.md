@@ -65,7 +65,7 @@ Measured on an Apple M4 (16 GB, macOS 27.2.1, commit `f72478e`). Each stage is t
 
 | | OpenAI Skydive | Freefall | Opensky | OpenSkydive |
 |---|---|---|---|---|
-| Source | Closed | MIT | MIT | [Open](LICENSE) |
+| Source | Closed | MIT | MIT | [AGPL-3.0](LICENSE) |
 | Runs on | macOS | macOS 14+ | macOS, Windows, Linux | macOS 14+ |
 | Install | ChatGPT desktop app | Build from source | Signed Mac and Windows installers, Linux builds | Build from source |
 | Models | OpenAI | OpenAI, Anthropic, Gemini, OpenRouter, local | OpenAI, Gemini, OpenRouter, Vercel AI Gateway, local | OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, local |
@@ -183,4 +183,4 @@ Their notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). OpenSkydi
 
 ## License
 
-See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+OpenSkydive is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE). Third-party components and upstream notices (Freefall, Opensky, FluidAudio, Parakeet, Silero) retain their respective open-source licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
