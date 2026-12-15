@@ -7,7 +7,7 @@ A decision model answers small typed questions ("how risky is this click?", "is 
 | Model | Runs on | Sees screenshots | Key | Setting |
 |---|---|---|---|---|
 | Built-in rules | Any Mac | No | None | `local` |
-| [OpenDecider nano](https://huggingface.co/manjunathshiva/opendecider-nano) (about 400M parameters) | Any Mac | No | None | `systemone:http://127.0.0.1:8000` |
+| [OpenDecider nano](https://huggingface.co/manjunathshiva/opendecider-nano) (about 400M parameters, experimental) | Apple Silicon Mac (or Linux; requires PyTorch) | No | None | `systemone:http://127.0.0.1:8000` |
 | [OpenDecider small, MLX 4-bit](https://huggingface.co/manjunathshiva/opendecider-small-mlx-4bit) (4B) | Apple Silicon, 2.6 GB of memory | No | None | `systemone:http://127.0.0.1:8000` |
 | [OpenDecider small, GGUF](https://huggingface.co/manjunathshiva/opendecider-small-GGUF) (4B) | Ollama or LM Studio | No | None | `systemone:http://127.0.0.1:8000` |
 | Your own checkpoint | Your server | No | None on this Mac | `systemone:<url>` |
@@ -37,12 +37,20 @@ decider = "systemone:http://127.0.0.1:8000"
 
 `opendecider:<url>` is another name for `systemone:<url>`.
 
-## OpenDecider nano
+## OpenDecider nano (optional / experimental)
+
+The fastest way to try it in an isolated venv (`~/.openskydive/decider-venv`, pinned to `opendecider[serve]==0.9.0` and a fixed model revision) is:
+
+```bash
+make decider
+```
+
+Or install manually:
 
 ```bash
 python3 -m venv ~/.opendecider
 source ~/.opendecider/bin/activate
-pip install "opendecider[serve]"
+pip install "opendecider[serve]==0.9.0"
 opendecider serve --model manjunathshiva/opendecider-nano --host 127.0.0.1
 ```
 

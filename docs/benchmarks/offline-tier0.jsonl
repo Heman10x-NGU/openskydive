@@ -1,141 +1,141 @@
-{"kind": "meta", "suite": "offline", "runs": 20, "chip": "Apple M4", "cpu_cores": 10, "memory_gb": 16, "macos": "27.2.1", "python": "3.13.13", "load_average_1m": 1.6, "commit": "490a9ff", "src_modified": false, "measured_at": "2026-12-15T14:48:30+00:00", "warmup_runs": 5, "ax_elements": 120}
-{"kind": "sample", "route": "tier0_shortcut", "run": 1, "ms": 0.007458, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 2, "ms": 0.007417, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 3, "ms": 0.006666, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 4, "ms": 0.006292, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 5, "ms": 0.006166, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 6, "ms": 0.006292, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 7, "ms": 0.006416, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 8, "ms": 0.00625, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 9, "ms": 0.006208, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 10, "ms": 0.006375, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 11, "ms": 0.0065, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 12, "ms": 0.006166, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 13, "ms": 0.00625, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 14, "ms": 0.006167, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 15, "ms": 0.006458, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 16, "ms": 0.006208, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 17, "ms": 0.006417, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 18, "ms": 0.006208, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 19, "ms": 0.00625, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_shortcut", "run": 20, "ms": 0.006167, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 1, "ms": 0.034709, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 2, "ms": 0.034584, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 3, "ms": 0.034833, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 4, "ms": 0.034292, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 5, "ms": 0.034667, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 6, "ms": 0.034375, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 7, "ms": 0.034417, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 8, "ms": 0.034916, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 9, "ms": 0.034125, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 10, "ms": 0.034, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 11, "ms": 0.034125, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 12, "ms": 0.034, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 13, "ms": 0.034375, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 14, "ms": 0.034916, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 15, "ms": 0.037542, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 16, "ms": 0.037833, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 17, "ms": 0.0375, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 18, "ms": 0.0375, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 19, "ms": 0.037666, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "tier0_ax_match", "run": 20, "ms": 0.037417, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
-{"kind": "sample", "route": "safety_rule_check", "run": 1, "ms": 0.001875, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 2, "ms": 0.001916, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 3, "ms": 0.001875, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 4, "ms": 0.001875, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 5, "ms": 0.001834, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 6, "ms": 0.00175, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 7, "ms": 0.001917, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 8, "ms": 0.00175, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 9, "ms": 0.00175, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 10, "ms": 0.001833, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 11, "ms": 0.001916, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "meta", "suite": "offline", "runs": 20, "chip": "Apple M4", "cpu_cores": 10, "memory_gb": 16, "macos": "27.2.1", "python": "3.13.13", "load_average_1m": 6.43, "commit": "f72478e", "src_modified": false, "measured_at": "2026-12-15T20:27:59+00:00", "warmup_runs": 5, "ax_elements": 120}
+{"kind": "sample", "route": "tier0_shortcut", "run": 1, "ms": 0.007, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 2, "ms": 0.007458, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 3, "ms": 0.007083, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 4, "ms": 0.006625, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 5, "ms": 0.007042, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 6, "ms": 0.007583, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 7, "ms": 0.0075, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 8, "ms": 0.007292, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 9, "ms": 0.00725, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 10, "ms": 0.007375, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 11, "ms": 0.007625, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 12, "ms": 0.008875, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 13, "ms": 0.0085, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 14, "ms": 0.008291, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 15, "ms": 0.007709, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 16, "ms": 0.007375, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 17, "ms": 0.007292, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 18, "ms": 0.007417, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 19, "ms": 0.00725, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_shortcut", "run": 20, "ms": 0.007375, "ok": true, "clock": "Text and context in memory → `scroll` command built."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 1, "ms": 0.039, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 2, "ms": 0.039208, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 3, "ms": 0.038625, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 4, "ms": 0.041959, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 5, "ms": 0.039292, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 6, "ms": 0.039167, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 7, "ms": 0.039625, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 8, "ms": 0.038833, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 9, "ms": 0.039375, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 10, "ms": 0.038833, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 11, "ms": 0.038667, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 12, "ms": 0.038875, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 13, "ms": 0.03925, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 14, "ms": 0.039125, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 15, "ms": 0.03875, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 16, "ms": 0.038375, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 17, "ms": 0.037917, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 18, "ms": 0.037666, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 19, "ms": 0.037917, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "tier0_ax_match", "run": 20, "ms": 0.039333, "ok": true, "clock": "Text and context in memory → `click` command built from a prefetched list of 120 elements."}
+{"kind": "sample", "route": "safety_rule_check", "run": 1, "ms": 0.002, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 2, "ms": 0.001958, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 3, "ms": 0.001834, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 4, "ms": 0.001917, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 5, "ms": 0.001791, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 6, "ms": 0.001875, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 7, "ms": 0.002042, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 8, "ms": 0.001875, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 9, "ms": 0.001791, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 10, "ms": 0.001834, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 11, "ms": 0.001792, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
 {"kind": "sample", "route": "safety_rule_check", "run": 12, "ms": 0.001792, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 13, "ms": 0.001792, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 14, "ms": 0.001792, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 15, "ms": 0.00175, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 16, "ms": 0.001792, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 17, "ms": 0.001666, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 18, "ms": 0.001708, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 19, "ms": 0.00175, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "safety_rule_check", "run": 20, "ms": 0.001791, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
-{"kind": "sample", "route": "dictation_route", "run": 1, "ms": 0.005833, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 2, "ms": 0.005666, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 3, "ms": 0.005792, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 4, "ms": 0.005625, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 5, "ms": 0.005583, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 6, "ms": 0.005583, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 7, "ms": 0.005625, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 8, "ms": 0.005625, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 9, "ms": 0.005542, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 10, "ms": 0.005584, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 11, "ms": 0.005583, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 12, "ms": 0.005583, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 13, "ms": 0.005583, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 14, "ms": 0.005083, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 15, "ms": 0.005083, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 16, "ms": 0.005084, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 17, "ms": 0.005167, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 18, "ms": 0.005125, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 19, "ms": 0.005084, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "dictation_route", "run": 20, "ms": 0.005125, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
-{"kind": "sample", "route": "ws_shortcut", "run": 1, "ms": 0.252084, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 2, "ms": 0.248959, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 3, "ms": 0.237667, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 4, "ms": 0.249375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 5, "ms": 0.23975, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 6, "ms": 0.242583, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 7, "ms": 0.232167, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 8, "ms": 0.241542, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 9, "ms": 0.234875, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 10, "ms": 0.235083, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 11, "ms": 0.218208, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 12, "ms": 0.228833, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 13, "ms": 0.34225, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 14, "ms": 0.226167, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 15, "ms": 0.243, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 16, "ms": 0.25475, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 17, "ms": 0.273667, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 18, "ms": 0.29825, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 19, "ms": 0.234416, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_shortcut", "run": 20, "ms": 0.357416, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_ax_click", "run": 1, "ms": 0.369375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 2, "ms": 0.359166, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 3, "ms": 0.358125, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 4, "ms": 0.385375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 5, "ms": 0.365542, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 6, "ms": 0.617291, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 7, "ms": 0.379083, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 8, "ms": 0.417334, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 9, "ms": 0.44625, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 10, "ms": 0.365291, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 11, "ms": 0.365416, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 12, "ms": 0.386458, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 13, "ms": 0.369875, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 14, "ms": 0.371625, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 15, "ms": 0.426417, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 16, "ms": 0.407125, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 17, "ms": 0.386458, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 18, "ms": 0.337416, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 19, "ms": 0.340084, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_ax_click", "run": 20, "ms": 0.333584, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
-{"kind": "sample", "route": "ws_dictation", "run": 1, "ms": 0.212791, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 2, "ms": 0.214041, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 3, "ms": 0.211, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 4, "ms": 0.211166, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 5, "ms": 0.226542, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 6, "ms": 0.240541, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 7, "ms": 0.229417, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 8, "ms": 0.255166, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 9, "ms": 0.233375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 10, "ms": 0.231084, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 11, "ms": 0.2335, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 12, "ms": 0.23275, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 13, "ms": 0.214458, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 14, "ms": 0.224541, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 15, "ms": 0.231584, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 16, "ms": 0.231958, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 17, "ms": 0.217375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 18, "ms": 0.230042, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 19, "ms": 0.218292, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
-{"kind": "sample", "route": "ws_dictation", "run": 20, "ms": 0.211042, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "safety_rule_check", "run": 13, "ms": 0.001833, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 14, "ms": 0.00175, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 15, "ms": 0.001791, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 16, "ms": 0.001708, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 17, "ms": 0.00175, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 18, "ms": 0.001791, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 19, "ms": 0.001792, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "safety_rule_check", "run": 20, "ms": 0.001875, "ok": true, "clock": "Command in memory → \"ask first\" verdict."}
+{"kind": "sample", "route": "dictation_route", "run": 1, "ms": 0.006416, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 2, "ms": 0.006375, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 3, "ms": 0.006416, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 4, "ms": 0.006167, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 5, "ms": 0.006208, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 6, "ms": 0.006209, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 7, "ms": 0.00625, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 8, "ms": 0.006166, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 9, "ms": 0.006209, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 10, "ms": 0.006166, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 11, "ms": 0.006125, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 12, "ms": 0.006042, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 13, "ms": 0.006125, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 14, "ms": 0.006084, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 15, "ms": 0.006, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 16, "ms": 0.006084, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 17, "ms": 0.006042, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 18, "ms": 0.006, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 19, "ms": 0.006042, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "dictation_route", "run": 20, "ms": 0.006084, "ok": true, "clock": "Text and context in memory → cleaned text ready."}
+{"kind": "sample", "route": "ws_shortcut", "run": 1, "ms": 0.255667, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 2, "ms": 0.218041, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 3, "ms": 0.209375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 4, "ms": 0.228416, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 5, "ms": 0.245292, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 6, "ms": 0.20375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 7, "ms": 0.209167, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 8, "ms": 0.215083, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 9, "ms": 0.263458, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 10, "ms": 0.232, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 11, "ms": 0.319167, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 12, "ms": 0.258459, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 13, "ms": 0.2355, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 14, "ms": 0.264667, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 15, "ms": 0.236584, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 16, "ms": 0.222166, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 17, "ms": 0.251375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 18, "ms": 0.235541, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 19, "ms": 0.225, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_shortcut", "run": 20, "ms": 0.213875, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_ax_click", "run": 1, "ms": 0.368584, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 2, "ms": 0.564125, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 3, "ms": 0.370958, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 4, "ms": 0.36725, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 5, "ms": 0.378542, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 6, "ms": 0.37625, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 7, "ms": 0.403792, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 8, "ms": 0.396291, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 9, "ms": 0.406334, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 10, "ms": 0.386916, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 11, "ms": 0.370458, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 12, "ms": 0.36525, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 13, "ms": 0.367709, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 14, "ms": 0.374375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 15, "ms": 0.39175, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 16, "ms": 0.405584, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 17, "ms": 0.393959, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 18, "ms": 0.358375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 19, "ms": 0.389709, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_ax_click", "run": 20, "ms": 0.366459, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included. The message carries 120 elements."}
+{"kind": "sample", "route": "ws_dictation", "run": 1, "ms": 0.246209, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 2, "ms": 0.244166, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 3, "ms": 0.269375, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 4, "ms": 0.217042, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 5, "ms": 0.205875, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 6, "ms": 0.222875, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 7, "ms": 0.206625, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 8, "ms": 0.208, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 9, "ms": 0.211666, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 10, "ms": 0.21575, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 11, "ms": 0.219334, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 12, "ms": 0.228125, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 13, "ms": 0.210583, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 14, "ms": 0.193666, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 15, "ms": 0.218459, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 16, "ms": 0.249208, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 17, "ms": 0.229208, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 18, "ms": 0.229666, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 19, "ms": 0.233042, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}
+{"kind": "sample", "route": "ws_dictation", "run": 20, "ms": 0.241125, "ok": true, "clock": "Client sends the transcript → client has read the command. Both directions, safety gate included."}

@@ -6,7 +6,7 @@ OpenSkydive is an open-source computer-use agent for macOS. It turns speech into
 
 <!-- Demo GIF recorded during release smoke test -->
 
-- Speech detection and transcription run on the Mac's Neural Engine, using Parakeet (NVIDIA's open speech model) through [FluidAudio](https://github.com/FluidInference/FluidAudio).
+- Speech detection and transcription run on the Mac's Neural Engine, using Parakeet (NVIDIA's open speech model) through [FluidAudio](https://github.com/FluidInference/FluidAudio), with live partial words in the floating pill as you speak.
 - "Scroll down", "new tab", "open Safari", and clicks on a control you name exactly need no model and no screenshot.
 - Drive mode uses your real pointer. Background mode works inside one app while your pointer stays yours.
 - Ask how to do something, and it can draw a box or a label on the screen to show you.
@@ -48,13 +48,16 @@ Every command from every tier goes through the same safety gate.
 
 ## Latency
 
-| Part of the path | Median | n |
-|---|---:|---:|
-| Brain receives "scroll down" and returns the command | 0.242 ms | 20 |
-| Brain receives "click Search" with 120 prefetched controls and returns the command | 0.371 ms | 20 |
-| ChatGPT Plus turn with one screenshot, `gpt-6.3-astra` | 3,852 ms | 1 |
+| Stage | Median | Range / Max | n |
+|---|---:|---:|---:|
+| On-device voice: Silero end-of-speech wait (`say` clips) | 657–669 ms | 554–771 ms | 5 × 3 clips |
+| On-device voice: Parakeet v2 transcription (0.96–6.02 s audio) | 39–52 ms | max 54 ms | 5 × 3 clips |
+| Live Accessibility prefetch (`FixtureApp`, runs while you speak) | 4.6 ms | p95 11 ms | 20/20 |
+| Live Tier 0 shortcut (`"scroll down"` → event posted) | 7.6 ms | p95 11 ms | 20/20 |
+| Live Tier 0 prefetched click (`"click Jev result N"` → verified `ax-press`) | 8.8 ms | p95 12 ms | 20/20 |
+| Live ChatGPT Plus vision turn (`codex:` → first verified `ax-press`) | 2,907 ms | 1,590 / 2,907 / 4,300 ms (run 1 cold) | 3/3 |
 
-Measured on an Apple M4 with 16 GB of memory and macOS 27.2.1. The first two rows time the local WebSocket round trip, safety gate included. The third is a single test turn. None of them includes speech recognition or the click itself, and end-to-end times are pending. [Methods, raw samples, and commands →](docs/latency.md)
+Measured on an Apple M4 (16 GB, macOS 27.2.1, commit `f72478e`). Each stage is timed separately; there is no single combined mic-to-redraw number yet. [Methods, offline timings, raw samples, and commands →](docs/latency.md)
 
 ## How it compares
 
@@ -105,28 +108,27 @@ claude mcp add openskydive -- "$PWD/.venv/bin/openskydive" mcp
 
 On its own, the MCP server only plans: it stays in dry run and sends no input. When OpenSkydive.app is running, `openskydive mcp` automatically finds the app's active local control socket (`~/.freefall/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. A task runs in the app's current mode unless the call names another one. If you run a brain manually on a fixed port, pass `-e FREEFALL_PORT=<port>`.
 
-## Local decision models
+## Local decision models (optional / experimental)
 
-A decision model answers small questions with a probability, such as "is this click risky?"
+A decision model answers small typed questions with calibrated probabilities: whether speech is addressed to your Mac, which UI control a fuzzy `"click X"` refers to (Tier 1), and how risky an action is.
 
-- In the app, pick one under **Settings > Safety checks**. The app starts with the built-in rules (`local`), which need no model and no key.
+- In the app, pick one under **Settings > Decision model**. The app starts with the built-in rules (`local`), which need no model and no key.
 - In the terminal, the default is OpenAI's `gpt-6-luna`, or the built-in rules when `OPENAI_API_KEY` isn't set. Change it with `--decider` or in `~/.config/freefall/config.toml`. The app's own setting overrides that file.
 
 | Model | Size | Runs on | Sees screenshots |
 |---|---|---|---|
-| [opendecider-nano](https://huggingface.co/manjunathshiva/opendecider-nano) | 395M | Any Mac | No |
+| [opendecider-nano](https://huggingface.co/manjunathshiva/opendecider-nano) | 395M (~0.8 GB) | Apple Silicon Mac (or Linux) | No |
 | [opendecider-small](https://huggingface.co/manjunathshiva/opendecider-small) ([MLX 4-bit](https://huggingface.co/manjunathshiva/opendecider-small-mlx-4bit), [GGUF](https://huggingface.co/manjunathshiva/opendecider-small-GGUF)) | 4B | Apple Silicon, or Ollama | No |
 | [Cloudflare/clef](https://huggingface.co/Cloudflare/clef) | 27B | A data center GPU | Yes |
 | [Your own Jev-training checkpoint](docs/decision-models.md#your-own-checkpoint-jev-training) | Yours | Your server | No |
 
-Start with nano:
+To try `opendecider-nano` locally in an isolated venv (`~/.openskydive/decider-venv`, never touching the brain's `.venv`):
 
 ```bash
-python3 -m venv ~/.opendecider && ~/.opendecider/bin/pip install "opendecider[serve]"
-~/.opendecider/bin/opendecider serve --model manjunathshiva/opendecider-nano --host 127.0.0.1
+make decider
 ```
 
-In the app, choose **Local server** under **Settings > Safety checks**. Its address is already `http://127.0.0.1:8000`. For terminal runs, add one line to `~/.config/freefall/config.toml`:
+Then choose **Local server** under **Settings > Decision model** — Settings checks `http://127.0.0.1:8000/health` and shows when it is running. For terminal runs, add one line to `~/.config/freefall/config.toml`:
 
 ```toml
 decider = "systemone:http://127.0.0.1:8000"

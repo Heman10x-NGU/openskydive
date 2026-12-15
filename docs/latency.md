@@ -1,82 +1,83 @@
 # Latency
 
-Every number on this page was measured on one Mac: Apple M4, 10 cores, 16 GB of memory, macOS 27.2.1. Routes that have not been run say so and give the command that measures them.
+Every number on this page was measured on one Mac: Apple M4, 10 cores, 16 GB of memory, macOS 27.2.1, at commit `f72478e` on 2026-12-16 (IST). Routes that have not been run say so and give the command that measures them.
 
-## What has not been measured yet
+## What is measured and what is not
 
-There is no end-to-end number yet, from the end of your speech to the action on screen. The measurements below cover parts of that path, so don't read any of them as "time to click".
+There is no single end-to-end measurement from the end of live microphone speech to the final app repaint. Each stage below is timed separately, so do not add rows together as one combined "time to click" number.
 
 | Stage | Status |
 |---|---|
-| You stop talking → transcript ready (on-device voice) | Not measured. `scripts/bench.py` does not cover it yet |
-| Transcript → command sent to the app | [Measured](#the-brain-without-a-model) |
-| Planner model writes its commands | [Measured once](#one-chatgpt-plus-turn), with ChatGPT Plus |
-| Command → event posted on the Mac | Pending live run on release build |
-| App redraws | Not measured. It depends on the app |
+| On-device speech end-of-utterance wait & Parakeet v2 transcription (synthetic `say` clips) | [Measured](#on-device-voice-parakeet-v2) (`n=5` per clip) |
+| Transcript → command sent to the app (offline brain & WebSocket) | [Measured](#the-brain-without-a-model) (`n=20`) |
+| Transcript → real action posted to FixtureApp (Tier 0 & AX prefetch) | [Measured](#live-routes) (`n=20`) |
+| Transcript → first verified action via ChatGPT Plus (`codex:`) | [Measured](#live-routes) (`n=3`) |
+| Ollama (`ollama:qwen3-vl:2b`) and Gemini Live (`gemini-live:gemini-4-live`) | Pending live run |
+| Live microphone acoustics + target app final redraw | Not measured (depends on mic & app) |
 
-One part of the first stage is a setting. An utterance ends after a 380 ms pause by default, and the speech detector works in 256 ms steps, so it waits for two silent steps before transcription starts.
+## On-device voice (Parakeet v2)
+
+Measured with `app/build/freefall-client bench-voice --runs 5 --version v2 --out docs/benchmarks/voice-v2.jsonl` using macOS `say` (`Samantha`) clips padded with 1.5 s of silence and varied start offsets across the 256 ms Silero chunk boundary.
+
+Even though the pause setting is `0.38 s` in 256 ms Silero steps, the real measured wait from the last audible sound to Silero's `.ended` event is **~657–669 ms median** (`554–771 ms` range, depending on chunk alignment and speech tail). Parakeet TDT 0.6B v2 itself transcribes on the Neural Engine in **39–52 ms**.
+
+| Clip | Audio (s) | Endpoint wait median (ms) | Endpoint wait max (ms) | Transcribe median (ms) | Transcribe max (ms) | Exact words |
+|---|---:|---:|---:|---:|---:|---:|
+| Short (`"scroll down"`) | 0.96 | 657 | 759 | 39.0 | 39.5 | 5/5 |
+| Medium (`"click the search box..."`) | 2.37 | 669 | 771 | 43.1 | 43.9 | 5/5 |
+| Long (`"please open Safari..."`) | 6.02 | 657 | 760 | 51.9 | 54.3 | 5/5 |
+
+- One-time CoreML model load at startup: `15,070 ms` (runs in the background; does not block typing or UI).
+- Raw samples: [benchmarks/voice-v2.jsonl](benchmarks/voice-v2.jsonl).
 
 ## The brain without a model
 
-Tier 0 is the set of requests the brain handles with local rules and no model call: shortcuts such as "scroll down", and clicks on a control whose name matches exactly.
+Tier 0 is the set of requests the brain handles with local rules and no model call: shortcuts such as `"scroll down"`, dictation cleanup, and clicks on a control whose name matches uniquely.
 
-Measured on 2026-12-15 at commit `490a9ff` with Python 3.13.13. Each route ran 20 times after 5 untimed warm-up runs.
+Measured at commit `f72478e` with Python 3.13.13 (load average 6.43). Each route ran 20 times after 5 untimed warm-up runs.
 
 | Route | Median (ms) | p95 (ms) | Min (ms) | Max (ms) | n |
 |---|---:|---:|---:|---:|---:|
-| Tier 0 shortcut routing, "scroll down" | 0.0063 | 0.0074 | 0.0062 | 0.0075 | 20 |
-| Tier 0 exact match, "click Search" | 0.0347 | 0.0377 | 0.0340 | 0.0378 | 20 |
-| Safety rule, click on "Delete" | 0.0018 | 0.0019 | 0.0017 | 0.0019 | 20 |
-| Dictation routing and cleanup | 0.0056 | 0.0058 | 0.0051 | 0.0058 | 20 |
-| WebSocket round trip, "scroll down" | 0.242 | 0.342 | 0.218 | 0.357 | 20 |
-| WebSocket round trip, "click Search" | 0.371 | 0.446 | 0.334 | 0.617 | 20 |
-| WebSocket round trip, dictation | 0.228 | 0.241 | 0.211 | 0.255 | 20 |
+| Tier 0 shortcut routing, `"scroll down"` | 0.0074 | 0.0085 | 0.0066 | 0.0089 | 20 |
+| Tier 0 exact match, `"click Search"` (120 elements) | 0.0389 | 0.0396 | 0.0377 | 0.0420 | 20 |
+| Safety rule, click on `"Delete"` | 0.0018 | 0.0020 | 0.0017 | 0.0020 | 20 |
+| Dictation routing and cleanup | 0.0061 | 0.0064 | 0.0060 | 0.0064 | 20 |
+| WebSocket round trip, `"scroll down"` | 0.234 | 0.265 | 0.204 | 0.319 | 20 |
+| WebSocket round trip, `"click Search"` (120 elements) | 0.377 | 0.406 | 0.358 | 0.564 | 20 |
+| WebSocket round trip, dictation | 0.221 | 0.249 | 0.194 | 0.269 | 20 |
 
 Raw samples: [benchmarks/offline-tier0.jsonl](benchmarks/offline-tier0.jsonl).
 
-### What each clock covers
+### What each offline clock covers
 
 | Routes | Starts | Stops | Leaves out |
 |---|---|---|---|
 | Routing, match, and dictation | The text and its context are in memory | The command, or the cleaned text, is ready | Speech, accessibility prefetch, safety gate, network, and the action |
-| Safety rule | The command is in memory | The rule answers "ask first" | Your answer, and any decision model |
+| Safety rule | The command is in memory | The rule answers `"ask first"` | Your answer, and any decision model |
 | WebSocket round trip | The client starts to send the transcript | The client has read the command | Speech, accessibility prefetch, and the action |
 
 - The WebSocket routes run the real session code in a second process over `127.0.0.1`, with the bearer token and the safety gate on. The decision model is the built-in rules (`local`).
-- In the WebSocket routes, the test client is a Python script. It acknowledges each command and runs none.
-- "click Search" searches a generated list of 120 elements with one match. The list is sent along with the transcript, as the app does after it reads the list while you speak. Reading it from a real app takes extra time, and `--live` measures that separately.
 - p95 is the nearest-rank value, so it is always a real sample. With 20 runs it is the 19th fastest.
-
-## One ChatGPT Plus turn
-
-This is a single turn, so treat it as proof that the path works. It says nothing about the spread.
-
-| Measurement | Time | n |
-|---|---:|---:|
-| First token | 3,348 ms | 1 |
-| First complete command | 3,810 ms | 1 |
-| Whole turn | 3,852 ms | 1 |
-
-- The model was `gpt-6.3-astra` at `low` effort and standard speed, through `codex-cli 0.177.4` on a ChatGPT Plus plan. It ran on 2026-12-15.
-- The input was one 1024x640 JPEG at quality 65 (22,667 bytes) of a simple test screen, and the request "Click the Search box, type hello, and click Go."
-- The reply was four command lines with points on a 0 to 1000 grid (`norm1000`). Both clicks landed inside their targets, at most 1 px from the center.
-- The clock starts when `turn/start` is sent to a running Codex process with an open thread. It stops at the event named in the table.
-- It leaves out speech, screen capture, image encoding, the clicks themselves, and setup. In that run, setup took 59 ms for `initialize`, 1,401 ms for `account/read`, and 49 ms for `thread/start`.
-
-This turn came from a separate test script, before the provider was built into OpenSkydive. The live command below measures the shipped path.
 
 ## Live routes
 
-| Route | Clock | Result |
-|---|---|---|
-| Tier 0 shortcut, "scroll down" | Transcript handed to the brain → client reports the scroll posted | Pending live run on release build |
-| Accessibility prefetch | Brain asks for FixtureApp's elements → list received | Pending live run on release build |
-| Tier 0 prefetched click | Transcript handed to the brain → client reports the click done | Pending live run on release build |
-| ChatGPT Plus, `codex:` | Transcript handed to the brain → client reports the first action done | Pending live run on release build |
-| Ollama, `ollama:qwen3-vl:2b` | Same as above | Pending live run on release build |
-| Gemini Live, `gemini-live:gemini-4-live` | Last voiced audio sent → first action done | Pending live run on release build |
+Measured against the release build of `FixtureApp.app` and `freefall-client` in background mode at commit `f72478e`. For clicks and vision turns, the harness reads FixtureApp's label afterwards and counts a run only when the right item opened.
 
-FixtureApp is a small test window that `make app` builds. The live clicks use its "Jev result" links. "click Search" would not be a Tier 0 click there, because its search field and its button share that name and an exact match must be unique.
+| Route | Median (ms) | p95 (ms) | Min (ms) | Max (ms) | n | Clock |
+|---|---:|---:|---:|---:|---:|---|
+| Tier 0 shortcut, `"scroll down"` | 7.634 | 11 | 6.474 | 42 | 20/20 | Transcript handed to brain → client reports scroll posted to FixtureApp |
+| Accessibility prefetch, FixtureApp | 4.570 | 11 | 3.731 | 16 | 20/20 | Brain asks for element list → list received (runs in parallel while you speak) |
+| Tier 0 prefetched click, `"click Jev result N"` | 8.804 | 12 | 7.803 | 14 | 20/20 | Transcript handed to brain → client reports `ax-press` done (prefetch excluded, verified read-back) |
+| ChatGPT Plus vision turn, `codex:` | 2,907 | — | 1,590 | 4,300 | 3/3 | Transcript handed to brain → client reports first verified `ax-press` done (model call included) |
+| Ollama, `ollama:qwen3-vl:2b` | Pending | — | — | — | — | Same as above |
+| Gemini Live, `gemini-live:gemini-4-live` | Pending | — | — | — | — | Last voiced audio sent → first action done |
+
+- **All 3 individual `codex:` runs** (`docs/benchmarks/live-codex.jsonl`, load average 8.16):
+  - Run 1 (cold start, launches Codex + thread): **4,300 ms** (`ax-press`, verified)
+  - Run 2 (warm): **1,590 ms** (`ax-press`, verified)
+  - Run 3 (warm): **2,907 ms** (`ax-press`, verified)
+- Raw samples: [benchmarks/live.jsonl](benchmarks/live.jsonl) and [benchmarks/live-codex.jsonl](benchmarks/live-codex.jsonl).
+- FixtureApp uses `"Jev result N"` links for Tier 0 clicks (`"click Search"` is not unique there because both its search field and button share that name).
 
 ## Run it yourself
 
@@ -84,31 +85,30 @@ The offline routes need no key, no network, and no app build, and they send no i
 
 ```bash
 make brain-only
-.venv/bin/python scripts/bench.py --offline --runs 20
+.venv/bin/python scripts/bench.py --offline --runs 20 --out docs/benchmarks/offline-tier0.jsonl
 ```
 
-The live routes need the app build, plus Accessibility and Screen Recording permission for your terminal. They open FixtureApp and act only inside it, in background mode:
+The live and voice routes need the release build (`make app`), plus Accessibility and Screen Recording permission for your terminal. Live routes open FixtureApp and act only inside it in background mode:
 
 ```bash
 make app
-.venv/bin/python scripts/bench.py --live --runs 20
+.venv/bin/python scripts/bench.py --live --runs 20 --out docs/benchmarks/live.jsonl
+app/build/freefall-client bench-voice --runs 5 --version v2 --out docs/benchmarks/voice-v2.jsonl
 ```
 
-Model routes spend quota or API credit, so each one runs only when you name it. They run 3 times by default (`--model-runs`):
+Model routes spend quota or API credit, so each one runs only when named (default 3 model runs; pass `--runs 1` so Tier 0 isn't repeated 20 times):
 
 ```bash
 # ChatGPT Plus. Sign in from the app first.
-.venv/bin/python scripts/bench.py --live --vision codex: --out docs/benchmarks/live-codex.jsonl
+.venv/bin/python scripts/bench.py --live --runs 1 --vision codex: --out docs/benchmarks/live-codex.jsonl
 
 # Local model
 ollama pull qwen3-vl:2b
-.venv/bin/python scripts/bench.py --live --vision ollama:qwen3-vl:2b --out docs/benchmarks/live-ollama.jsonl
+.venv/bin/python scripts/bench.py --live --runs 1 --vision ollama:qwen3-vl:2b --out docs/benchmarks/live-ollama.jsonl
 
 # Gemini Live. Needs GEMINI_API_KEY.
-.venv/bin/python scripts/bench.py --live --gemini-live gemini-live:gemini-4-live --out docs/benchmarks/live-gemini.jsonl
+.venv/bin/python scripts/bench.py --live --runs 1 --gemini-live gemini-live:gemini-4-live --out docs/benchmarks/live-gemini.jsonl
 ```
 
-- Each run prints the table and saves every sample as JSON lines, with the machine, the commit, and the load average. Without `--out`, a live run replaces `docs/benchmarks/live.jsonl`.
-- Failed runs stay in the file and show up in the sample count, for example `2 of 3`. The command then exits with status 1.
-- For clicks and vision turns, the script reads FixtureApp's label afterwards and counts the run only when the right item opened.
-- The first `codex:` or `ollama:` run includes starting Codex or loading the model. The raw file keeps the order, so you can tell it apart.
+- Each run saves every sample as JSON lines with the machine, commit, and load average.
+- Failed runs stay in the file and appear in the sample count (e.g., `2/3`), and exit with status 1.
