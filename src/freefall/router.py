@@ -192,6 +192,7 @@ async def route_utterance(
     app_name: str = "",
     decider: Decider | None = None,
     explicit: bool = False,
+    answering: bool = False,
     fastpath: FastPath | None = None,
     has_paused_task: bool = False,
     timeout_s: float = 1.5,
@@ -207,7 +208,7 @@ async def route_utterance(
     if fp.is_shortcut_like(raw, has_paused_task=has_paused_task):
         return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="tier0_shortcut")
 
-    if not explicit:
+    if not explicit and not answering:
         addressed = await is_addressed_to_agent(
             raw,
             focused_is_text=focused_is_text,
@@ -219,6 +220,9 @@ async def route_utterance(
 
     if fp.extract_click_target(raw) is not None:
         return RouteDecision(addressed=True, mode="ax_click", text=raw, reason="ax_click_target")
+
+    if answering:
+        return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="answer")
 
     # Explicit command verbs inside a focused text box shouldn't be dictated as literal prose.
     if focused_is_text:

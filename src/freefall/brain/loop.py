@@ -57,7 +57,7 @@ class BrainConfig:
 
 @dataclass
 class RunResult:
-    status: str  # done | unverified | max_turns | timeout | stopped | error
+    status: str  # done | asked | unverified | max_turns | timeout | stopped | error
     summary: str = ""
     turns: int = 0
     commands: int = 0
@@ -78,6 +78,11 @@ class Printer:
     def raw(self, msg: str) -> None:
         self.out.write(msg + "\n")
         self.out.flush()
+
+
+def is_question(text: str) -> bool:
+    """True when spoken text ends in a question mark (ignoring trailing spaces and quotes)."""
+    return (text or "").rstrip(" \t\r\n\"'”’").endswith("?")
 
 
 def _mono_to_session(clock: SessionClock, mono: float | None) -> float | None:
@@ -148,6 +153,7 @@ class Brain:
         self.interrupted = asyncio.Event()
         self.task_from_partial = False
         self._done_summary: str | None = None
+        self._asked: str | None = None
         self._last_dispatch_t: float | None = None
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
@@ -291,6 +297,9 @@ class Brain:
         if res.error:
             timing.extra["error"] = res.error
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
+        elif cmd.verb == "say" and is_question(cmd.args["text"]):
+            self._asked = cmd.args["text"]
+            self.interrupt("asked the user")
         self._finish_timing(timing)
 
     async def _point(self, cmd: Command, timing: ActionTiming, frame: Frame) -> None:
@@ -740,8 +749,11 @@ class Brain:
                 result.status, result.error = "error", f"{type(exc).__name__}: {str(exc)[:300]}"
                 break
             result.commands += n
-            if stopped and self.killswitch.stopped:
+            if self.killswitch.stopped:
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                break
+            if self._asked is not None:
+                result.status, result.summary = "asked", self._asked
                 break
             if self._done_summary is not None:
                 summary = self._done_summary

@@ -41,6 +41,7 @@ How to work:
 - Click the center of targets. Never guess coordinates outside the screenshot.
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.
 - When the task is complete, write done "summary". If you need the user, use say "...".
+- Asking the user with say "...?" ends your turn. Their answer arrives as the next task.
 """
 
 

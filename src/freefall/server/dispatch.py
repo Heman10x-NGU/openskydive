@@ -197,6 +197,7 @@ class WireSink(Executor):
             return ExecResult(cmd, error="dry_run_only")
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
+            s.record_say(cmd.args["text"])
         if cmd.verb == "box":
             payload = dict(
                 kind="box",
