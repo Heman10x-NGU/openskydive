@@ -82,6 +82,8 @@ final class AppState: ObservableObject {
     @Published var request: Request?
     @Published var tasks: [TaskRecord]
     @Published var draft = ""
+    /// The pane Settings shows; it opens on the last one.
+    @Published var settingsPane = SettingsView.Pane.general
     /// Keychain accounts that hold a key; the keys themselves stay there.
     @Published var savedKeys: Set<String> = []
     /// The shortcut belongs to another app.

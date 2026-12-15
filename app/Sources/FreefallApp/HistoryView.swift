@@ -73,7 +73,7 @@ struct HistoryView: View {
                     }
                 }
                 if !t.steps.isEmpty {
-                    CopyButton(text: t.steps.map { "\($0.line)\t\(String(format: "%.0f ms", $0.totalMs))" }.joined(separator: "\n"), title: "Copy log")
+                    CopyButton(text: t.steps.map { "\($0.line)\t\(String(format: "%.0f ms", $0.totalMs))" }.joined(separator: "\n"), title: "Copy log").buttonStyle(SkyButton())
                 }
             }
             .padding(Sky.Space.xl)
@@ -93,7 +93,7 @@ private struct StepRow: View {
 
     var body: some View {
         HStack(spacing: Sky.Space.m) {
-            Image(systemName: step.ok ? "checkmark" : "xmark").font(Sky.small).foregroundStyle(step.ok ? Sky.live : Sky.stop).frame(width: Sky.Space.m)
+            Image(systemName: step.ok ? "checkmark" : "xmark").font(Sky.small).foregroundStyle(step.ok ? Sky.live : Sky.ink).frame(width: Sky.Space.m)
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.text).font(Sky.body).foregroundStyle(Sky.ink).lineLimit(1)
                 Text(step.line).font(Sky.small.monospaced()).foregroundStyle(Sky.ink2).lineLimit(1)

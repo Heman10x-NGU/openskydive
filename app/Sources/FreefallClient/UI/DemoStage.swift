@@ -41,7 +41,8 @@ public final class DemoCard: ObservableObject {
 public struct BuddySheetView: View {
     public init() {}
 
-    private static let states: [(String, BuddyModel)] = {
+    /// Made with the view, so a confirmation starts with all its time.
+    @State private var states: [(String, BuddyModel)] = {
         func model(_ set: (BuddyModel) -> Void) -> BuddyModel {
             let m = BuddyModel()
             set(m)
@@ -51,7 +52,7 @@ public struct BuddySheetView: View {
             ("Idle", model { _ in }),
             ("Listening", model { m in
                 m.micOn = true
-                for i in 0..<LineGeometry.points { m.setMicLevel(0.35 + 0.3 * sin(Double(i) * 0.9)) }
+                for i in 0..<LineGeometry.points { m.setMicLevel(0.6 + 0.3 * sin(Double(i) * 0.9)) }
             }),
             ("Heard", model { $0.transcript("open the second result") }),
             ("Acting", model { $0.setLabel("Working", detail: "Clicking Archive") }),
@@ -64,7 +65,7 @@ public struct BuddySheetView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            ForEach(Self.states, id: \.0) { name, model in
+            ForEach(states, id: \.0) { name, model in
                 HStack(spacing: Sky.Space.l) {
                     Text(name).font(Sky.small).foregroundStyle(Sky.ink2).frame(width: 120, alignment: .leading)
                     PillView(model: model).frame(width: PillState.widest, height: model.pill.size.height)

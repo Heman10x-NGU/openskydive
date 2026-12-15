@@ -2,37 +2,34 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// The popover: the switch, the Line, what it heard, where it acts, a request
-/// field, and the brain. 320 pt wide; its window draws the surface.
+/// The popover: the command bar, and under it a thin strip for where it acts
+/// and which brain it uses. Two floating surfaces in one clear window.
 struct PopoverView: View {
-    static let width: CGFloat = 320
+    static let width: CGFloat = 440
 
     @ObservedObject var state: AppState
     @ObservedObject var buddy: BuddyModel
     let field: RequestFieldFocus
     var open: (AppWindow) -> Void = { _ in }
-    var close: () -> Void = {}
     /// The app menu is open because Background needs an app.
     @State private var pickingApp = false
     @State private var backgroundWaits = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Sky.Space.m) {
-            header
-            StateLine(model: buddy).frame(height: 24)
-            lastRequest
-            if let problem { notice(problem) }
-            Hairline()
-            cursor
-            app
-            liveVideo
-            Hairline()
-            RequestField(text: $state.draft, focus: field, send: send)
-            Hairline()
-            footer
+        VStack(spacing: 6) {
+            CommandBar(state: state, buddy: buddy, text: $state.draft, focus: field, send: send)
+                .skySurface(radius: CommandBar.radius, corners: .circular)
+            VStack(spacing: 0) {
+                if let problem {
+                    notice(problem)
+                    Hairline().padding(.horizontal, Sky.Space.l)
+                }
+                strip
+            }
+            .skySurface(radius: 16, corners: .circular)
         }
-        .padding(Sky.Space.l)
         .frame(width: Self.width)
+        .buttonStyle(SkyButton())
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -42,52 +39,21 @@ struct PopoverView: View {
         state.ask(text)
     }
 
-    private var header: some View {
-        HStack {
-            Text("OpenSkydive").font(Sky.strong).foregroundStyle(Sky.ink)
-            Spacer()
-            Toggle(state.isOn ? "ON" : "OFF", isOn: Binding(get: { state.isOn }, set: { $0 ? state.turnOn() : state.turnOff() }))
-                .toggleStyle(.switch)
-                .font(Sky.small).foregroundStyle(Sky.ink2)
-                .tint(Sky.live)
-                .accessibilityLabel("OpenSkydive")
-                .help("\(state.isOn ? "Turn off" : "Turn on"), \(state.shortcut.text)")
-        }
+    private func openSettings(_ pane: SettingsView.Pane) {
+        state.settingsPane = pane
+        open(.settings)
     }
 
-    // MARK: - What happened
-
-    @ViewBuilder private var lastRequest: some View {
-        HStack(spacing: Sky.Space.s) {
-            Text(status).font(Sky.body).foregroundStyle(Sky.ink).lineLimit(1).truncationMode(.middle).help(status)
-            Spacer(minLength: 0)
-            if buddy.pill == .idle || buddy.pill == .listening || isActing, let ms = state.request?.milliseconds {
-                Text("\(ms) ms").font(Sky.data).foregroundStyle(Sky.ink2)
-                    .help("From your request to the first finished action")
-            }
-        }
-    }
-
-    private var isActing: Bool { if case .acting = buddy.pill { return true } else { return false } }
-
-    /// The state in words. The last request stays until something newer happens.
-    private var status: String {
-        switch buddy.pill {
-        case .acting, .confirm, .stopped, .control, .preparing: return buddy.pill.text
-        case .idle, .listening, .heard:
-            if let r = state.request { return "\(r.spoken ? "Heard" : "Asked") “\(r.text)”" }
-            return buddy.pill == .listening ? "Listening" : "Off. Click the switch or press \(state.shortcut.text)."
-        }
-    }
+    // MARK: - What is in the way
 
     private struct Problem { var text: String; var action: String; var run: () -> Void }
 
     /// The first thing that keeps OpenSkydive from working, with its fix.
     private var problem: Problem? {
         if case .unreachable(let why) = state.status { return Problem(text: why, action: "Try again") { state.connect() } }
-        if let missing = state.missingKey { return Problem(text: missing, action: "Add key") { open(.settings) } }
+        if let missing = state.missingKey { return Problem(text: missing, action: "Add key") { openSettings(.models) } }
         if let a = state.account, state.brainChoice == BrainCatalog.chatGPT, !a.signedIn {
-            return Problem(text: a.installed ? "Sign in with ChatGPT to use your plan." : "ChatGPT needs the Codex tool.", action: "Set up") { open(.settings) }
+            return Problem(text: a.installed ? "Sign in with ChatGPT to use your plan." : "ChatGPT needs the Codex tool.", action: "Set up") { openSettings(.models) }
         }
         if !state.permissions.granted.contains(.accessibility) {
             return Problem(text: "Without Accessibility, OpenSkydive clicks nothing.", action: "Allow") { state.permissions.allow(.accessibility) }
@@ -103,41 +69,43 @@ struct PopoverView: View {
     }
 
     private func notice(_ p: Problem) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Sky.Space.s) {
-            Text(p.text).font(Sky.small).foregroundStyle(Sky.ink2).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: Sky.Space.m) {
+            Text(p.text).font(Sky.small).foregroundStyle(Sky.ink).lineLimit(3).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if !p.action.isEmpty { Button(p.action, action: p.run).controlSize(.small) }
+            if !p.action.isEmpty {
+                Button(p.action, action: p.run).buttonStyle(Pressable())
+                    .font(Sky.small.weight(.semibold)).foregroundStyle(Sky.live).fixedSize()
+            }
         }
+        .padding(.horizontal, Sky.Space.l)
+        .padding(.vertical, Sky.Space.s + 1)
         .onAppear { state.permissions.watch() }
         .onDisappear { state.permissions.unwatch() }
     }
 
-    // MARK: - Where it acts
+    // MARK: - Where it acts, and with what
 
-    private static let labelWidth: CGFloat = 52
-
-    private func row(_ label: String, @ViewBuilder _ content: () -> some View) -> some View {
-        HStack(spacing: Sky.Space.m) {
-            Text(label).font(Sky.body).foregroundStyle(Sky.ink2).frame(width: Self.labelWidth, alignment: .leading).accessibilityHidden(true)
-            content()
+    private var strip: some View {
+        HStack(spacing: Sky.Space.xs) {
+            SkySegments("Cursor", selection: Binding(get: { backgroundWaits ? .background : state.mode }, set: choose),
+                        options: [(.drive, "Drive"), (.background, "Background")], compact: true)
+                .help(state.mode == .drive ? "Drive uses your pointer. Background works in one app and leaves your pointer to you."
+                      : "Background works in one app. Your pointer stays yours.")
+            TargetAppPicker(selected: state.targetApp, opening: $pickingApp, choose: { app in
+                state.choose(app: app, background: backgroundWaits)
+                backgroundWaits = false
+            }, dismissed: { backgroundWaits = false })
+                .frame(width: 112)
+                .help(backgroundWaits ? "Choose an app to work in" : "Where OpenSkydive acts")
+            Spacer(minLength: 0)
+            liveVideo
+            brain
+            StripButton(symbol: "gearshape") { open(.settings) }
+                .accessibilityLabel("Settings")
+                .help("Settings")
         }
-    }
-
-    private var cursor: some View {
-        VStack(alignment: .leading, spacing: Sky.Space.xs) {
-            row("Cursor") {
-                Picker("Cursor", selection: Binding(get: { backgroundWaits ? .background : state.mode }, set: choose)) {
-                    Text("Drive").tag(InputMode.drive)
-                    Text("Background").tag(InputMode.background)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-            row("") {
-                Text(backgroundWaits ? "Choose an app to work in" : state.mode == .drive ? "Uses your pointer" : "Your pointer stays yours")
-                    .font(Sky.small).foregroundStyle(Sky.ink2)
-            }
-        }
+        .padding(.horizontal, Sky.Space.xs)
+        .frame(height: 32)
     }
 
     private func choose(_ mode: InputMode) {
@@ -146,46 +114,51 @@ struct PopoverView: View {
         pickingApp = true
     }
 
-    private var app: some View {
-        row("App") {
-            TargetAppPicker(selected: state.targetApp, opening: $pickingApp, choose: { app in
-                state.choose(app: app, background: backgroundWaits)
-                backgroundWaits = false
-            }, dismissed: { backgroundWaits = false })
-        }
-    }
-
+    /// Without a key or permission it opens the pane that fixes that.
     private var liveVideo: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Live video").font(Sky.body).foregroundStyle(Sky.ink)
-                Text(state.liveStatus ?? state.liveProblem ?? "1 frame/s to Gemini").font(Sky.small).foregroundStyle(Sky.ink2)
-            }
-            .accessibilityElement(children: .combine)
-            Spacer()
-            if state.liveProblem == nil || state.liveVideo {
-                Toggle("Live video", isOn: Binding(get: { state.liveVideo }, set: state.setLiveVideo))
-                    .toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Sky.live)
-            } else {
-                Button("Set up") { open(.settings) }.controlSize(.small)
-            }
+        let blocked = state.liveProblem != nil && !state.liveVideo
+        return StripButton(symbol: state.liveVideo ? "video.fill" : "video", on: state.liveVideo) {
+            blocked ? openSettings(state.savedKeys.contains(AppState.liveKey) ? .system : .models) : state.setLiveVideo(!state.liveVideo)
         }
+        .accessibilityLabel("Live video")
+        .accessibilityValue(state.liveVideo ? "On" : "Off")
+        .accessibilityAddTraits(.isToggle)
+        .help("Live video: \(state.liveProblem ?? state.liveStatus ?? "1 frame/s to Gemini")")
     }
 
-    // MARK: - Brain
-
-    private var footer: some View {
-        HStack(alignment: .bottom, spacing: Sky.Space.m) {
-            if state.brainChoice == BrainCatalog.chatGPT {
-                QuotaView(account: state.account)
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.brainChoice.name).font(Sky.strong).foregroundStyle(Sky.ink)
-                    Text(state.model(for: state.brainChoice)).font(Sky.small).foregroundStyle(Sky.ink2).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: 0)
+    private var brain: some View {
+        let quota = state.brainChoice == BrainCatalog.chatGPT ? state.account?.quota : nil
+        let name = state.brainChoice == BrainCatalog.chatGPT ? state.account?.name ?? state.brainChoice.name : state.brainChoice.name
+        return Button { openSettings(.models) } label: {
+            HStack(spacing: Sky.Space.xs + 1) {
+                Text(name).font(Sky.small).foregroundStyle(Sky.ink2).lineLimit(1)
+                if let quota { Text(quota.percent).font(Sky.data).foregroundStyle(Sky.ink).fixedSize() }
             }
-            Button("Settings…") { open(.settings) }.buttonStyle(Pressable()).font(Sky.small).foregroundStyle(Sky.live).fixedSize()
+            .padding(.horizontal, 6)
+            .frame(height: 24)
+            .contentShape(Capsule())
         }
+        .buttonStyle(Pressable())
+        .help(quota.map { ["\($0.percent) of your allowance left", $0.resetText()].compactMap { $0 }.joined(separator: ". ") }
+              ?? state.model(for: state.brainChoice))
+    }
+}
+
+/// A small icon button of the strip.
+private struct StripButton: View {
+    let symbol: String
+    var on = false
+    let action: () -> Void
+    @State private var hovers = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(on ? Sky.live : Sky.ink2)
+                .frame(width: 28, height: 24)
+                .background { if on || hovers { Capsule().fill(on ? Sky.selected : Sky.quiet) } }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(Pressable())
+        .onHover { hovers = $0 }
     }
 }

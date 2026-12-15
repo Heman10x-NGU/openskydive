@@ -129,7 +129,7 @@ import Testing
     // MARK: Overlay color by voice
 
     @Test(arguments: [("Make the overlay emerald.", OverlayColor.emerald), ("set overlay color to amber", .amber), ("Overlay color rose", .rose),
-                      ("change overlay to high contrast", .highContrast), ("Overlay, cyan", .cyan), ("Set my overlay colour to high-contrast, please!", .highContrast)])
+                      ("change overlay to high contrast", .highContrast), ("Overlay, cyan", .cyan), ("Overlay, sky", .cyan), ("Set my overlay colour to high-contrast, please!", .highContrast)])
     func shortRequestsSetTheOverlayColor(_ said: String, _ color: OverlayColor) {
         #expect(OverlayColor.requested(in: said) == color)
     }

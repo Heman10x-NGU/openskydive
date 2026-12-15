@@ -2,221 +2,362 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// Every control here changes something real, at once.
+/// A sidebar with five panes. Every control here changes something real, at once.
 struct SettingsView: View {
+    enum Pane: String, CaseIterable, Identifiable {
+        case general = "General", voice = "Voice", models = "Models", overlay = "Overlay & safety", system = "System"
+
+        var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .general: return "slider.horizontal.3"
+            case .voice: return "mic"
+            case .models: return "cpu"
+            case .overlay: return "viewfinder"
+            case .system: return "gearshape"
+            }
+        }
+    }
+
+    static let size = CGSize(width: 680, height: 480)
+
     @ObservedObject var state: AppState
     var openHistory: () -> Void = {}
-    @State private var confirmsReset = false
-    @State private var model = ""
-    @State private var server = ""
-    @State private var brainURL = ""
-    @State private var mcpCommand = BrainLaunch.mcpCommand(install: nil)
-
-    private static let decisionDocs = URL(string: "https://github.com/Heman10x-NGU/openskydive/blob/main/docs/decision-models.md")!
 
     var body: some View {
-        VStack(spacing: 0) {
-            StateLine(model: state.overlay.model)
-                .frame(height: Sky.Space.l)
-                .padding(.horizontal, Sky.Space.xl)
-            Form {
-                activation
-                brain
-                agent
-                overlay
-                decisions
-                permissions
-                advanced
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            SettingsSidebar(pane: $state.settingsPane)
+                .toolbar(removing: .sidebarToggle)
+                .navigationSplitViewColumnWidth(min: 184, ideal: 184, max: 184)
+        } detail: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(state.settingsPane.rawValue).font(Sky.title).foregroundStyle(Sky.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, Sky.Space.l + Sky.Space.xs)
+                    .padding(.top, Sky.Space.xs)
+                ScrollView {
+                    VStack(spacing: Sky.Space.m) {
+                        switch state.settingsPane {
+                        case .general: GeneralPane(state: state, openHistory: openHistory)
+                        case .voice: VoicePane(state: state)
+                        case .models: ModelsPane(state: state)
+                        case .overlay: OverlayPane(state: state)
+                        case .system: SystemPane(state: state)
+                        }
+                    }
+                    .padding(.horizontal, Sky.Space.l + Sky.Space.xs)
+                    .padding(.vertical, Sky.Space.m)
+                }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Sky.panel)
         }
+        .navigationSplitViewStyle(.balanced)
         .font(Sky.body)
         .tint(Sky.live)
-        .frame(width: 480, height: 600)
-        .background(Sky.panel)
+        .buttonStyle(SkyButton())
+        .frame(minWidth: 640, idealWidth: Self.size.width, minHeight: 440, idealHeight: Self.size.height)
         .onAppear {
-            load()
             state.permissions.watch()
             state.refreshAccount()
         }
         .onDisappear { state.permissions.unwatch() }
-        .onChange(of: state.brainID) { _, _ in load() }
     }
+}
 
-    private func load() {
-        model = state.model(for: state.brainChoice)
-        server = state.deciderServer
-        brainURL = state.brainURL
-        mcpCommand = BrainLaunch.mcpCommand(install: BrainProcess.readInstall())
-    }
+/// The list of panes. Drawn here because the system's selection takes the
+/// accent color of the Mac.
+private struct SettingsSidebar: View {
+    @Binding var pane: SettingsView.Pane
+    @FocusState private var focused: Bool
 
-    private func caption(_ text: String) -> some View {
-        Text(text).font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
-    }
-
-    // MARK: - Sections
-
-    private var activation: some View {
-        Section("Activation") {
-            Picker("Style", selection: $state.activation) {
-                Text("Hands-free").tag(ParakeetVoiceEngine.Mode.handsFree)
-                Text("Hold to talk").tag(ParakeetVoiceEngine.Mode.holdToTalk)
-            }
-            .pickerStyle(.segmented)
-            caption(state.activation == .handsFree ? "Tap once and just talk. Tap again to turn it off." : "Hold the shortcut while you talk. Best in noisy rooms.")
-            LabeledContent("Shortcut") { ShortcutRecorder(shortcut: $state.shortcut) }
-            if state.shortcutTaken { Text("Another app uses this shortcut. Choose a different one.").font(Sky.small).foregroundStyle(Sky.stop) }
-            Picker("Speech model", selection: $state.voiceModelVersion) {
-                Text("English (v2)").tag(VoiceModelVersion.v2)
-                Text("Multilingual (v3)").tag(VoiceModelVersion.v3)
-            }
-            .pickerStyle(.segmented)
-            caption(state.voiceModelVersion == .v2 ? "English only, and the smaller download." : "Understands 25 European languages.")
-            VoiceModelView(voice: state.voice)
-        }
-    }
-
-    private var brain: some View {
-        Section("Brain") {
-            Picker("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) })) {
-                ForEach(BrainCatalog.all) { Text($0.name).tag($0.id) }
-            }
-            if state.brainChoice == BrainCatalog.chatGPT {
-                ChatGPTSetup(state: state)
-                if let models = state.account?.models, !models.isEmpty {
-                    Picker("Model", selection: Binding(get: { state.model(for: state.brainChoice) }, set: { state.pick(model: $0, for: state.brainChoice) })) {
-                        ForEach(models, id: \.self) { Text($0).tag($0) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(SettingsView.Pane.allCases) { item in
+                let on = item == pane
+                Button { pane = item } label: {
+                    HStack(spacing: Sky.Space.s) {
+                        Image(systemName: item.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? Sky.live : Sky.ink2).frame(width: 20)
+                        Text(item.rawValue).font(on ? Sky.strong : Sky.body).foregroundStyle(Sky.ink).lineLimit(1)
+                        Spacer(minLength: 0)
                     }
+                    .padding(.horizontal, Sky.Space.s)
+                    .frame(height: 30)
+                    .background { if on { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.selected) } }
+                    .contentShape(Rectangle())
                 }
-            } else {
-                if state.brainChoice.id != "ollama", !state.brainChoice.scripted {
-                    TextField("Model", text: $model, prompt: Text(state.brainChoice.defaultModel))
-                        .onSubmit { state.pick(model: model, for: state.brainChoice) }
-                }
-                BrainSetup(state: state, brain: state.brainChoice)
+                .buttonStyle(Pressable())
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
-            if state.brainID != "gemini" {
-                LabeledContent("Live video key") { KeyField(state: state, account: AppState.liveKey, hint: "Gemini has a free tier: aistudio.google.com/apikey") }
-            }
-            LabeledContent("Claude Pro or Max") { CopyButton(text: mcpCommand, title: "Copy command") }
-                .help(mcpCommand)
-            caption("Lets Claude Code use OpenSkydive. Run it in Terminal.")
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 10)
+        .padding(.top, Sky.Space.s)
+        .background { Sky.raised.ignoresSafeArea() }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear { focused = true }
+        .onMoveCommand(perform: move)
     }
 
-    private var agent: some View {
-        Section("How it works for you") {
-            Picker("Mouse speed", selection: $state.mouseSpeed) {
-                Text("Fast").tag(MouseSpeed.fast)
-                Text("Slow").tag(MouseSpeed.slow)
-            }
-            .pickerStyle(.segmented)
-            caption(state.mouseSpeed == .fast ? "In Drive, the pointer jumps straight to its target." : "In Drive, the pointer glides, so you can follow it.")
-            VStack(alignment: .leading, spacing: Sky.Space.xs) {
-                Text("Custom instructions")
-                TextEditor(text: $state.instructions)
-                    .font(Sky.body)
-                    .scrollContentBackground(.hidden)
-                    .frame(height: 72)
-                    .accessibilityLabel("Custom instructions")
-                HStack {
-                    caption("Sent with each request, for example “Answer in German”.")
-                    Spacer()
-                    Text("\(state.instructions.count) / \(AppState.instructionLimit)").font(Sky.data).foregroundStyle(Sky.ink2)
-                }
-            }
-            LabeledContent("Memory") {
-                HStack(spacing: Sky.Space.s) {
-                    Button("History…", action: openHistory)
-                    Button("Reset Memory", role: .destructive) { confirmsReset = true }
-                }
-            }
-            .confirmationDialog("Reset memory?", isPresented: $confirmsReset) {
-                Button("Reset Memory", role: .destructive) { state.resetMemory() }
-            } message: {
-                Text("This deletes your task history and starts a fresh session. You cannot undo it.")
-            }
-        }
-    }
-
-    private var overlay: some View {
-        Section("Overlay color") {
-            HStack(spacing: Sky.Space.m) {
-                ForEach(OverlayColor.allCases) { color in
-                    Swatch(color: color, selected: state.overlayColor == color) { state.overlayColor = color }
-                }
-                Spacer()
-                Text(state.overlayColor.name).foregroundStyle(Sky.ink2)
-            }
-            CalloutSample(color: state.overlayColor)
-        }
-    }
-
-    private var decisions: some View {
-        Section("Decision model") {
-            Picker("Safety checks", selection: Binding(get: { state.decider }, set: {
-                state.decider = $0
-                state.restartBrain()
-            })) {
-                ForEach(DecisionModel.allCases) { Text($0.name).tag($0) }
-            }
-            if state.decider == .server {
-                TextField("Address", text: $server, prompt: Text(DecisionModel.defaultServer)).onSubmit {
-                    guard let url = DecisionModel.serverURL(server) else { return }
-                    state.deciderServer = url
-                    state.restartBrain()
-                }
-                if DecisionModel.serverURL(server) == nil { Text("Enter an address such as \(DecisionModel.defaultServer)").font(Sky.small).foregroundStyle(Sky.stop) }
-            }
-            if let account = state.decider.keyAccount {
-                KeyField(state: state, account: account, hint: "Without a key, OpenSkydive uses the built-in rules.")
-            }
-            HStack {
-                caption("Decides which steps need your approval.")
-                Spacer()
-                Link("Compare models", destination: Self.decisionDocs).font(Sky.small)
-            }
-        }
-    }
-
-    private var permissions: some View {
-        Section("Permissions") {
-            ForEach(PermissionsModel.Kind.allCases) { PermissionRow(kind: $0, permissions: state.permissions) }
-        }
-    }
-
-    private var advanced: some View {
-        Section("Advanced") {
-            TextField("Brain address", text: $brainURL, prompt: Text(Freefall.defaultBrainURL)).onSubmit {
-                let url = brainURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                state.brainURL = url.isEmpty ? Freefall.defaultBrainURL : url
-                brainURL = state.brainURL
-                state.restartBrain()
-            }
-            Toggle("Start the brain with OpenSkydive", isOn: $state.autoStartBrain)
-            if let note = state.brainNote { caption(note) }
+    private func move(_ direction: MoveCommandDirection) {
+        let all = SettingsView.Pane.allCases
+        guard let i = all.firstIndex(of: pane) else { return }
+        switch direction {
+        case .up: pane = all[max(0, i - 1)]
+        case .down: pane = all[min(all.count - 1, i + 1)]
+        default: break
         }
     }
 }
 
-private struct Swatch: View {
-    let color: OverlayColor
-    let selected: Bool
-    let pick: () -> Void
+// MARK: - Parts
+
+/// A setting's name with one line about what it does now.
+struct RowLabel: View {
+    let title: String
+    var note: String?
 
     var body: some View {
-        Button(action: pick) {
-            Circle().fill(color.color)
-                .overlay { Circle().strokeBorder(Sky.ink2, lineWidth: 1) }
-                .frame(width: 20, height: 20)
-                .padding(3)
-                .overlay { if selected { Circle().strokeBorder(Sky.ink, lineWidth: Sky.lineWidth) } }
-                .contentShape(Circle())
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(Sky.body).foregroundStyle(Sky.ink)
+            if let note { Text(note).font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true) }
         }
-        .buttonStyle(Pressable())
-        .help(color.name)
-        .accessibilityLabel(color.name)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A setting on one row, its control centered on the right.
+struct SettingRow<Control: View>: View {
+    let title: String
+    var note: String?
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: Sky.Space.l) {
+            RowLabel(title: title, note: note).layoutPriority(1)
+            Spacer(minLength: 0)
+            control
+        }
+        .frame(minHeight: 26)
+    }
+}
+
+/// Settings that belong together.
+private struct Card<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Sky.Space.m) { content }
+            .padding(.horizontal, Sky.Space.l)
+            .padding(.vertical, Sky.Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .skyCard()
+    }
+}
+
+// MARK: - Panes
+
+private struct GeneralPane: View {
+    @ObservedObject var state: AppState
+    let openHistory: () -> Void
+    @State private var confirmsReset = false
+
+    var body: some View {
+        Card {
+            SettingRow(title: "Mouse speed", note: state.mouseSpeed == .fast ? "In Drive, the pointer jumps straight to its target."
+                       : "In Drive, the pointer glides, so you can follow it.") {
+                SkySegments("Mouse speed", selection: $state.mouseSpeed, options: [(.fast, "Fast"), (.slow, "Slow")])
+            }
+        }
+        Card {
+            HStack(alignment: .lastTextBaseline) {
+                RowLabel(title: "Custom instructions", note: "Sent with each request, for example “Answer in German”.")
+                Spacer()
+                Text("\(state.instructions.count) / \(AppState.instructionLimit)").font(Sky.data).foregroundStyle(Sky.ink2)
+            }
+            TextEditor(text: $state.instructions)
+                .font(Sky.body)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 3)
+                .frame(height: 112)
+                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+                .accessibilityLabel("Custom instructions")
+        }
+        Card {
+            SettingRow(title: "Memory", note: "Your past tasks, kept on this Mac.") {
+                HStack(spacing: Sky.Space.s) {
+                    Button("History…", action: openHistory)
+                    Button("Reset Memory…") { confirmsReset = true }
+                }
+            }
+        }
+        .confirmationDialog("Reset memory?", isPresented: $confirmsReset) {
+            Button("Reset Memory", role: .destructive) { state.resetMemory() }
+        } message: {
+            Text("This deletes your task history and starts a fresh session. You cannot undo it.")
+        }
+    }
+}
+
+private struct VoicePane: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        Card {
+            SettingRow(title: "Activation", note: state.activation == .handsFree ? "Tap once to talk, again to turn it off."
+                       : "Hold the shortcut while you talk. Best in noisy rooms.") {
+                SkySegments("Activation", selection: $state.activation, options: [(.handsFree, "Hands-free"), (.holdToTalk, "Hold to talk")])
+            }
+            Hairline()
+            SettingRow(title: "Shortcut", note: "Works in every app.") { ShortcutRecorder(shortcut: $state.shortcut) }
+            if state.shortcutTaken { Warning("Another app uses this shortcut. Choose a different one.") }
+        }
+        Card {
+            SettingRow(title: "Speech model", note: state.voiceModelVersion == .v2 ? "The smaller download." : "25 European languages.") {
+                SkySegments("Speech model", selection: $state.voiceModelVersion, options: [(.v2, "English (v2)"), (.v3, "Multilingual (v3)")])
+            }
+            VoiceModelView(voice: state.voice)
+        }
+    }
+}
+
+private struct ModelsPane: View {
+    @ObservedObject var state: AppState
+    @State private var model = ""
+    @State private var mcpCommand = BrainLaunch.mcpCommand(install: nil)
+
+    private var usesChatGPT: Bool { state.brainChoice == BrainCatalog.chatGPT }
+
+    var body: some View {
+        Card {
+            SettingRow(title: "Service") {
+                SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
+                        options: BrainCatalog.all.map { ($0.id, $0.name) })
+            }
+            Hairline()
+            if usesChatGPT {
+                ChatGPTSetup(state: state)
+                if let models = state.account?.models, !models.isEmpty {
+                    Hairline()
+                    SettingRow(title: "Model") {
+                        SkyMenu("Model", selection: Binding(get: { state.model(for: state.brainChoice) }, set: { state.pick(model: $0, for: state.brainChoice) }),
+                                options: models.map { ($0, $0) })
+                    }
+                }
+            } else {
+                if state.brainChoice.id != "ollama", !state.brainChoice.scripted {
+                    SettingRow(title: "Model") {
+                        TextField("Model", text: $model, prompt: Text(state.brainChoice.defaultModel))
+                            .onSubmit { state.pick(model: model, for: state.brainChoice) }
+                            .skyField()
+                            .frame(width: 220)
+                    }
+                    Hairline()
+                }
+                BrainSetup(state: state, brain: state.brainChoice)
+            }
+        }
+        .onAppear {
+            load()
+            mcpCommand = BrainLaunch.mcpCommand(install: BrainProcess.readInstall())
+        }
+        .onChange(of: state.brainID) { _, _ in load() }
+        if state.brainID != "gemini" {
+            Card {
+                RowLabel(title: "Live video key")
+                KeyField(state: state, account: AppState.liveKey, hint: "Gemini has a free tier: aistudio.google.com/apikey")
+            }
+        }
+        Card {
+            SettingRow(title: "Claude Pro or Max", note: "A Terminal command that adds it to Claude Code.") {
+                CopyButton(text: mcpCommand, title: "Copy command").help(mcpCommand)
+            }
+        }
+    }
+
+    private func load() { model = state.model(for: state.brainChoice) }
+}
+
+private struct OverlayPane: View {
+    @ObservedObject var state: AppState
+    @State private var server = ""
+
+    private static let decisionDocs = URL(string: "https://github.com/Heman10x-NGU/openskydive/blob/main/docs/decision-models.md")!
+
+    var body: some View {
+        Card {
+            SettingRow(title: "Overlay color", note: "Boxes and captions drawn over other apps.") {
+                SkyMenu("Overlay color", selection: $state.overlayColor, options: OverlayColor.allCases.map { ($0, $0.name) })
+            }
+            CalloutSample(color: state.overlayColor)
+                .frame(maxWidth: .infinity)
+                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+        }
+        Card {
+            SettingRow(title: "Safety checks", note: "Decides which steps need your approval.") {
+                SkyMenu("Safety checks", selection: Binding(get: { state.decider }, set: {
+                    state.decider = $0
+                    state.restartBrain()
+                }), options: DecisionModel.allCases.map { ($0, $0.name) })
+            }
+            if state.decider == .server {
+                SettingRow(title: "Address") {
+                    TextField("Address", text: $server, prompt: Text(DecisionModel.defaultServer)).onSubmit {
+                        guard let url = DecisionModel.serverURL(server) else { return }
+                        state.deciderServer = url
+                        state.restartBrain()
+                    }
+                    .skyField()
+                    .frame(width: 240)
+                }
+                if DecisionModel.serverURL(server) == nil { Warning("Enter an address such as \(DecisionModel.defaultServer)") }
+            }
+            if let account = state.decider.keyAccount {
+                KeyField(state: state, account: account, hint: "Without a key, OpenSkydive uses the built-in rules.")
+            }
+            Hairline()
+            Link("Compare the models", destination: Self.decisionDocs)
+                .buttonStyle(Pressable()).font(Sky.body).foregroundStyle(Sky.live)
+        }
+        .onAppear { server = state.deciderServer }
+    }
+}
+
+private struct SystemPane: View {
+    @ObservedObject var state: AppState
+    @State private var brainURL = ""
+
+    var body: some View {
+        Card {
+            ForEach(PermissionsModel.Kind.allCases) { kind in
+                PermissionRow(kind: kind, permissions: state.permissions)
+                if kind != PermissionsModel.Kind.allCases.last { Hairline() }
+            }
+        }
+        Card {
+            SettingRow(title: "Brain address") {
+                TextField("Brain address", text: $brainURL, prompt: Text(Freefall.defaultBrainURL)).onSubmit {
+                    let url = brainURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    state.brainURL = url.isEmpty ? Freefall.defaultBrainURL : url
+                    brainURL = state.brainURL
+                    state.restartBrain()
+                }
+                .skyField()
+                .frame(width: 240)
+            }
+            Hairline()
+            SettingRow(title: "Start the brain with OpenSkydive") {
+                Toggle("Start the brain with OpenSkydive", isOn: $state.autoStartBrain)
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+            }
+            if let note = state.brainNote { Text(note).font(Sky.small).foregroundStyle(Sky.ink2) }
+        }
+        .onAppear { brainURL = state.brainURL }
+        Card {
+            SettingRow(title: "Version") { Text(Freefall.version).font(Sky.data).foregroundStyle(Sky.ink2).textSelection(.enabled) }
+        }
     }
 }

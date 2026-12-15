@@ -138,12 +138,12 @@ struct PermissionRow: View {
     var body: some View {
         HStack(spacing: Sky.Space.m) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(kind.rawValue).font(Sky.strong).foregroundStyle(Sky.ink)
+                Text(kind.rawValue).font(Sky.body).foregroundStyle(Sky.ink)
                 Text(kind.reason).font(Sky.small).foregroundStyle(Sky.ink2)
             }
             Spacer(minLength: 0)
             if permissions.granted.contains(kind) {
-                Label("Allowed", systemImage: "checkmark").font(Sky.body).foregroundStyle(Sky.live)
+                Done("Allowed")
             } else if kind == .screen, permissions.needsRelaunch, PermissionsModel.canRelaunch {
                 Button("Relaunch") { PermissionsModel.relaunch() }
                     .help("macOS applies this permission when OpenSkydive starts again")
@@ -151,6 +151,6 @@ struct PermissionRow: View {
                 Button("Allow") { permissions.allow(kind) }.accessibilityLabel("Allow \(kind.rawValue)")
             }
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: 32)
     }
 }

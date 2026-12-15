@@ -34,8 +34,9 @@ struct AgentCursor: View {
     }
 }
 
-/// The pill's contents. The surface grows to the new size with a spring; the
-/// controls are laid out at full size from the first frame.
+/// The pill's contents, with the Line along its bottom edge. The surface grows
+/// to the new size with a spring; the controls are laid out at full size from
+/// the first frame.
 struct PillView: View {
     @ObservedObject var model: BuddyModel
     /// Turns OpenSkydive on or off, for VoiceOver; clicks come from the panel.
@@ -48,7 +49,7 @@ struct PillView: View {
         content(pill)
             .frame(width: size.width, height: size.height)
             .mask { growing(size) { Color.black } }
-            .background { growing(size) { Color.clear.skySurface(radius: PillState.height / 2, corners: .circular) } }
+            .background { growing(size) { surface } }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -58,58 +59,51 @@ struct PillView: View {
             .animation(reduceMotion ? nil : Sky.Motion.pill, value: size)
     }
 
+    private var surface: some View {
+        let radius = PillState.height / 2
+        return Color.clear.skySurface(radius: radius, corners: .circular).voiceEdge(model, radius: radius, reach: PillState.Layout.reach)
+    }
+
     @ViewBuilder private func content(_ pill: PillState) -> some View {
         switch pill {
         case .idle:
-            line(pill).frame(width: PillState.Layout.idleLine).asSwitch("OpenSkydive, off", toggle: onToggle)
+            microphone("mic", Sky.ink2).asSwitch("OpenSkydive, off", toggle: onToggle)
         case .confirm(let prompt):
             if let confirm = model.confirm { ConfirmView(prompt: prompt, confirm: confirm, model: model) }
         case .acting(let text):
             HStack(spacing: PillState.Layout.gap) {
-                line(pill).frame(width: PillState.Layout.actingLine)
-                label(text)
+                label(text).frame(maxWidth: .infinity, alignment: .leading)
                 Button { model.onStop?() } label: {
-                    Rectangle().fill(Sky.stop).frame(width: 8, height: 8)
+                    RoundedRectangle(cornerRadius: 1.5).fill(Sky.ink).frame(width: 8, height: 8)
                         .frame(width: PillState.Layout.stopButton, height: PillState.Layout.stopButton)
-                        .contentShape(Rectangle())
+                        .background { Circle().fill(Sky.quiet) }
+                        .contentShape(Circle())
                 }
                 .buttonStyle(Pressable())
                 .accessibilityLabel("Stop")
                 .help("Stop, or press Esc twice")
             }
             .padding(.leading, PillState.Layout.padding)
-            .padding(.trailing, PillState.Layout.padding - Sky.Space.xs)
+            .padding(.trailing, PillState.Layout.stopMargin)
         case .listening:
             HStack(spacing: PillState.Layout.gap) {
-                line(pill).frame(width: PillState.Layout.voiceLine, height: 18)
+                microphone("mic.fill", Sky.live)
                 label(pill.text)
             }
-            .padding(.horizontal, PillState.Layout.padding)
             .asSwitch("OpenSkydive, listening", toggle: onToggle)
         case .heard(let text):
-            HStack(spacing: PillState.Layout.gap) {
-                line(pill).frame(width: PillState.Layout.line)
-                label(text, cut: .head)
-            }
-            .padding(.horizontal, PillState.Layout.padding)
-            .asSwitch("OpenSkydive, heard \(text)", toggle: onToggle)
+            label(text, cut: .head).padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkydive, heard \(text)", toggle: onToggle)
         case .preparing, .stopped, .control:
-            HStack(spacing: PillState.Layout.gap) {
-                line(pill).frame(width: PillState.Layout.line)
-                label(pill.text)
-            }
-            .padding(.horizontal, PillState.Layout.padding)
-            .asSwitch("OpenSkydive, \(pill.text)", toggle: onToggle)
+            label(pill.text).padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkydive, \(pill.text)", toggle: onToggle)
         }
     }
 
-    private func line(_ pill: PillState) -> SkyLine {
-        SkyLine(pill.line(), color: pill.lineColor, levels: { [model] in model.levels })
+    private func microphone(_ symbol: String, _ color: Color) -> some View {
+        Image(systemName: symbol).font(.system(size: PillState.Layout.icon, weight: .medium)).foregroundStyle(color)
     }
 
     private func label(_ text: String, cut: Text.TruncationMode = .tail) -> some View {
         Text(text).font(Sky.body).foregroundStyle(Sky.ink).lineLimit(1).truncationMode(cut)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -128,24 +122,20 @@ struct ConfirmView: View {
     let prompt: ConfirmPrompt
     let confirm: BuddyModel.Confirm
     let model: BuddyModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 1 : Sky.Motion.waveformInterval)) { _ in
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
             let left = confirm.remaining(at: BuddyModel.now)
-            VStack(alignment: .leading, spacing: Sky.Space.xs) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(prompt.question).font(Sky.strong).foregroundStyle(Sky.ink).lineLimit(1).truncationMode(.middle)
+                    .help(prompt.question)
                 HStack(spacing: Sky.Space.s) {
-                    Text(prompt.question).font(Sky.strong).foregroundStyle(Sky.ink).lineLimit(1).truncationMode(.middle)
-                        .help(prompt.question)
-                    Spacer(minLength: 0)
                     Text("\(Int(left.rounded(.up))) s").font(Sky.data).foregroundStyle(Sky.ink2)
                         .accessibilityLabel("Cancels in \(Int(left.rounded(.up))) seconds")
-                }
-                HStack(spacing: Sky.Space.s) {
-                    SkyLine(.broken(remaining: left / confirm.total), color: Sky.decide).frame(height: Sky.Space.m)
+                    Spacer(minLength: 0)
                     Button("Cancel") { model.answerConfirm(false) }.buttonStyle(SkyButton())
                     Button(prompt.verb) { model.answerConfirm(true) }
-                        .buttonStyle(SkyButton(fill: prompt.destructive ? Sky.stop : Sky.decide))
+                        .buttonStyle(SkyButton(fill: prompt.destructive ? Sky.delete : Sky.live))
                 }
             }
         }

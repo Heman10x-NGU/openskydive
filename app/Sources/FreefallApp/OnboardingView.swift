@@ -5,7 +5,7 @@ import SwiftUI
 /// Three screens: permissions, a brain, a first try. Nothing here blocks:
 /// Continue always works and closing the window keeps the progress.
 struct OnboardingView: View {
-    static let size = CGSize(width: 480, height: 400)
+    static let size = CGSize(width: 520, height: 440)
     private static let steps = 3
 
     @ObservedObject var state: AppState
@@ -14,7 +14,7 @@ struct OnboardingView: View {
     private var step: Int { min(max(0, state.onboardingStep), Self.steps - 1) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Sky.Space.l) {
+        VStack(alignment: .leading, spacing: Sky.Space.l + Sky.Space.xs) {
             StopsLine(step: step, count: Self.steps)
             Group {
                 switch step {
@@ -30,18 +30,20 @@ struct OnboardingView: View {
         .padding(Sky.Space.xl)
         .frame(width: Self.size.width, height: Self.size.height)
         .background(Sky.panel)
+        .buttonStyle(SkyButton())
         .onAppear(perform: entered)
         .onChange(of: step) { _, _ in entered() }
     }
 
     private var buttons: some View {
         HStack {
-            Button("Back") { state.onboardingStep = step - 1 }.disabled(step == 0)
+            if step > 0 { Button("Back") { state.onboardingStep = step - 1 }}
             Spacer()
             if step < Self.steps - 1 {
                 Button(step == 0 && !state.permissions.granted.contains(.microphone) ? "Continue without Microphone" : "Continue") {
                     state.onboardingStep = step + 1
                 }
+                .buttonStyle(SkyButton(fill: Sky.live))
                 .keyboardShortcut(.defaultAction)
             } else {
                 Button("Finish") {
@@ -49,6 +51,7 @@ struct OnboardingView: View {
                     state.onboardingStep = 0
                     finish()
                 }
+                .buttonStyle(SkyButton(fill: Sky.live))
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -63,24 +66,24 @@ struct OnboardingView: View {
     }
 }
 
-/// The Line across the top with one stop per screen.
+/// The Line across the top with one stop per screen: lit behind you, dots ahead.
 private struct StopsLine: View {
     let step: Int
     let count: Int
 
     var body: some View {
-        Canvas { context, size in
-            let y = size.height / 2, dot: CGFloat = 7
-            func x(_ i: Int) -> CGFloat { dot / 2 + (size.width - dot) * CGFloat(i) / CGFloat(count - 1) }
-            func line(to end: CGFloat, _ color: Color) {
-                context.stroke(Path { $0.move(to: CGPoint(x: dot / 2, y: y)); $0.addLine(to: CGPoint(x: end, y: y)) }, with: .color(color), lineWidth: Sky.lineWidth)
-            }
-            line(to: x(count - 1), Sky.ink2.opacity(0.35))
-            line(to: x(step), Sky.live)
-            for i in 0..<count {
-                let circle = Path(ellipseIn: CGRect(x: x(i) - dot / 2, y: y - dot / 2, width: dot, height: dot))
-                context.fill(circle, with: .color(i <= step ? Sky.live : Sky.panel))
-                if i > step { context.stroke(circle, with: .color(Sky.ink2), lineWidth: 1) }
+        GeometryReader { area in
+            let dot: CGFloat = 7
+            SkyLine(.progress(Double(step) / Double(count - 1)), color: Sky.live)
+                .frame(height: 3)
+                .frame(maxHeight: .infinity)
+            ForEach(0..<count, id: \.self) { i in
+                Circle().fill(i <= step ? Sky.live : Sky.panel)
+                    .overlay { if i > step { Circle().strokeBorder(Sky.wave, lineWidth: Sky.lineWidth) } }
+                    .frame(width: dot, height: dot)
+                    .padding(3)
+                    .background(Sky.panel)
+                    .position(x: dot / 2 + (area.size.width - dot) * CGFloat(i) / CGFloat(count - 1), y: area.size.height / 2)
             }
         }
         .frame(height: Sky.Space.m)
@@ -95,12 +98,15 @@ private struct PermissionsStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
             Text("Let OpenSkydive see and click.").font(Sky.title).foregroundStyle(Sky.ink)
-            VStack(spacing: Sky.Space.s) {
+            VStack(spacing: Sky.Space.m) {
                 ForEach(PermissionsModel.Kind.allCases) { kind in
                     PermissionRow(kind: kind, permissions: permissions)
                     if kind != PermissionsModel.Kind.allCases.last { Hairline() }
                 }
             }
+            .padding(.horizontal, Sky.Space.l)
+            .padding(.vertical, Sky.Space.m)
+            .skyCard()
             Text("OpenSkydive starts in Drive, which uses your pointer. Move the mouse at any time to take over.")
                 .font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
         }
@@ -129,8 +135,9 @@ private struct BrainStep: View {
             if usesChatGPT {
                 ChatGPTSetup(state: state)
             } else {
-                Picker("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) })) {
-                    ForEach(BrainCatalog.others) { Text($0.name).tag($0.id) }
+                SettingRow(title: "Service") {
+                    SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
+                            options: BrainCatalog.others.map { ($0.id, $0.name) })
                 }
                 BrainSetup(state: state, brain: state.brainChoice)
             }
@@ -159,8 +166,9 @@ private struct ChoiceCard: View {
             .multilineTextAlignment(.leading)
             .padding(Sky.Space.m)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background { RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous).fill(selected ? Sky.selected : Sky.raised) }
             .overlay {
-                RoundedRectangle(cornerRadius: Sky.Radius.panel)
+                RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous)
                     .strokeBorder(selected ? Sky.live : Sky.hairline(increasedContrast: contrast == .increased), lineWidth: selected ? Sky.lineWidth : 1)
             }
             .contentShape(Rectangle())
@@ -175,15 +183,11 @@ private struct TryStep: View {
     @ObservedObject var state: AppState
     @ObservedObject var buddy: BuddyModel
     @State private var text = ""
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            HStack {
-                Text("Say “scroll down”.").font(Sky.title).foregroundStyle(Sky.ink)
-                Spacer()
-                Toggle(state.isOn ? "ON" : "OFF", isOn: Binding(get: { state.isOn }, set: { $0 ? state.turnOn() : state.turnOff() }))
-                    .toggleStyle(.switch).font(Sky.small).foregroundStyle(Sky.ink2).tint(Sky.live).accessibilityLabel("OpenSkydive")
-            }
+            Text("Say “scroll down”.").font(Sky.title).foregroundStyle(Sky.ink)
             ScrollView {
                 VStack(alignment: .leading, spacing: Sky.Space.s) {
                     ForEach(Self.sample, id: \.self) { line in
@@ -193,12 +197,16 @@ private struct TryStep: View {
                 .padding(Sky.Space.m)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .overlay { RoundedRectangle(cornerRadius: Sky.Radius.control).strokeBorder(Sky.hairline(increasedContrast: false)) }
-            RequestField(text: $text, prompt: "Or type it here", send: {
+            .scrollIndicators(.never)
+            .clipShape(RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous))
+            .skyCard()
+            CommandBar(state: state, buddy: buddy, text: $text, send: {
                 let request = text
                 text = ""
                 state.ask(request)
             })
+            .background { RoundedRectangle(cornerRadius: CommandBar.radius, style: .circular).fill(Sky.raised) }
+            .overlay { RoundedRectangle(cornerRadius: CommandBar.radius, style: .circular).strokeBorder(Sky.hairline(increasedContrast: contrast == .increased)) }
             Text(note).font(Sky.small).foregroundStyle(Sky.ink2).lineLimit(2)
         }
     }
@@ -207,7 +215,7 @@ private struct TryStep: View {
         if let missing = state.missingKey { return missing + " Go back to add it." }
         if case .unreachable(let why) = state.status { return why }
         if !state.permissions.granted.contains(.accessibility) { return "Without Accessibility, OpenSkydive says what it would do and does nothing." }
-        return "Keep the pointer over the text. Press Esc twice to stop everything."
+        return "Click the microphone and keep the pointer over the text. Press Esc twice to stop everything."
     }
 
     private static let sample = [

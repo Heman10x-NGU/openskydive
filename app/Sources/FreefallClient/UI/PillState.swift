@@ -21,31 +21,33 @@ public enum PillState: Equatable {
     static let confirmSize = CGSize(width: 360, height: 64)
     static let widest: CGFloat = 360
 
-    /// Room around the text: side padding, the Line, and the gaps.
+    /// Room around the text: side padding, the microphone, the gap and Stop.
+    /// The Line runs along the bottom edge and takes none.
     enum Layout {
-        static let padding = Sky.Space.m
+        static let padding = Sky.Space.l
         static let gap = Sky.Space.s
-        static let idleLine: CGFloat = 48
-        static let voiceLine: CGFloat = 52
-        static let line: CGFloat = 24
-        static let actingLine: CGFloat = 40
+        static let icon: CGFloat = 12
         static let stopButton: CGFloat = 24
+        /// Stop sits closer to the round end than text does.
+        static let stopMargin = Sky.Space.xs
+        /// As high as the wave can get, under the text.
+        static let reach: CGFloat = 10
     }
 
     public var size: CGSize {
-        func fit(_ text: String, line: CGFloat, extra: CGFloat = 0, in range: ClosedRange<CGFloat>) -> CGSize {
-            let needed = Layout.padding * 2 + line + Layout.gap + Self.width(of: text) + extra
+        func fit(_ text: String, extra: CGFloat = 0, in range: ClosedRange<CGFloat>) -> CGSize {
+            let needed = Layout.padding * 2 + Self.width(of: text) + extra
             return CGSize(width: min(range.upperBound, max(range.lowerBound, needed.rounded(.up))), height: Self.height)
         }
         switch self {
         case .idle: return CGSize(width: 72, height: Self.height)
         case .listening: return CGSize(width: 148, height: Self.height)
-        case .preparing(let text): return fit(text, line: Layout.line, in: 148...Self.widest)
-        case .heard(let text): return fit(text, line: Layout.line, in: 220...Self.widest)
-        case .acting(let text): return fit(text, line: Layout.actingLine, extra: Layout.gap + Layout.stopButton - Sky.Space.xs, in: 220...Self.widest)
+        case .preparing(let text), .stopped(let text): return fit(text, in: 148...Self.widest)
+        case .control: return fit(text, in: 148...Self.widest)
+        case .heard(let text): return fit(text, in: 220...Self.widest)
+        case .acting(let text):
+            return fit(text, extra: Layout.gap + Layout.stopButton + Layout.stopMargin - Layout.padding, in: 220...Self.widest)
         case .confirm: return Self.confirmSize
-        case .stopped(let text): return fit(text, line: Layout.line, in: 148...Self.widest)
-        case .control: return fit(text, line: Layout.line, in: 148...Self.widest)
         }
     }
 
@@ -66,7 +68,8 @@ public enum PillState: Equatable {
     /// The Line; a confirmation drains it as time runs out.
     public func line(remaining: Double = 1) -> LineShape {
         switch self {
-        case .idle, .preparing, .heard: return .flat
+        case .idle, .preparing: return .dotted
+        case .heard: return .flat
         case .listening: return .ripple
         case .acting: return .sweep
         case .confirm: return .broken(remaining: remaining)
@@ -76,11 +79,10 @@ public enum PillState: Equatable {
 
     public var lineColor: Color {
         switch self {
-        case .idle, .preparing: return Sky.ink2
+        case .idle, .preparing: return Sky.wave
         case .listening, .heard, .acting: return Sky.live
-        case .confirm: return Sky.decide
-        case .stopped: return Sky.stop
-        case .control: return Sky.ink
+        case .confirm: return Sky.live
+        case .stopped, .control: return Sky.ink
         }
     }
 

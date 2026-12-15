@@ -14,7 +14,7 @@ import Testing
     @Test func everyStateHasItsSizeLineAndIcon() {
         let ask = PillState.confirm(ConfirmPrompt(summary: "click 1 1 [Send]"))
         let table: [(PillState, CGFloat?, LineShape, PillState.Icon)] = [
-            (.idle, 72, .flat, .off), (.listening, 148, .ripple, .on), (.heard("hi"), 220, .flat, .on), (.acting("Clicking"), 220, .sweep, .on),
+            (.idle, 72, .dotted, .off), (.listening, 148, .ripple, .on), (.heard("hi"), 220, .flat, .on), (.acting("Clicking"), 220, .sweep, .on),
             (ask, 360, .broken(remaining: 1), .confirming), (.stopped("Stopped"), 148, .squareEnd, .stopped), (.control, nil, .squareEnd, .stopped),
         ]
         for (state, width, line, icon) in table {
@@ -26,8 +26,8 @@ import Testing
         #expect(ask.line(remaining: 0.4) == .broken(remaining: 0.4))
         let long = String(repeating: "long words ", count: 20)
         #expect(PillState.heard(long).size.width == 360 && PillState.acting(long).size.width == 360)
-        #expect(PillState.idle.lineColor == Sky.ink2 && PillState.listening.lineColor == Sky.live && ask.lineColor == Sky.decide)
-        #expect(PillState.stopped("Stopped").lineColor == Sky.stop && PillState.control.lineColor == Sky.ink)
+        #expect(PillState.idle.lineColor == Sky.wave && PillState.listening.lineColor == Sky.live && ask.lineColor == Sky.live)
+        #expect(PillState.stopped("Stopped").lineColor == Sky.ink && PillState.control.lineColor == Sky.ink)
     }
 
     @Test func aRequestGoesFromListeningToActingAndBack() {

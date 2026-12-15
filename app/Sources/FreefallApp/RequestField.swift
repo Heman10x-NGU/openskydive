@@ -12,43 +12,92 @@ final class RequestFieldFocus {
     }
 }
 
-/// A text box that grows from one to four lines, then scrolls. Return sends,
-/// Shift-Return adds a line.
-struct RequestField: View {
+/// The command bar: one rounded field with the microphone, Send, and the Line
+/// along its bottom edge. It grows from one to four lines, then scrolls.
+/// Return sends, Shift-Return adds a line.
+struct CommandBar: View {
+    static let radius: CGFloat = 24
+    private static let inset: CGFloat = 6
+    static let button: CGFloat = 36
+
+    @ObservedObject var state: AppState
+    @ObservedObject var buddy: BuddyModel
     @Binding var text: String
-    var prompt = "Type a request or a correction"
+    var prompt = "Ask anything…"
     var focus: RequestFieldFocus?
     let send: () -> Void
     @State private var height = RequestEditor.height(lines: 1)
-    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: Sky.Space.s) {
+        HStack(alignment: .bottom, spacing: 6) {
             RequestEditor(text: $text, height: $height, focus: focus, label: prompt, send: send)
                 .frame(height: height)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
-                        Text(prompt).font(Sky.body).foregroundStyle(Sky.ink2).allowsHitTesting(false).accessibilityHidden(true)
+                        Text(status ?? prompt).font(Sky.hero).foregroundStyle(status == nil ? Sky.ink2 : Sky.ink)
+                            .lineLimit(1).truncationMode(.middle)
+                            .allowsHitTesting(false).accessibilityHidden(status == nil)
                     }
                 }
-            Button(action: send) {
-                Image(systemName: "return").font(Sky.small).foregroundStyle(text.isEmpty ? Sky.ink2 : Sky.live)
-                    .frame(height: RequestEditor.height(lines: 1))
-                    .contentShape(Rectangle())
+                .padding(.vertical, (Self.button - RequestEditor.height(lines: 1)) / 2)
+            if text.isEmpty, status != nil, let ms = state.request?.milliseconds {
+                Text("\(ms) ms").font(Sky.data).foregroundStyle(Sky.ink2).fixedSize().frame(height: Self.button)
+                    .help("From your request to the first finished action")
             }
-            .buttonStyle(Pressable())
-            .disabled(text.isEmpty)
-            .accessibilityLabel("Send")
+            RoundButton(symbol: state.isOn ? "mic.fill" : "mic", tint: state.isOn ? Sky.live : Sky.ink2, fill: state.isOn ? Sky.selected : Sky.quiet) {
+                state.toggle()
+            }
+            .accessibilityLabel("Microphone")
+            .accessibilityValue(state.isOn ? "On" : "Off")
+            .help("\(state.isOn ? "Stop listening" : "Start listening"), \(state.shortcut.text)")
+            RoundButton(symbol: "arrow.up", tint: empty ? Sky.ink2 : Sky.onFill, fill: empty ? Sky.quiet : Sky.live, action: send)
+                .disabled(empty)
+                .accessibilityLabel("Send")
+                .help("Send, Return")
         }
-        .padding(.horizontal, Sky.Space.s)
-        .padding(.vertical, Sky.Space.xs + 2)
-        .overlay { RoundedRectangle(cornerRadius: Sky.Radius.control).strokeBorder(Sky.hairline(increasedContrast: contrast == .increased)) }
+        .padding(.vertical, Self.inset)
+        .padding(.trailing, Self.inset)
+        .padding(.leading, Sky.Space.l)
+        .background { Color.clear.voiceEdge(buddy, radius: Self.radius, reach: 14) }
+    }
+
+    /// What OpenSkydive heard or does, in the empty field. Nil invites a request.
+    private var status: String? {
+        switch buddy.pill {
+        case .idle, .listening: return nil
+        case .heard(let words): return "“\(words)”"
+        case .preparing, .acting, .confirm, .stopped, .control: return buddy.pill.text
+        }
+    }
+}
+
+/// A round icon button of the command bar.
+struct RoundButton: View {
+    let symbol: String
+    let tint: Color
+    let fill: Color
+    let action: () -> Void
+    @State private var hovers = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(tint)
+                .frame(width: CommandBar.button, height: CommandBar.button)
+                .background { Circle().fill(fill) }
+                .overlay { if hovers && enabled { Circle().fill(Sky.quiet) } }
+                .contentShape(Circle())
+        }
+        .buttonStyle(Pressable())
+        .onHover { hovers = $0 }
     }
 }
 
 private struct RequestEditor: NSViewRepresentable {
     static let maxLines = 4
-    static let font = NSFont.systemFont(ofSize: 13)
+    static let font = Sky.heroMetrics
 
     static func height(lines: Int) -> CGFloat { (NSLayoutManager().defaultLineHeight(for: font) * CGFloat(lines)).rounded(.up) }
 
@@ -70,6 +119,7 @@ private struct RequestEditor: NSViewRepresentable {
         view.delegate = context.coordinator
         view.font = Self.font
         view.textColor = NSColor(Sky.ink)
+        view.insertionPointColor = NSColor(Sky.live)
         view.drawsBackground = false
         view.isRichText = false
         view.allowsUndo = true

@@ -2,12 +2,6 @@ import AppKit
 import FreefallClient
 import SwiftUI
 
-/// The Line as the pill shows it now.
-struct StateLine: View {
-    @ObservedObject var model: BuddyModel
-    var body: some View { SkyLine(model.pill.line(), color: model.pill.lineColor, levels: { [model] in model.levels }) }
-}
-
 /// Twenty ticks on the Line, filled up to what is left of the allowance.
 struct QuotaGauge: View {
     /// Nil draws empty ticks.
@@ -23,23 +17,15 @@ struct QuotaGauge: View {
             let step = (size.width - Sky.lineWidth) / CGFloat(ticks - 1)
             func x(_ i: Int) -> CGFloat { CGFloat(i) * step + Sky.lineWidth / 2 }
             line(CGPoint(x: 0, y: middle), CGPoint(x: size.width, y: middle), Sky.ink2.opacity(0.35))
-            if filled > 0 { line(CGPoint(x: 0, y: middle), CGPoint(x: x(filled - 1), y: middle), color) }
+            if filled > 0 { line(CGPoint(x: 0, y: middle), CGPoint(x: x(filled - 1), y: middle), Sky.live) }
             for i in 0..<ticks {
                 let reach: CGFloat = i.isMultiple(of: 5) || i == ticks - 1 ? 5 : 3
-                line(CGPoint(x: x(i), y: middle - reach), CGPoint(x: x(i), y: middle + reach), i < filled ? color : Sky.ink2.opacity(0.5))
+                line(CGPoint(x: x(i), y: middle - reach), CGPoint(x: x(i), y: middle + reach), i < filled ? Sky.live : Sky.ink2.opacity(0.5))
             }
         }
         .frame(height: 12)
         .accessibilityElement()
         .accessibilityLabel(quota.map { "\($0.percent) of your allowance left" } ?? "Quota unavailable")
-    }
-
-    private var color: Color {
-        switch quota?.level {
-        case .critical: return Sky.stop
-        case .low: return Sky.decide
-        default: return Sky.live
-        }
     }
 }
 
@@ -65,6 +51,29 @@ struct QuotaView: View {
     }
 }
 
+/// Nothing left to do here.
+struct Done: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Sky.live)
+            Text(text).font(Sky.body).foregroundStyle(Sky.ink2)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Something went wrong, in words and with a sign. No color of its own.
+struct Warning: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Label { Text(text).foregroundStyle(Sky.ink) } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(Sky.ink2) }
+            .font(Sky.small).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// A key for the Keychain. A saved key is never shown again.
 struct KeyField: View {
     @ObservedObject var state: AppState
@@ -79,16 +88,16 @@ struct KeyField: View {
         VStack(alignment: .leading, spacing: Sky.Space.xs) {
             HStack(spacing: Sky.Space.s) {
                 if state.savedKeys.contains(account) {
-                    Label("Saved in Keychain", systemImage: "checkmark").font(Sky.body).foregroundStyle(Sky.live)
+                    Done("Saved in Keychain")
                     Spacer(minLength: 0)
                     Button("Remove", role: .destructive) { state.removeKey(account: account) }
                 } else {
-                    SecureField("API key", text: $value, prompt: Text("API key")).labelsHidden().textFieldStyle(.roundedBorder).onSubmit(save)
+                    SecureField("API key", text: $value, prompt: Text("API key")).labelsHidden().onSubmit(save).skyField()
                     Button("Save", action: save).disabled(key.isEmpty)
                 }
             }
             Text(failed ? "macOS did not save the key. Unlock your login keychain and try again." : hint)
-                .font(Sky.small).foregroundStyle(failed ? Sky.stop : Sky.ink2)
+                .font(Sky.small).foregroundStyle(failed ? Sky.ink : Sky.ink2)
         }
         .onChange(of: account) { _, _ in
             value = ""
@@ -143,13 +152,13 @@ struct VoiceModelView: View {
         case .downloading(let p):
             HStack(spacing: Sky.Space.m) {
                 Text("Voice model").font(Sky.small).foregroundStyle(Sky.ink2)
-                SkyLine(.progress(p), color: Sky.live).frame(height: Sky.Space.m)
+                SkyLine(.progress(p), color: Sky.live).frame(height: 3)
                 Text(AppState.downloadText(p, version: voice.version) ?? "Preparing").font(Sky.data).foregroundStyle(Sky.ink2)
             }
             .accessibilityElement(children: .combine)
         case .failed(let why):
             HStack(spacing: Sky.Space.m) {
-                Text("Voice model: \(why)").font(Sky.small).foregroundStyle(Sky.stop).lineLimit(1).help(why)
+                Warning("Voice model: \(why)").lineLimit(1).help(why)
                 Spacer(minLength: 0)
                 Button("Retry") { voice.prepareModels() }
             }
@@ -180,10 +189,10 @@ struct ChatGPTSetup: View {
                     }
                 }
                 if let problem = state.signInError ?? (account.installed ? account.error : nil) {
-                    Text(problem).font(Sky.small).foregroundStyle(Sky.stop).fixedSize(horizontal: false, vertical: true)
+                    Warning(problem)
                 }
             } else if case .unreachable(let why) = state.status {
-                Text(why).font(Sky.small).foregroundStyle(Sky.stop).fixedSize(horizontal: false, vertical: true)
+                Warning(why)
                 Button("Try again") { state.connect() }
             } else {
                 Text(state.status == .connected ? "Checking your ChatGPT sign-in" : "Starting the brain").font(Sky.small).foregroundStyle(Sky.ink2)
@@ -213,10 +222,10 @@ struct BrainSetup: View {
 
     @ViewBuilder private var ollama: some View {
         if let models = state.ollamaModels, !models.isEmpty {
-            Picker("Model", selection: Binding(get: { state.model(for: brain) }, set: { state.pick(model: $0, for: brain) })) {
-                ForEach(models, id: \.self) { Text($0).tag($0) }
+            SettingRow(title: "Model", note: "Choose one that reads images.") {
+                SkyMenu("Model", selection: Binding(get: { state.model(for: brain) }, set: { state.pick(model: $0, for: brain) }),
+                        options: models.map { ($0, $0) })
             }
-            .accessibilityHint("Choose a model that reads images")
             if !models.contains(where: BrainCatalog.readsImages) {
                 Text("OpenSkydive needs a model that reads images. Run: ollama pull \(brain.defaultModel)")
                     .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

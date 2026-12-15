@@ -18,6 +18,11 @@ struct TargetAppPicker: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.isBordered = false
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: 11)
+        button.alphaValue = 0.85  // as quiet as its neighbors
+        (button.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
         button.target = context.coordinator
         button.action = #selector(Coordinator.picked(_:))
         button.setAccessibilityLabel("App")
@@ -68,7 +73,7 @@ struct TargetAppPicker: NSViewRepresentable {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.representedObject = app
             let icon = icon?.copy() as? NSImage
-            icon?.size = NSSize(width: 16, height: 16)
+            icon?.size = NSSize(width: 14, height: 14)
             item.image = icon
             return item
         }

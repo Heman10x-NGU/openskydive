@@ -9,7 +9,8 @@
 // preview is written to /tmp/openskydive-icon-preview.png.
 //
 // The picture is the menu-bar icon grown up: the Line inside a ring, set on a
-// horizon like an attitude indicator. Sky above, cloud deck below.
+// horizon like an attitude indicator. Sky above, cloud deck below, in the
+// powder blue of Sky.swift (#DCE9F3, #749DBD, #2C597F).
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -93,9 +94,9 @@ func render(pixels: Int) -> CGImage {
 
     // Drop shadow under the body (offsets are in device space, y up).
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -10 * s), blur: 24 * s, color: color(0x02152E, 0.32))
+    ctx.setShadow(offset: CGSize(width: 0, height: -10 * s), blur: 24 * s, color: color(0x15232F, 0.28))
     ctx.addPath(shape)
-    ctx.setFillColor(color(0x1667B8))
+    ctx.setFillColor(color(0x5E8BAE))
     ctx.fillPath()
     ctx.restoreGState()
 
@@ -106,14 +107,14 @@ func render(pixels: Int) -> CGImage {
     // Sky: deeper at the zenith, brighter toward the horizon.
     ctx.saveGState()
     ctx.clip(to: CGRect(x: body.minX, y: body.minY, width: body.width, height: horizon - body.minY))
-    ctx.drawLinearGradient(gradient([(0, color(0x1A74CC)), (0.62, color(0x3A9CEB)), (1, color(0x63BDF7))]),
+    ctx.drawLinearGradient(gradient([(0, color(0x749DBD)), (0.55, color(0x86ACC8)), (1, color(0xA9C7DC))]),
                            start: CGPoint(x: 0, y: body.minY), end: CGPoint(x: 0, y: horizon), options: [])
     ctx.restoreGState()
 
     // Cloud deck below the horizon.
     ctx.saveGState()
     ctx.clip(to: CGRect(x: body.minX, y: horizon, width: body.width, height: body.maxY - horizon))
-    ctx.drawLinearGradient(gradient([(0, color(0x1563B3)), (1, color(0x0A3B75))]),
+    ctx.drawLinearGradient(gradient([(0, color(0x5F8CAF)), (1, color(0x3F6E94))]),
                            start: CGPoint(x: 0, y: horizon), end: CGPoint(x: 0, y: body.maxY), options: [])
     ctx.restoreGState()
 
@@ -135,16 +136,16 @@ func render(pixels: Int) -> CGImage {
     ctx.addPath(rim)
     ctx.clip()
     ctx.drawLinearGradient(gradient([(0, color(0xFFFFFF, 0.55)), (0.22, color(0xFFFFFF, 0.08)), (0.5, color(0xFFFFFF, 0)),
-                                     (0.8, color(0x021A3A, 0)), (1, color(0x021A3A, 0.35))]),
+                                     (0.8, color(0x15232F, 0)), (1, color(0x15232F, 0.28))]),
                            start: CGPoint(x: 0, y: body.minY), end: CGPoint(x: 0, y: body.maxY), options: [])
     ctx.restoreGState()
 
     // Instrument marks, lifted off the sky by a soft shadow.
-    ctx.setShadow(offset: CGSize(width: 0, height: -5 * s), blur: 14 * s, color: color(0x032550, small ? 0 : 0.38))
+    ctx.setShadow(offset: CGSize(width: 0, height: -5 * s), blur: 14 * s, color: color(0x1D3B54, small ? 0 : 0.34))
     ctx.beginTransparencyLayer(auxiliaryInfo: nil)
 
     let ringWidth = width(17, minPixels: tiny ? 1.0 : 1.35)
-    ctx.setStrokeColor(color(0xD9EEFF, 0.92))
+    ctx.setStrokeColor(color(0xDCE9F3, 0.95))
     ctx.setLineWidth(ringWidth)
     ctx.strokeEllipse(in: CGRect(x: center.x - ringRadius, y: horizon - ringRadius,
                                  width: ringRadius * 2, height: ringRadius * 2))
@@ -154,7 +155,7 @@ func render(pixels: Int) -> CGImage {
         let outer = ringRadius + ringWidth / 2
         ctx.setLineCap(.round)
         ctx.setLineWidth(9)
-        ctx.setStrokeColor(color(0xD9EEFF, 0.78))
+        ctx.setStrokeColor(color(0xDCE9F3, 0.8))
         for degrees in [-60.0, -30.0, 30.0, 60.0] {
             let a = CGFloat(degrees) * .pi / 180
             let dir = CGPoint(x: sin(a), y: -cos(a))
@@ -163,7 +164,7 @@ func render(pixels: Int) -> CGImage {
         }
         ctx.strokePath()
         let apex = horizon - outer - 14
-        ctx.setFillColor(color(0xF4FAFF))
+        ctx.setFillColor(color(0xF2F7FB))
         ctx.move(to: CGPoint(x: center.x, y: apex))
         ctx.addLine(to: CGPoint(x: center.x - 20, y: apex - 32))
         ctx.addLine(to: CGPoint(x: center.x + 20, y: apex - 32))
@@ -173,7 +174,7 @@ func render(pixels: Int) -> CGImage {
 
     // Fewer ripples as the icon shrinks, always peaking up in the middle; flat at 16 px.
     ctx.addPath(theLine(at: horizon, cycles: small ? 1.5 : 2.5, amplitude: tiny ? 0 : small ? -80 : 66))
-    ctx.setStrokeColor(color(0xF6FBFF))
+    ctx.setStrokeColor(color(0xFFFFFF))
     ctx.setLineWidth(width(30, minPixels: tiny ? 1.25 : 1.7))
     ctx.setLineCap(.round)
     ctx.setLineJoin(.round)

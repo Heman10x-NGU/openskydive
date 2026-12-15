@@ -222,7 +222,7 @@ public final class PillController {
     private func zone(at p: CGPoint) -> PillPanel.Zone {
         switch model.pill {
         case .confirm: return .buttons
-        case .acting where p.x > rect.maxX - PillState.Layout.stopButton - PillState.Layout.padding: return .stop
+        case .acting where p.x > rect.maxX - PillState.Layout.stopButton - PillState.Layout.gap: return .stop
         default: return .surface
         }
     }
