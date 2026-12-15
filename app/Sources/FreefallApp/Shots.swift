@@ -3,118 +3,100 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// `FreefallApp --shot NAME`: render one window with sample data so the
-/// design can be checked against the mock. No brain, no microphone, no prompts.
+/// `FreefallApp --shot NAME`: render one surface with sample data, so the
+/// design can be checked. No brain, no microphone, no prompts, and nothing is
+/// saved: the settings live in a throwaway domain and history in memory.
+///
+/// NAME: popover, onboarding, onboarding-model, onboarding-try,
+/// onboarding-sayhi, settings, history, pill, callouts.
+@MainActor
 enum Shots {
-    static var keep: [AnyObject] = []
+    private static var keep: [AnyObject] = []
+    private static let domain = "dev.openskydive.shots"
 
     static func run(name: String, argv: [String]) {
+        func option(_ flag: String) -> String? { argv.firstIndex(of: flag).flatMap { $0 + 1 < argv.count ? argv[$0 + 1] : nil } }
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        if let i = argv.firstIndex(of: "--theme"), i + 1 < argv.count {
-            app.appearance = NSAppearance(named: argv[i + 1] == "dark" ? .darkAqua : .aqua)
-        }
-        let state = sample()
-        let w: NSWindow
-        switch name {
-        case "popover":
-            let host = NSHostingView(rootView: PopoverView(state: state)
-                .background(P.surface)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.popover))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(P.hairline, lineWidth: 0.5)))
-            let size = host.fittingSize
-            w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-            w.isOpaque = false
-            w.backgroundColor = .clear
-            w.contentView = host
-        case "onboarding-sayhi":
-            w = AppWindows.make("onboarding", state: state)
-            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, page: .sayHi, replied: true))
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-        case "onboarding-model", "onboarding-try":
-            w = AppWindows.make("onboarding", state: state)
-            if name == "onboarding-try" {
-                state.provider = "Demo"
-                state.model = "demo"
-                state.demo = .done(planned: 4, said: "This is a dry run. I plan every click and key, and post nothing.")
-            }
-            w.contentViewController = NSHostingController(rootView: OnboardingView(
-                state: state, page: name == "onboarding-try" ? .tryIt : .model))
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-        case "onboarding":
-            w = AppWindows.make("onboarding", state: state)
-            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, page: .screen))
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-        default:
-            w = AppWindows.make(name, state: state)
-        }
+        if let theme = option("--theme") { app.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua) }
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        let state = AppState(defaults: defaults, history: nil)
+        fill(state)
+        let w = window(name, state)
         w.level = .floating
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         w.center()
         w.orderFrontRegardless()
-        keep.append(w)
+        keep = [w, state]
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            let mainH = CGDisplayBounds(CGMainDisplayID()).height
-            let f = w.frame
-            let s = String(format: "%.0f,%.0f,%.0f,%.0f", f.minX, mainH - f.maxY, f.width, f.height)
             // Window id for `screencapture -l` (captures only this window).
-            if let i = argv.firstIndex(of: "--frame-file"), i + 1 < argv.count {
-                try? String(w.windowNumber).write(toFile: argv[i + 1], atomically: true, encoding: .utf8)
+            if let path = option("--frame-file") { try? String(w.windowNumber).write(toFile: path, atomically: true, encoding: .utf8) }
+            print("window \(w.windowNumber)")
+            if let path = option("--png") {
+                png(w, to: path)
+                exit(0)
             }
-            print("window \(w.windowNumber) \(s)")
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(0) }
         app.run()
     }
 
-    /// Sample tasks shaped like the design mock. Never saved to disk.
-    static func sample() -> AppState {
-        let s = AppState.shared
-        s.status = .connected
-        s.label = .waiting
-        s.mode = .background
-        let now = Date()
-        func step(_ id: String, _ line: String, _ text: String, _ st: Step.Status, _ c: [Double], waited: Double? = nil) -> Step {
-            var x = Step(id: id, line: line, text: text, status: st)
-            if c.count == 6 { (x.see, x.send, x.think, x.act, x.app, x.check) = (c[0], c[1], c[2], c[3], c[4], c[5]) }
-            x.waitedMs = waited
-            return x
-        }
-        var current = TaskRecord(id: "9", title: "Search for Jev", state: "active", started: now.addingTimeInterval(-6), mode: "background")
-        current.steps = [
-            step("c1", "say \"search for Jev\"", "Heard \"search for Jev\"", .done, [120, 60, 520, 40, 80, 80]),
-            step("c2", "click 712 116", "Clicked the search field", .done, [90, 40, 610, 60, 210, 130]),
-            step("c3", "type \"Jev\"", "Typed \"Jev\"", .done, [80, 40, 430, 90, 120, 80]),
-            step("c4", "click 852 116", "Press Search", .waiting, []),
-            step("c5", "done \"Check the results\"", "Check the results", .todo, []),
-        ]
-        var t1 = TaskRecord(id: "8", title: "Search for Jev", state: "done", started: now.addingTimeInterval(-600), ended: now.addingTimeInterval(-591.6), mode: "background",
-                            notes: ["Typed Jev in Directory and pressed Search after the 3 s confirm. One result, Jev Lindqvist."])
-        t1.steps = [
-            step("a1", "click 712 116", "Clicked the search field", .done, [90, 40, 610, 120, 180, 100]),
-            step("a2", "type \"Jev\"", "Typed into the field", .done, [80, 40, 430, 90, 120, 80]),
-            step("a3", "click 852 116", "Pressed Search", .done, [90, 40, 410, 3260, 120, 100], waited: 3000),
-            step("a4", "check \"Results for Jev\"", "Confirmed one result", .done, [60, 30, 300, 0, 0, 70]),
-        ]
-        let t2 = TaskRecord(id: "7", title: "Rename the Q4 deck in Finder", state: "done", started: now.addingTimeInterval(-7200), ended: now.addingTimeInterval(-7186), mode: "background")
-        let t3 = TaskRecord(id: "6", title: "Find the Kitehouse invoice in Mail", state: "done", started: now.addingTimeInterval(-14400), ended: now.addingTimeInterval(-14378), mode: "dry-run")
-        let t4 = TaskRecord(id: "5", title: "Book Thursday 3 pm with Sam", state: "stopped", started: now.addingTimeInterval(-90000), ended: now.addingTimeInterval(-89991), mode: "background")
-        s.tasks = [current, t1, t2, t3, t4]
-        return s
+    /// Draws the window without screen capture, so no permission is needed.
+    private static func png(_ w: NSWindow, to path: String) {
+        guard let view = w.contentView?.superview ?? w.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
-}
 
-struct VisualEffect: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material
-        v.blendingMode = .behindWindow
-        v.state = .active
-        return v
+    private static func window(_ name: String, _ state: AppState) -> NSWindow {
+        switch name {
+        case "popover":
+            return bare(PopoverView(state: state, buddy: state.overlay.model, field: RequestFieldFocus()).skySurface())
+        case "pill": return bare(BuddySheetView())
+        case "callouts":
+            return bare(VStack(spacing: Sky.Space.l) { ForEach(OverlayColor.allCases) { CalloutSample(color: $0) } }
+                .padding(Sky.Space.xl).background(Sky.panel))
+        case "onboarding-model": state.onboardingStep = 1
+        case "onboarding-sayhi":
+            state.brainID = "deepseek"
+            state.onboardingStep = 1
+        case "onboarding-try": state.onboardingStep = 2
+        default: break
+        }
+        let kind = AppWindow(rawValue: name.hasPrefix("onboarding") ? "onboarding" : name) ?? .settings
+        return kind.make(state: state, open: { _ in }, close: {})
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+
+    private static func bare(_ view: some View) -> NSWindow {
+        let host = NSHostingView(rootView: view)
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.contentView = host
+        return w
+    }
+
+    private static func fill(_ s: AppState) {
+        s.status = .connected
+        s.account = ChatGPTAccount(installed: true, signedIn: true, plan: "plus", models: ["gpt-6.3-astra"],
+                                   quota: .init(left: 0.64, resets: Date().addingTimeInterval(5400)))
+        s.request = .init(text: "open the second result", spoken: true, start: 0, milliseconds: 212)
+        s.savedKeys = [AppState.liveKey]
+        (s.live, s.liveVideo, s.liveStatus) = (true, true, "1 frame/s to Gemini")
+        s.overlay.model.micOn = true
+        for i in 0..<24 { s.overlay.model.setMicLevel(0.35 + 0.3 * sin(Double(i) * 0.9)) }
+        let now = Date()
+        func step(_ id: String, _ line: String, _ text: String, _ c: [Double], ok: Bool = true) -> Step {
+            Step(id: id, line: line, text: text, status: ok ? .done : .failed, ok: ok, see: c[0], send: c[1], think: c[2], act: c[3], app: c[4], check: c[5])
+        }
+        s.tasks = [
+            TaskRecord(id: "2", title: "Search for Jev", state: "done", started: now.addingTimeInterval(-600), ended: now.addingTimeInterval(-597), mode: "drive",
+                       notes: ["Typed Jev in Directory and pressed Search. One result."],
+                       steps: [step("a1", "click 712 116", "Clicked", [90, 40, 610, 12, 180, 100]),
+                               step("a2", "type \"Jev\"", "Typed \"Jev\"", [80, 40, 430, 9, 120, 80]),
+                               step("a3", "click 852 116", "Clicked", [90, 40, 410, 11, 120, 100], ok: false)]),
+            TaskRecord(id: "1", title: "Rename the Q4 deck in Finder", state: "stopped", started: now.addingTimeInterval(-90_000),
+                       ended: now.addingTimeInterval(-89_986), mode: "background"),
+        ]
+    }
 }

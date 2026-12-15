@@ -1,16 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Transparent panel covering one screen at screen-saver level. Click-through
-/// everywhere except over a pill (stop, cancel, now): `OverlayController`
-/// turns mouse events on only while the pointer is over one. Never activates
-/// Freefall. `sharingType = .none` keeps it out of ScreenCaptureKit unless the
-/// user lets the model see Freefall.
+/// Transparent panel covering one screen at screen-saver level. Clicks always
+/// go through it and it never becomes key. `sharingType = .none` keeps it out
+/// of ScreenCaptureKit.
 final class OverlayPanel: NSPanel {
-    let displayID: CGDirectDisplayID
-
-    init(screen: NSScreen, displayID: CGDirectDisplayID) {
-        self.displayID = displayID
+    init(screen: NSScreen) {
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = .screenSaver
         isOpaque = false
@@ -19,226 +14,226 @@ final class OverlayPanel: NSPanel {
         ignoresMouseEvents = true
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
-        becomesKeyOnlyIfNeeded = true
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .none
         setFrame(screen.frame, display: false)
     }
-    /// Drive mode lets clicks through this window only while it ignores mouse events.
-    override var ignoresMouseEvents: Bool {
-        didSet { OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents) }
-    }
-    override var canBecomeKey: Bool { true }  // Return / Esc on the confirmation pill
+    override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
-struct PillFrameKey: PreferenceKey {
-    static var defaultValue: CGRect = .null
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let n = nextValue()
-        if !n.isNull { value = n }
-    }
-}
-
-/// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
+/// Everything drawn on one screen: callouts, the agent's cursor, the answer card.
 struct OverlayRootView: View {
     @ObservedObject var model: BuddyModel
-    /// Quartz origin of this screen (global points, top-left).
-    let origin: CGPoint
-    let size: CGSize
+    /// This screen, Quartz global points.
+    let screen: ScreenArea
 
-    func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
+    private var origin: CGPoint { screen.frame.origin }
 
     var body: some View {
-        let pose = model.pose
-        let tip = local(pose.tip)
-        let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
-        let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
         ZStack(alignment: .topLeading) {
             Color.clear
-            ForEach(model.ink) { i in InkView(ink: i, origin: origin) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
-                Canvas { ctx, _ in
-                    for d in pose.trail {
-                        let p = local(d.point)
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                 with: .color(Theme.Palette.canopy.opacity(d.alpha)))
-                    }
-                }
-                .allowsHitTesting(false)
+            CalloutsView(ink: model.ink.filter { screen.frame.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) },
+                         origin: origin, visible: screen.visible, color: model.overlayColor)
+            if let bubble = model.bubble, let pill = model.pillRect, screen.frame.contains(CGPoint(x: pill.midX, y: pill.midY)) {
+                card(bubble.text, pill: pill)
             }
-            if let r = model.ripple {
-                let k = (pose.time - r.time) / 0.6
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
-                    .frame(width: 26, height: 26)
-                    .scaleEffect(0.4 + 1.2 * k)
-                    .opacity(max(0, 0.7 * (1 - k)))
-                    .position(local(r.point))
-                    .allowsHitTesting(false)
-            }
-            if model.visible && onThisScreen {
-                BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
-                          burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
-                    .allowsHitTesting(false)
-                if let b = model.bubble {
-                    let flip = center.x + 24 + 240 > size.width
-                    let w: CGFloat = 264, h: CGFloat = 140
-                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
-                    let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
-                    SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
-                        .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
-                        .position(x: x, y: center.y)
-                        .allowsHitTesting(false)
-                }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
-                PillContent(model: model, time: pose.time)
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
-                    })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+            if model.showsCursor, screen.frame.contains(model.pose.tip) {
+                AgentCursor(pose: model.pose, origin: origin, color: model.overlayColor)
             }
         }
-        .coordinateSpace(name: "overlay")
-        .frame(width: size.width, height: size.height)
-        .onPreferenceChange(PillFrameKey.self) { r in
-            model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
-        }
-        .accessibilityHidden(model.confirm == nil)
-    }
-}
-
-struct InkView: View {
-    let ink: BuddyModel.Ink
-    let origin: CGPoint
-    var body: some View {
-        let r = ink.rect.offsetBy(dx: -origin.x, dy: -origin.y)
-        Group {
-            switch ink.shape {
-            case "circle":
-                Circle().stroke(ink.color, lineWidth: 2.5).frame(width: r.width, height: r.height)
-            case "text", "label":
-                Text(ink.text ?? "").font(Theme.Typography.headline).foregroundStyle(ink.color)
-            default:
-                RoundedRectangle(cornerRadius: 6).stroke(ink.color, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .frame(width: r.width, height: r.height)
-            }
-        }
-        .position(x: r.midX, y: r.midY)
+        .frame(width: screen.frame.width, height: screen.frame.height)
         .allowsHitTesting(false)
     }
-}
 
-/// Confirmation pill when a confirm is pending, else the label pill.
-struct PillContent: View {
-    @ObservedObject var model: BuddyModel
-    let time: Double
-    var body: some View {
-        Group {
-            if let c = model.confirm {
-                ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
-                            onApprove: { model.answerConfirm(true) }, onCancel: { model.answerConfirm(false) })
-                    .onHover { model.hoverConfirm($0) }
-            } else if model.state != .idle && !model.labelText.isEmpty {
-                LabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
-            }
-        }
-        .animation(Theme.Motion.snappy, value: model.state)
+    private func card(_ text: String, pill: CGRect) -> some View {
+        let (area, below) = AnswerCard.area(pill: pill, visible: screen.visible)
+        return AnswerCard(text: text)
+            .frame(width: area.width, height: area.height, alignment: below ? .top : .bottom)
+            .offset(x: area.minX - origin.x, y: area.minY - origin.y)
+            .transition(.opacity)
     }
 }
 
-/// Owns the overlay windows and steps the model at 60 Hz.
+/// Owns the overlay windows and the pill, and steps the model in time. The
+/// timer runs only while something on screen changes with time.
 public final class OverlayController {
     public let model: BuddyModel
-    var panels: [OverlayPanel] = []
-    var timer: Timer?
-    var observer: NSObjectProtocol?
+    /// The pill; made on first use, so tests need no windows.
+    public private(set) lazy var pill = PillController(model: model)
+    private var panels: [OverlayPanel] = []
+    private var timer: Timer?
+    private var pace = BuddyModel.Pace.rest
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var shown = false
+    private var surfaces: [WeakPanel] = []
+    private var targets = CalloutTargets()
+
+    private struct WeakPanel { weak var panel: ControlPanel? }
 
     public init(model: BuddyModel = BuddyModel()) {
         self.model = model
     }
 
     public func show() {
+        guard !shown else { return }
+        shown = true
+        add(pill.panel)
         rebuild()
-        timer?.invalidate()
-        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-        if observer == nil {
-            observer = NotificationCenter.default.addObserver(
-                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-            ) { [weak self] _ in self?.rebuild() }
-        }
+        pill.show()
+        let screens = NotificationCenter.default, apps = NSWorkspace.shared.notificationCenter
+        observers = [
+            (screens, screens.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.rebuild()
+                self?.pill.screensChanged()
+            }),
+            (apps, apps.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+                guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                self?.model.appActivated(app.processIdentifier)
+            }),
+        ]
+        model.onWake = { [weak self] in self?.keepPace() }
+        keepPace()
     }
 
     public func hide() {
-        timer?.invalidate()
-        timer = nil
+        guard shown else { return }
+        shown = false
+        model.onWake = nil
+        setTimer(.rest)
+        observers.forEach { $0.0.removeObserver($0.1) }
+        observers = []
         panels.forEach { $0.orderOut(nil) }
-        OwnWindows.setTakingClicks([])
+        pill.hide()
     }
 
-    /// Let the model see Freefall: include the overlay in screen capture.
+    /// Another panel of ours that agent clicks may have to pass through.
+    public func add(_ panel: ControlPanel) {
+        surfaces = surfaces.filter { $0.panel != nil && $0.panel !== panel } + [WeakPanel(panel: panel)]
+        panel.sharingType = visibleToCapture ? .readOnly : .none
+    }
+
+    /// Include our panels in screen capture, for screenshots of OpenSkydive itself.
     public func setVisibleToCapture(_ on: Bool) {
         visibleToCapture = on
-        panels.forEach { $0.sharingType = on ? .readOnly : .none }
+        (panels + surfaces.compactMap(\.panel)).forEach { $0.sharingType = on ? .readOnly : .none }
     }
 
-    /// True when the user lets the model see Freefall: then anything on the
-    /// pill can reach the model through a frame.
+    /// True when anything on the pill can reach the model through a frame.
     public private(set) var visibleToCapture = false
 
     /// Window numbers to exclude from capture by id (belt and braces).
-    public var windowNumbers: [Int] { panels.map(\.windowNumber) }
+    public var windowNumbers: [Int] { (panels + surfaces.compactMap(\.panel)).map(\.windowNumber) }
 
-    func rebuild() {
+    private func rebuild() {
         for p in panels {
             p.orderOut(nil)
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: false)  // the number may go to another window of ours
         }
-        panels = NSScreen.screens.map { screen in
-            let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
-            let p = OverlayPanel(screen: screen, displayID: id)
-            let b = CGDisplayBounds(id)
-            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
-            p.contentView = host
+        panels = zip(NSScreen.screens, ScreenArea.current()).map { screen, area in
+            let p = OverlayPanel(screen: screen)
+            p.sharingType = visibleToCapture ? .readOnly : .none
+            p.contentView = NSHostingView(rootView: OverlayRootView(model: model, screen: area))
             p.orderFrontRegardless()
-            OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
+            OwnWindows.set(p.windowNumber, ignoresMouseEvents: true)
             return p
         }
     }
 
-    /// Until then the pill lets clicks through, so an agent click under it
-    /// reaches the app and never our own Stop button.
-    var yieldUntil = 0.0
+    // MARK: - Agent clicks under our controls
 
-    /// Let the agent's next drive-mode click pass through the pill. Refused
-    /// while a confirmation waits: that answer must come from the user.
+    /// Until then our controls let clicks through, so an agent click under
+    /// them reaches the app and never our own Stop button.
+    private(set) var yieldUntil = 0.0
+    private static let yieldFor = 0.5
+
+    /// Let the agent's next drive-mode click pass through our controls.
+    /// Refused while a confirmation waits: that answer must come from the user.
     public func yieldToAgentClick() -> Bool {
         onMain {
             guard model.confirm == nil else { return false }
-            yieldUntil = BuddyModel.now + 0.5
-            panels.forEach { $0.ignoresMouseEvents = true }
-            OwnWindows.setTakingClicks([])
+            yieldUntil = BuddyModel.now + Self.yieldFor
+            surfaces.forEach { $0.panel?.setYielding(true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.yieldFor) { [weak self] in self?.endYield() }
             return true
         }
     }
 
-    func step() {
-        let pointer = Displays.pointer
-        model.advance(pointer: pointer)
-        guard BuddyModel.now >= yieldUntil else { return }
-        // Clicks pass through except over a pill.
-        let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
-        // The pill takes clicks once the pointer reaches it, so drive mode
-        // treats it as a window on top even while the panel lets clicks through.
-        OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
-        let overPill = pill?.contains(pointer) ?? false
-        for p in panels where p.ignoresMouseEvents == overPill {
-            p.ignoresMouseEvents = !overPill
+    private func endYield() {
+        guard BuddyModel.now >= yieldUntil else { return }  // a later click extended it
+        surfaces.forEach { $0.panel?.setYielding(false) }
+    }
+
+    // MARK: - Time
+
+    private func keepPace() {
+        guard shown, model.pace != pace else { return }
+        setTimer(model.pace)
+    }
+
+    private func setTimer(_ p: BuddyModel.Pace) {
+        timer?.invalidate()
+        timer = nil
+        pace = p
+        guard p != .rest else { return }
+        let t = Timer(timeInterval: p == .frames ? 1.0 / 60 : 0.1, repeats: true) { [weak self] _ in self?.step() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func step() {
+        model.advance(pointer: Displays.pointer)
+        model.removeInk(targets.lost(model.ink))
+        keepPace()
+    }
+}
+
+/// Finds callouts whose target window moved, resized or closed.
+struct CalloutTargets {
+    struct Window: Equatable {
+        var number: Int
+        var bounds: CGRect
+    }
+
+    private static let interval = 0.2
+    private var anchors: [UUID: Window] = [:]
+    private var next = 0.0
+
+    mutating func lost(_ ink: [BuddyModel.Ink], now: Double = BuddyModel.now, windows: () -> [Window] = Self.onScreen) -> Set<UUID> {
+        let callouts = ink.filter(\.isCallout)
+        guard !callouts.isEmpty else {
+            anchors = [:]
+            next = 0
+            return []
+        }
+        guard now >= next || callouts.contains(where: { anchors[$0.id] == nil }) else { return [] }
+        next = now + Self.interval
+        let windows = windows()
+        var lost: Set<UUID> = []
+        var kept: [UUID: Window] = [:]
+        for c in callouts {
+            let center = CGPoint(x: c.rect.midX, y: c.rect.midY)
+            if let known = anchors[c.id] {
+                kept[c.id] = known
+                if !windows.contains(known) { lost.insert(c.id) }
+            } else {
+                // Nothing under it (the desktop): it has no window to lose.
+                kept[c.id] = windows.first { $0.bounds.contains(center) } ?? Window(number: 0, bounds: .infinite)
+            }
+        }
+        anchors = kept
+        return lost.filter { kept[$0]?.number != 0 }
+    }
+
+    /// Normal windows of other apps, front to back.
+    static func onScreen() -> [Window] {
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let own = ProcessInfo.processInfo.processIdentifier
+        return info.compactMap { w in
+            guard w[kCGWindowLayer as String] as? Int == 0, w[kCGWindowOwnerPID as String] as? pid_t != own,
+                  let number = w[kCGWindowNumber as String] as? Int,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+            return Window(number: number, bounds: CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0))
         }
     }
 }

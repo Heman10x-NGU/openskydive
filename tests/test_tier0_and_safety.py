@@ -683,3 +683,66 @@ def test_ws_launch_auth_and_ephemeral_port_ready(monkeypatch, capsys):
                 await asyncio.gather(task, return_exceptions=True)
 
     run(go())
+
+
+def test_planner_click_enriches_label_from_cached_ax_before_safety_gate():
+    from freefall.server.dispatch import WireGate
+    from freefall.server.session import Session
+
+    s = Session(Config())
+    s.last_ax_app = "Mail"
+    s.last_ax_elements = [
+        {"role": "AXWindow", "title": "Inbox", "x": 0, "y": 0, "w": 800, "h": 600},
+        {"role": "AXButton", "title": "Delete", "x": 400, "y": 175, "w": 60, "h": 30},
+    ]
+    gate = WireGate(s, FakeDecider({"risk": 0}))
+    # Unlabeled vision click landing inside the Delete button's bounding box
+    cmd = Command("click", {"x": 412, "y": 188, "button": "left", "count": 1}, raw="click 412 188")
+    verdict = run(gate.assess(cmd))
+    assert cmd.target_label == "Delete"
+    assert cmd.role == "AXButton"
+    assert cmd.app == "Mail"
+    assert verdict.action == "confirm"
+
+
+def test_qwen3_vl_uses_norm1000_space():
+    from freefall.commands import NORM1000, PIXELS, model_space
+
+    assert model_space("qwen3-vl:2b") == NORM1000
+    assert model_space("qwen3vl:8b") == NORM1000
+    assert model_space("qwen2.5vl:7b") == PIXELS
+
+
+def test_mcp_bridge_discovers_ephemeral_active_socket(monkeypatch):
+    import tempfile
+    import freefall.mcp as mcp_mod
+
+    async def go():
+        with tempfile.TemporaryDirectory(prefix="osd-mcp-") as directory:
+            monkeypatch.delenv("FREEFALL_PORT", raising=False)
+            monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / f"control-{port}.sock")
+            monkeypatch.setattr(mcp_mod, "active_socket_path", lambda: Path(directory) / "control-active.sock")
+            monkeypatch.setattr(mcp_mod, "socket_path", lambda port: Path(directory) / f"control-{port}.sock")
+
+            task = asyncio.create_task(server.serve("127.0.0.1", 0, Config()))
+            try:
+                active = Path(directory) / "control-active.sock"
+                for _ in range(100):
+                    if active.exists():
+                        break
+                    await asyncio.sleep(0.01)
+                assert active.is_symlink()
+                # Connect via active socket directly to verify the control server answers.
+                reader, writer = await asyncio.open_unix_connection(active)
+                try:
+                    writer.write(b'{"op": "observe"}\n')
+                    await writer.drain()
+                    reply = json.loads(await reader.readline())
+                    assert reply == {"offline": True}
+                finally:
+                    writer.close()
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    run(go())

@@ -1,0 +1,161 @@
+import FreefallClient
+import FreefallCore
+import Foundation
+
+/// The one ON/OFF switch. It opens the microphone for on-device speech, or the
+/// continuous stream to Gemini when Live video is picked.
+extension AppState {
+    var isOn: Bool { live || voice.isOn }
+
+    func toggle() { isOn ? turnOff() : turnOn() }
+
+    func turnOn() {
+        guard !isOn else { return }
+        permissions.refresh()
+        if liveVideo { startLive() } else { voice.turnOn() }
+        if status != .connected && status != .connecting { connect() }
+        syncPill()
+    }
+
+    /// Off also stops what runs. In hold mode, off ends the sentence and sends it.
+    func turnOff() {
+        if live {
+            endLive()
+        } else if voice.isOn {
+            if voice.mode == .holdToTalk { voice.keyUp() } else { voice.turnOff() }
+        }
+        if session?.busy == true { session?.userStop() }
+        syncPill()
+    }
+
+    /// The shortcut: one tap toggles, or hold it while you talk.
+    func shortcutDown() {
+        if activation == .handsFree || liveVideo { toggle() } else { turnOn() }
+    }
+
+    func shortcutUp() {
+        guard activation == .holdToTalk, !liveVideo, !live else { return }
+        voice.keyUp()
+        syncPill()
+    }
+
+    // MARK: - On-device speech
+
+    /// Download and load the voice model in the background.
+    func prepareVoice() { if !isSample { voice.prepareModels() } }
+
+    /// Route the engine here. `ClientSession.attach` sets its own callbacks
+    /// first; these add what the app does with them.
+    func connectVoice() {
+        voice.onLevel = { [weak self] in self?.overlay.model.setMicLevel($0) }
+        voice.onError = { [weak self] in self?.overlay.model.showError($0) }
+        voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
+        voice.onTranscript = { [weak self] text, context, ax in self?.transcribed(text, context, ax) }
+    }
+
+    private func speechStarted(_ app: BoundApp?) {
+        answering = overlay.model.confirm != nil
+        overlay.model.speechStarted()
+        // Talking over a question never approves it.
+        overlay.model.answerConfirm(false)
+        session?.bargeIn(app: app)
+    }
+
+    private func transcribed(_ text: String, _ context: VoiceContext, _ ax: AXResult?) {
+        let refused = answering && ConfirmPrompt.isRefusal(text)
+        answering = false
+        guard !refused else { return }
+        heard(text, spoken: true)
+        overlay.model.transcript(text)
+        if status == .connected, session?.sendTranscript(text, context: context, ax: ax) == true { return }
+        send(later: text)
+    }
+
+    // MARK: - Live video
+
+    /// Why Live video cannot start, in plain words.
+    var liveProblem: String? {
+        if !savedKeys.contains(Self.liveKey) { return "Live video needs a Gemini API key." }
+        if !permissions.granted.contains(.screen) { return "Live video needs Screen Recording." }
+        return nil
+    }
+
+    func setLiveVideo(_ on: Bool) {
+        guard on != liveVideo, !on || liveProblem == nil else { return }
+        let wasOn = isOn
+        if wasOn { turnOff() }
+        liveVideo = on
+        if wasOn { turnOn() }
+    }
+
+    private func startLive() {
+        if let problem = liveProblem { return overlay.model.showError(problem) }
+        live = true
+        liveStatus = "Connecting"
+        Task {
+            let allowed = await Permissions.requestMicrophoneAccess()
+            guard live else { return }  // turned off meanwhile
+            guard allowed else {
+                endLive()
+                return overlay.model.showError("Microphone access is off")
+            }
+            openLiveMicrophone()
+        }
+        if status == .connected { session?.startLive(provider: LiveProviders.appDefault) }
+    }
+
+    private func openLiveMicrophone() {
+        mic.onLevel = { [weak self] level in DispatchQueue.main.async { self?.overlay.model.setMicLevel(level) } }
+        mic.onChunk = { [weak self] chunk in
+            DispatchQueue.main.async {
+                guard let self, self.live, self.status == .connected else { return }
+                self.audioSeq &+= 1
+                self.session?.sendAudio(chunk, seq: self.audioSeq)
+            }
+        }
+        do {
+            try mic.start()
+        } catch {
+            endLive()
+            overlay.model.showError("Microphone unavailable")
+        }
+        syncPill()
+    }
+
+    func endLive() {
+        guard live else { return }
+        live = false
+        liveStatus = nil
+        mic.stop()
+        session?.stopLive()
+        overlay.model.setMicLevel(0)
+        syncPill()
+    }
+
+    // MARK: - The pill
+
+    /// The voice model's size, from its download page.
+    static let voiceModelMB = 595.0
+
+    /// "381 / 595 MB" while the voice model downloads.
+    static func downloadText(_ progress: Double) -> String? {
+        let share = progress / 0.95  // the loader keeps the last 5% for loading
+        return share < 1 ? "\(Int(share * voiceModelMB)) / \(Int(voiceModelMB)) MB" : nil
+    }
+
+    /// Tell the pill whether the microphone is on, and why it is not hearing yet.
+    func syncPill() {
+        let model = overlay.model
+        let on = isOn
+        if model.micOn != on { model.micOn = on }
+        let why = on ? waitingFor : nil
+        if model.preparing != why { model.preparing = why }
+    }
+
+    private var waitingFor: String? {
+        if live { return status == .connected && mic.running ? nil : "Connecting" }
+        guard voice.state == .preparing else { return nil }
+        if case .downloading(let p) = voice.modelState, let text = Self.downloadText(p) { return "Voice model \(text)" }
+        return "Preparing the voice model"
+    }
+}

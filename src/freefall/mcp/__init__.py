@@ -14,7 +14,7 @@ from starlette.responses import Response
 from pydantic import BaseModel, Field
 
 from ..config import load_config
-from ..server import Session, socket_path
+from ..server import Session, active_socket_path, socket_path
 
 Mode = Literal["dry-run", "background", "drive"]
 
@@ -58,12 +58,17 @@ class Bridge:
             self.local = None
 
     async def call(self, op, **args):
-        path = socket_path(int(os.getenv("FREEFALL_PORT", "8765")))
-        try:
-            reader, writer = await asyncio.open_unix_connection(path, limit=16 << 20)
-        except (FileNotFoundError, ConnectionRefusedError):
-            pass
-        else:
+        port_env = os.getenv("FREEFALL_PORT")
+        candidates = (
+            [socket_path(int(port_env))]
+            if port_env
+            else [active_socket_path(), socket_path(8765)]
+        )
+        for path in candidates:
+            try:
+                reader, writer = await asyncio.open_unix_connection(path, limit=16 << 20)
+            except (FileNotFoundError, ConnectionRefusedError, OSError):
+                continue
             try:
                 writer.write(json.dumps(dict(op=op, **args)).encode() + b"\n")
                 await writer.drain()
@@ -75,6 +80,7 @@ class Bridge:
             if "value" in response:
                 await self.close()
                 return response["value"]
+            break
         if not self.local:
             self.local = Session(load_config())
         return await self.local.call(op, **args)

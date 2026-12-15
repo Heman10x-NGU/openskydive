@@ -26,6 +26,9 @@ public struct SessionConfig {
     public var interruptsOnInput: Bool { interruptOnUserInput ?? (mode != .background) }
     /// Live mode: play the agent's voice (brain -> client PCM). Off for freefall-client.
     public var speakLive = false
+    /// Watch for the user touching the mouse or keyboard. The app turns this
+    /// off until Accessibility is granted, because macOS would prompt for it.
+    public var watchUserInput = true
     public init() {}
 }
 
@@ -48,6 +51,8 @@ public struct SessionEvents {
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
     /// `auth.chatgpt.status` and `auth.chatgpt.login` answers: (event type, data).
     public var auth: (String, JSONValue) -> Void = { _, _ in }
+    /// Esc twice or Stop: everything stopped, the microphone included.
+    public var stopped: () -> Void = {}
     public init() {}
 }
 
@@ -86,6 +91,8 @@ public final class ClientSession {
     public private(set) var live: LiveState?
     lazy var voice = VoicePlayer()
     var lastState: ClientState?
+    /// The user's standing wishes, sent with `client.state`.
+    public var customInstructions = "" { didSet { if customInstructions != oldValue { lastState = nil } } }
     var stateTimer: Timer?
 
     public init(config: SessionConfig, overlay: OverlayController? = nil) {
@@ -118,10 +125,13 @@ public final class ClientSession {
             guard let self, interrupts else { return false }
             return self.busy || !self.executor.held.isEmpty
         }
-        t.onDecision = { [weak self] d, _ in
+        t.onDecision = { [weak self] d, input in
+            guard d == .killAll || self?.isTakeover(input) == true else { return }
             DispatchQueue.main.async { self?.userInput(d) }
         }
-        if !t.start() {
+        if !config.watchUserInput {
+            events.log("input tap off; user takeover detection is off")
+        } else if !t.start() {
             if config.mode == .drive {
                 events.disconnected("Drive requires Input Monitoring")
                 return
@@ -151,6 +161,24 @@ public final class ClientSession {
         tap?.stop()
         stateTimer?.invalidate()
         connection.close()
+        overlay?.model.endActivity()
+    }
+
+    /// Our own controls are how the user talks to the agent: typing in the
+    /// popover, or pointing at the pill, is no takeover.
+    private func isTakeover(_ input: ObservedInput) -> Bool {
+        // A question waits for the user, who has to reach its buttons.
+        guard overlay?.model.confirm == nil else { return false }
+        let pointer = Displays.pointer
+        return Self.isTakeover(input.kind, typingInOwnWindow: NSApp?.keyWindow != nil,
+                               overOwnControls: OwnWindows.snapshot().takingClicks.contains { $0.contains(pointer) })
+    }
+
+    static func isTakeover(_ kind: ObservedInput.Kind, typingInOwnWindow: Bool, overOwnControls: Bool) -> Bool {
+        switch kind {
+        case .keyDown, .keyUp, .flagsChanged: return !typingInOwnWindow
+        case .mouseDown, .mouseUp, .mouseMove, .mouseDrag, .scroll: return !overOwnControls
+        }
     }
 
     func opened() {
@@ -314,12 +342,14 @@ public final class ClientSession {
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
         guard coarse != lastState else { return }
         lastState = coarse
-        var data = (try? JSONValue.from(s)) ?? [:]
-        if case .object(var o) = data {
-            o["drive_consent"] = .bool(config.driveConsent)
-            data = .object(o)
-        }
-        connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: data))
+        connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: statePayload(s)))
+    }
+
+    func statePayload(_ s: ClientState) -> JSONValue {
+        guard case .object(var o)? = try? JSONValue.from(s) else { return [:] }
+        o["drive_consent"] = .bool(config.driveConsent)
+        if !customInstructions.isEmpty { o["custom_instructions"] = .string(customInstructions) }
+        return .object(o)
     }
 
     // MARK: - Incoming
@@ -350,7 +380,7 @@ public final class ClientSession {
         case EventType.confirmRequest:
             if let r = try? env.payload(ConfirmRequest.self) { confirm(r) }
         case EventType.inkDraw:
-            if let i = try? env.payload(InkDraw.self) { ink(i) }
+            if let i = try? env.payload(InkDraw.self) { ink(Self.taught(i, kind: env.data["kind"]?.string)) }
         case EventType.say:
             if let s = try? env.payload(SayEvent.self) {
                 overlay?.model.say(s.text)
@@ -423,14 +453,23 @@ public final class ClientSession {
         }
     }
 
+    /// The brain sends a teaching box as `kind: "box"` with a rectangle shape
+    /// and its own color and time. Callouts look and last the same wherever
+    /// they come from.
+    static func taught(_ i: InkDraw, kind: String?) -> InkDraw {
+        let shape = kind == "box" || kind == "label" ? kind! : i.shape
+        guard shape == "box" || shape == "label" else { return i }
+        return InkDraw(shape: shape, params: i.params, ttlMs: calloutMs, text: i.text)
+    }
+
     func ink(_ i: InkDraw, mapping: Mapping? = nil) {
-        guard let o = overlay, let m = mapping ?? latest else { return }
+        if i.shape == "clear" { overlay?.model.clearCallouts() }
+        guard i.shape != "clear", let o = overlay, let m = mapping ?? latest else { return }
         let x = i.params["x"]?.double ?? 0, y = i.params["y"]?.double ?? 0
-        let w = i.params["w"]?.double ?? i.params["r"].map { ($0.double ?? 10) * 2 } ?? 40
-        let h = i.params["h"]?.double ?? w
+        let w = i.shape == "label" ? 0 : i.params["w"]?.double ?? i.params["r"].map { ($0.double ?? 10) * 2 } ?? 40
+        let h = i.shape == "label" ? 0 : i.params["h"]?.double ?? w
         let a = m.toGlobal(x, y), b = m.toGlobal(x + w, y + h)
-        let color = Theme.Palette.canopy
-        o.model.draw(.init(shape: i.shape, rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y), color: color,
+        o.model.draw(.init(shape: i.shape, rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y),
                            until: BuddyModel.now + Double(i.ttl_ms ?? 1200) / 1000, text: i.text ?? i.params["text"]?.string))
     }
 
@@ -478,9 +517,12 @@ public final class ClientSession {
             let out = backend.execute(command, mapping: mapping, epoch: epoch)
             DispatchQueue.main.async {
                 guard let self, self.generation == ticket else { return }
+                self.overlay?.model.finished(command, out)
                 self.finish(cmd, out)
             }
         }
+        // The command is already on its way; only now say what it is.
+        overlay?.model.began(command, simulated: backend === simulation || config.mode == .dryRun)
         // The companion follows; the command is already on its way.
         if config.flyBeforeActing, let o = overlay, let pt = command.point, let m = mapping {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
@@ -522,19 +564,21 @@ public final class ClientSession {
     func userInput(_ d: InputArbiter.Decision) {
         switch d {
         case .ignore: return
-        case .interrupt: halt(nack: .userInput)
-        case .killAll:
-            halt(nack: .escape)
-            stopVoice?()
-            stopped = true
-            overlay?.model.set(state: .paused, text: "Stopped")
+        case .interrupt:
+            halt(nack: .userInput)
+            overlay?.model.takeOver()
+        case .killAll: userStop()
         }
     }
 
+    /// Esc twice or Stop: nothing runs, nothing is held, the microphone is
+    /// off and every callout is gone.
     public func userStop() {
         stopped = true
         halt(nack: .escape)
         stopVoice?()
+        overlay?.model.stopAll()
+        events.stopped()
     }
 
     /// Turns the attached microphone off and drops an unfinished utterance.

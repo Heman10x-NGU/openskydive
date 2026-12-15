@@ -1,58 +1,53 @@
 import AppKit
 import Combine
+import FreefallCore
 import QuartzCore
 import SwiftUI
 
-/// State of the companion and everything around it (label pill, bubble,
-/// confirmation pill, ink). Positions are Quartz global points. Advanced at
-/// 60 Hz by `OverlayController`; views read `pose` and the published fields.
+/// Everything the pill and the overlay show: what the agent is doing, the
+/// pending confirmation, callouts and the answer card. Positions are Quartz
+/// global points. The session and the app write here; `OverlayController`
+/// steps time with `advance`. Main thread only.
 public final class BuddyModel: ObservableObject {
+    /// The agent's own cursor, drawn when it acts without the real pointer.
     public struct Pose: Equatable {
         public var tip: CGPoint = .zero
         public var tilt: Double = 0
         public var scale: Double = 1
-        public var breath: Double = 0  // 0...1
-        public var trail: [TrailDot] = []
-        public var shake: CGFloat = 0
-        public var time: Double = 0
     }
 
-    public struct TrailDot: Equatable, Identifiable {
-        public var id: Int
-        public var point: CGPoint
-        public var size: CGFloat
-        public var alpha: Double
-    }
-
+    /// The answer card.
     public struct Bubble: Equatable {
         public enum Style: Equatable { case transcript, say }
+        public static let lifetime = 7.0
+        static let fade = 0.2
         public var text: String
         public var style: Style
         public var start: Double
-        /// Characters visible at `time` (type-on 22 ms per char, capped 0.9 s).
+
+        public init(text: String, style: Style, start: Double) {
+            self.text = text
+            self.style = style
+            self.start = start
+        }
+
+        /// Characters of a type-on at `time` (22 ms each, 0.9 s at most). The
+        /// answer card shows its whole text at once.
         public func visible(at time: Double) -> Int {
             guard style == .say else { return text.count }
             let per = min(0.022, 0.9 / Double(max(1, text.count)))
             return min(text.count, Int((time - start) / per))
         }
-        public func expired(at time: Double) -> Bool {
-            guard style == .say else { return false }
-            let typed = min(0.9, 0.022 * Double(text.count))
-            let words = Double(text.split(separator: " ").count)
-            return time > start + typed + 3 + 0.04 * words + Theme.Duration.slow
-        }
+        public func expired(at time: Double) -> Bool { style == .say && time >= start + Self.lifetime }
         public func opacity(at time: Double) -> Double {
-            guard style == .say else { return 1 }
-            let typed = min(0.9, 0.022 * Double(text.count))
-            let words = Double(text.split(separator: " ").count)
-            let fadeStart = start + typed + 3 + 0.04 * words
-            return time < fadeStart ? 1 : max(0, 1 - (time - fadeStart) / Theme.Duration.slow)
+            guard style == .say, time > start + Self.lifetime else { return 1 }
+            return max(0, 1 - (time - start - Self.lifetime) / Self.fade)
         }
     }
 
     public struct Confirm: Equatable {
         public var id: String
-        public var summary: String
+        public var prompt: ConfirmPrompt
         public var total: Double
         public var start: Double
         public var pausedFor: Double = 0
@@ -67,76 +62,160 @@ public final class BuddyModel: ObservableObject {
         public var id = UUID()
         public var shape: String
         public var rect: CGRect  // global points
-        public var color: Color
         public var until: Double
         public var text: String?
+
+        public init(shape: String, rect: CGRect, until: Double, text: String? = nil) {
+            self.shape = shape
+            self.rect = rect
+            self.until = until
+            self.text = text
+        }
+
+        /// `box` and `label` teach; other shapes only flash where the agent looks.
+        var isCallout: Bool { shape == "box" || shape == "label" }
     }
 
-    @Published public var state: BuddyState = .idle
-    @Published public var labelText: String = ""
+    /// A short-lived message that replaces the pill's state.
+    struct Notice: Equatable {
+        var state: PillState
+        var until: Double
+    }
+
+    struct Heard: Equatable {
+        var text: String
+        var until: Double
+    }
+
+    static let stoppedFor = 1.2
+    static let controlFor = 3.0
+    static let errorFor = 5.0
+    static let heardFor = 6.0
+
+    @Published public private(set) var state: BuddyState = .idle
+    @Published public private(set) var labelText = ""
     @Published public private(set) var pose = Pose()
-    @Published public var bubble: Bubble?
-    @Published public var confirm: Confirm?
-    @Published public var micLevel: Double = 0
-    @Published public var ink: [Ink] = []
-    @Published public var visible = true
-    @Published public private(set) var burstStart: Double?
-    @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
-        didSet {}
-    }
+    @Published public private(set) var showsCursor = false
+    @Published public private(set) var bubble: Bubble?
+    @Published public private(set) var confirm: Confirm?
+    @Published public private(set) var ink: [Ink] = []
+    @Published private(set) var notice: Notice?
+    @Published private(set) var heard: Heard?
+    /// Plain words for the running command.
+    @Published private(set) var acting: String?
 
+    /// The microphone is on (hands-free, held, or Live).
+    @Published public var micOn = false { didSet { if micOn != oldValue { levels = [] } } }
+    /// Why listening has not started although the microphone is switched on.
+    @Published public var preparing: String?
+    @Published public var overlayColor = OverlayColor.cyan
+    /// The pill's frame, Quartz global points; the answer card hangs from it.
+    @Published public internal(set) var pillRect: CGRect?
+
+    /// Start each flight at the real pointer. Off: where the last one ended.
     public var followPointer = true
-    /// Global frame of the visible pill (for click routing), set by the view.
-    public var pillRect: CGRect?
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
+    /// Something needs time to pass; `OverlayController` starts its timer.
+    var onWake: (() -> Void)?
+    /// The app the user looks at, remembered with each callout.
+    var frontApp: () -> pid_t? = { Apps.lastNonSelfFrontmostApp?.pid }
 
+    /// Recent loudness 0...1, oldest first. Not published: the Line reads it per frame.
+    public private(set) var levels: [Double] = []
     var flight: Flight?
-    var landing: [(Double, () -> Void)] = []
-    var velocity = CGPoint.zero
-    var lastAdvance: Double = 0
-    var lastStateChange: Double = 0
-    var errorStart: Double?
-    var stateReset: Double?
-    var rawLevel: Double = 0
+    private var stateReset: Double?
+    private var calloutApp: pid_t?
 
-    public init() {
-        let p = Displays.pointer
-        pose.tip = CGPoint(x: p.x + Theme.Buddy.restOffset.width, y: p.y + Theme.Buddy.restOffset.height)
-    }
+    public init() {}
 
     public static var now: Double { CACurrentMediaTime() }
 
-    // MARK: - Commands from the session
+    // MARK: - What the pill shows
+
+    public var pill: PillState {
+        if let confirm { return .confirm(confirm.prompt) }
+        if let notice { return notice.state }
+        if state == .working { return .acting(acting ?? labelText) }
+        if let heard { return .heard(heard.text) }
+        if state == .thinking { return .heard(labelText) }
+        if micOn, let preparing { return .preparing(preparing) }
+        // freefall-client has no switch: sound arriving means its microphone is on.
+        if micOn || (state == .listening && (levels.last ?? 0) > 0) { return .listening }
+        return .idle
+    }
+
+    // MARK: - From the session
 
     public func setLabel(_ label: String, detail: String? = nil) {
         let s = BuddyState(label: label)
-        set(state: s, text: s == .working ? String((detail ?? label).prefix(28)) : (s == .idle ? "" : label))
+        set(state: s, text: s == .working ? detail ?? label : s == .idle ? "" : label)
     }
 
     public func set(state s: BuddyState, text: String? = nil) {
-        let changed = s != state
+        if s == .listening || s == .idle, state == .working || state == .thinking || state == .done { heard = nil }
         state = s
         labelText = text ?? s.word
-        if changed {
-            lastStateChange = Self.now
-            Announcer.shared.announce("OpenSkydive is \(labelText.isEmpty ? "idle" : labelText)")
-        }
-        errorStart = s == .error ? Self.now : nil
-        if s == .done { burstStart = Self.now }
-        stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
+        if s != .working { acting = nil }
         if s != .waiting { confirm = nil }
+        if s != .working && s != .waiting && flight == nil { showsCursor = false }
+        stateReset = s == .error || s == .done ? Self.now + 4 : nil
+        onWake?()
     }
 
-    public func showError(_ text: String) { set(state: .error, text: String(text.prefix(40))) }
+    /// The command runs already; this only says so.
+    func began(_ command: Command, simulated: Bool = false) {
+        guard let doing = ActionWords.doing(command) else { return }
+        let words = simulated ? "Dry run: " + doing : doing
+        heard = nil
+        notice = nil
+        acting = words
+        if state != .working { set(state: .working, text: words) }
+    }
 
-    public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
-    public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
+    /// The app reported what the command did.
+    func finished(_ command: Command, _ outcome: ExecOutcome) {
+        guard state == .working, let words = ActionWords.clicked(outcome) else { return }  // a dry run clicks nothing
+        acting = words
+    }
+
+    public func showError(_ text: String) {
+        set(state: .error, text: text)
+        show(.stopped(ActionWords.clipped(text)), for: Self.errorFor)
+    }
+
+    private func show(_ s: PillState, for seconds: Double) {
+        notice = Notice(state: s, until: Self.now + seconds)
+        onWake?()
+    }
+
+    /// An answer to read. A longer version of the one on screen replaces it.
+    public func say(_ text: String) {
+        guard !text.isEmpty else { return }
+        bubble = Bubble(text: text, style: .say, start: Self.now)
+        calloutApp = frontApp()
+        onWake?()
+    }
+
+    /// The user's own words, transcribed or typed.
+    public func transcript(_ text: String) {
+        guard !text.isEmpty else { return }
+        notice = nil
+        heard = Heard(text: text, until: Self.now + Self.heardFor)
+        onWake?()
+    }
+
+    /// The user began to speak: the last request is history.
+    public func speechStarted() {
+        heard = nil
+        notice = nil
+    }
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {
-        confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: Self.now)
-        set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("OpenSkydive wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+        notice = nil
+        set(state: .waiting)
+        confirm = Confirm(id: id, prompt: ConfirmPrompt(summary: summary), total: max(1, countdown), start: Self.now)
+        onWake?()
     }
 
     public func answerConfirm(_ approved: Bool) {
@@ -146,6 +225,7 @@ public final class BuddyModel: ObservableObject {
         set(state: approved ? .working : .idle)
     }
 
+    /// Time stands still while the pointer rests on the question.
     public func hoverConfirm(_ inside: Bool) {
         guard var c = confirm else { return }
         let t = Self.now
@@ -154,105 +234,104 @@ public final class BuddyModel: ObservableObject {
         confirm = c
     }
 
-    public func setMicLevel(_ level: Double) { rawLevel = min(1, max(0, level)) }
+    /// Loudness 0...1. Room noise at the bottom of the scale counts as silence.
+    public func setMicLevel(_ level: Double) {
+        let floor = 0.12
+        levels = (levels + [min(1, max(0, (level - floor) / (1 - floor)))]).suffix(LineGeometry.points)
+        if !micOn { objectWillChange.send() }  // `pill` depends on it only then
+    }
 
-    public func draw(_ i: Ink) { ink.append(i) }
+    public func draw(_ i: Ink) {
+        ink.append(i)
+        if i.isCallout { calloutApp = frontApp() }
+        onWake?()
+    }
 
-    /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
-    public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
-        let t = Self.now
-        if Theme.Motion.reduce {
-            pose.tip = target
+    /// Move the agent's cursor to a global point. Nothing waits for it.
+    public func fly(to target: CGPoint) {
+        let start = followPointer && !showsCursor ? Displays.pointer : pose.tip
+        showsCursor = true
+        if Sky.Motion.reduced {
             flight = nil
-            if let then { landing.append((t + 0.15, then)) }
-            return
+            pose = Pose(tip: target)
+        } else {
+            flight = Flight.plan(from: start, to: target, at: Self.now)
         }
-        flight = Flight.plan(from: pose.tip, to: target, at: t)
-        if let then, let f = flight { landing.append((f.startTime + f.duration + 0.05, then)) }
+        onWake?()
     }
 
-    /// Async variant for the executor: returns once the Drop has landed.
-    public func flyAndLand(to target: CGPoint) async {
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            DispatchQueue.main.async { self.fly(to: target) { c.resume() } }
-        }
+    // MARK: - Stop paths
+
+    /// Esc twice or Stop: everything is gone in the next frame.
+    public func stopAll() {
+        clearCallouts()
+        endActivity()
+        show(.stopped("Stopped"), for: Self.stoppedFor)
     }
 
-    public func clickRipple(at p: CGPoint) { ripple = (p, Self.now) }
+    /// The user touched the mouse or keyboard while the agent acted.
+    public func takeOver() {
+        endActivity()
+        show(.control, for: Self.controlFor)
+    }
 
-    // MARK: - Frame step
+    /// The session closed: nothing it asked or started is still true.
+    func endActivity() {
+        heard = nil
+        flight = nil
+        set(state: .idle)
+        showsCursor = false
+    }
+
+    public func clearCallouts() {
+        ink = []
+        bubble = nil
+    }
+
+    func removeInk(_ ids: Set<UUID>) { ink.removeAll { ids.contains($0.id) } }
+
+    /// Callouts point at one app; another one in front makes them wrong.
+    func appActivated(_ pid: pid_t, own: pid_t = ProcessInfo.processInfo.processIdentifier) {
+        if pid != own, pid != calloutApp { clearCallouts() }
+    }
+
+    // MARK: - Time
+
+    enum Pace { case frames, ticks, rest }
+
+    /// How often `advance` is needed.
+    var pace: Pace {
+        if flight != nil { return .frames }
+        return confirm != nil || notice != nil || heard != nil || bubble != nil || !ink.isEmpty || stateReset != nil ? .ticks : .rest
+    }
 
     public func advance(pointer: CGPoint, now t: Double = BuddyModel.now) {
-        let dt = lastAdvance == 0 ? 1.0 / 60 : min(0.05, t - lastAdvance)
-        lastAdvance = t
-        var p = pose
-        p.time = t
-        // mic level: 40 ms attack, 180 ms release
-        let tau = rawLevel > micLevel ? 0.04 : 0.18
-        let lv = micLevel + (rawLevel - micLevel) * (1 - exp(-dt / tau))
-        if abs(lv - micLevel) > 0.002 { micLevel = lv }
-
         if let f = flight {
-            let pz = f.pose(at: t)
-            p.tip = pz.point
-            p.tilt = pz.tilt
-            p.scale = pz.scale
-            p.trail = f.trail(at: t).enumerated().map { TrailDot(id: $0.offset, point: $0.element.0, size: $0.element.1, alpha: $0.element.2) }
+            let p = f.pose(at: t)
+            pose = Pose(tip: p.point, tilt: p.tilt, scale: p.scale)
             if f.finished(at: t) {
                 flight = nil
-                p.trail = []
-                p.tilt = 0
-                p.scale = 1
-                clickRipple(at: f.end)
+                pose = Pose(tip: f.end)
+                if state != .working && state != .waiting { showsCursor = false }
             }
-        } else if followPointer && state != .working && state != .waiting {
-            // Critically-damped-ish spring toward pointer + rest offset.
-            let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
-            let k = 120.0, damp = 2 * sqrt(k) * 0.72
-            let ax = k * (target.x - p.tip.x) - damp * velocity.x
-            let ay = k * (target.y - p.tip.y) - damp * velocity.y
-            velocity = CGPoint(x: velocity.x + ax * dt, y: velocity.y + ay * dt)
-            p.tip = CGPoint(x: p.tip.x + velocity.x * dt, y: p.tip.y + velocity.y * dt)
-            p.trail = []
         }
-        // landing callbacks
-        if !landing.isEmpty {
-            let due = landing.filter { $0.0 <= t }
-            landing.removeAll { $0.0 <= t }
-            due.forEach { $0.1() }
-        }
-        // idle breathing 2 s after the last state change
-        if !Theme.Motion.reduce, flight == nil, t - lastStateChange > 2 {
-            p.breath = (1 - cos(2 * .pi * (t - lastStateChange - 2) / Theme.Buddy.breathPeriod)) / 2
-        } else {
-            p.breath = 0
-        }
-        // error shake: 3 cycles, 6 pt, 0.4 s
-        if let e = errorStart, t - e < 0.4, !Theme.Motion.reduce {
-            p.shake = 6 * sin((t - e) / 0.4 * 3 * 2 * .pi) * (1 - (t - e) / 0.4)
-        } else {
-            p.shake = 0
-        }
-        if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
-        if let b = bubble, b.expired(at: t) { bubble = nil }
+        if let r = stateReset, t > r { set(state: .idle) }
+        if let n = notice, t > n.until { notice = nil }
+        // Keep the request on the pill for as long as the model thinks about it.
+        if let h = heard, t > h.until, state != .thinking { heard = nil }
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
-        if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
-        if let r = ripple, t - r.time > 0.6 { ripple = nil }
-        if let b = burstStart, t - b > 0.7 { burstStart = nil }
-        pose = p
+        let fade = Sky.Motion.fade(reduced: Sky.Motion.reduced)
+        if let b = bubble, b.expired(at: t) { withAnimation(fade) { bubble = nil } }
+        if ink.contains(where: { $0.until < t }) { withAnimation(fade) { ink.removeAll { $0.until < t } } }
     }
 }
 
-/// VoiceOver announcements, throttled to one per 1.5 s (high priority skips the throttle).
-public final class Announcer {
-    public static let shared = Announcer()
-    var last: Double = 0
-    public func announce(_ text: String, high: Bool = false) {
-        let t = CACurrentMediaTime()
-        guard high || t - last > 1.5 else { return }
-        last = t
+/// VoiceOver announcements.
+enum Announcer {
+    static func announce(_ text: String, high: Bool = false) {
+        guard let app = NSApp else { return }
         let priority: NSAccessibilityPriorityLevel = high ? .high : .medium
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+        NSAccessibility.post(element: app, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: priority.rawValue])
     }
 }

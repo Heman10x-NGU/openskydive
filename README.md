@@ -1,44 +1,181 @@
 # OpenSkydive
 
-Open-source, model-agnostic voice-and-screen computer-use agent for macOS.
+**Talk to your Mac and it does the work, with the model you choose.**
 
-> Status: early development (`v0.1.0`). Full documentation, benchmarks, and demo clips will land in upcoming releases.
+OpenSkydive is an open-source computer-use agent for macOS. It turns speech into text on your Mac, handles simple requests with local rules, and sends the rest to a planner model that sees your screen. Use your ChatGPT plan, an API key, or a model that never leaves your machine.
 
-## Requirements
+<!-- Demo GIF recorded during release smoke test -->
 
-- macOS 14 or newer (Apple Silicon recommended)
-- Apple Command Line Tools (`xcode-select --install`, no Xcode required)
-- Python 3.11+ or [uv](https://docs.astral.sh/uv/)
+- Speech detection and transcription run on the Mac's Neural Engine, using Parakeet (NVIDIA's open speech model) through [FluidAudio](https://github.com/FluidInference/FluidAudio).
+- "Scroll down", "new tab", "open Safari", and clicks on a control you name exactly need no model and no screenshot.
+- Drive mode uses your real pointer. Background mode works inside one app while your pointer stays yours.
+- Ask how to do something, and it can draw a box or a label on the screen to show you.
+- A small decision model can check who you are talking to and how risky an action is. You can run one locally.
+
+> **Status:** early development (`v0.1.0`). You build it from source, and there is no notarized download yet.
 
 ## Quick start
 
+You need macOS 14 or later, the Command Line Tools (`xcode-select --install`, no Xcode), and Python 3.11+ or [uv](https://docs.astral.sh/uv/). Apple Silicon is recommended.
+
 ```bash
-make sign-cert                 # optional: create persistent local "OpenSkydive Dev" cert (keeps TCC grants across rebuilds)
-make app                       # install Python brain in .venv + build app/build/OpenSkydive.app
+git clone https://github.com/Heman10x-NGU/openskydive.git && cd openskydive
+make sign-cert                    # optional: keeps macOS permissions across rebuilds
+make app                          # Python brain + app/build/OpenSkydive.app
 open app/build/OpenSkydive.app
 ```
 
-For faster local iteration (debug Swift build):
+Then pick a model in the app, allow the permissions it asks for, and press <kbd>⌃</kbd><kbd>Space</kbd>. Press <kbd>Esc</kbd> twice to stop everything.
+
+To package a drag-to-Applications disk image, run `make dmg`. It writes `app/build/OpenSkydive.dmg`.
+
+To look around without a key or the app:
 
 ```bash
-make app-debug
+make demo      # scripted dry run in the terminal
+make doctor    # checks permissions, keys, and models, and says how to fix them
 ```
 
-Package a drag-to-Applications `.dmg`:
+## How a request runs
+
+| Tier | Handles | Uses |
+|---|---|---|
+| 0 | Shortcuts, opening apps, tiling windows, dictation, and clicks on an exact, unique name | Local rules |
+| 1 | Clicks where the name is close but not exact | A decision model that picks from the app's list of controls |
+| 2 | Everything else | A planner model with a screenshot |
+
+Every command from every tier goes through the same safety gate.
+
+## Latency
+
+| Part of the path | Median | n |
+|---|---:|---:|
+| Brain receives "scroll down" and returns the command | 0.242 ms | 20 |
+| Brain receives "click Search" with 120 prefetched controls and returns the command | 0.371 ms | 20 |
+| ChatGPT Plus turn with one screenshot, `gpt-6.3-astra` | 3,852 ms | 1 |
+
+Measured on an Apple M4 with 16 GB of memory and macOS 27.2.1. The first two rows time the local WebSocket round trip, safety gate included. The third is a single test turn. None of them includes speech recognition or the click itself, and end-to-end times are pending. [Methods, raw samples, and commands →](docs/latency.md)
+
+## How it compares
+
+| | OpenAI Skydive | Freefall | Opensky | OpenSkydive |
+|---|---|---|---|---|
+| Source | Closed | MIT | MIT | [Open](LICENSE) |
+| Runs on | macOS | macOS 14+ | macOS, Windows, Linux | macOS 14+ |
+| Install | ChatGPT desktop app | Build from source | Signed Mac and Windows installers, Linux builds | Build from source |
+| Models | OpenAI | OpenAI, Anthropic, Gemini, OpenRouter, local | OpenAI, Gemini, OpenRouter, Vercel AI Gateway, local | OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, local |
+| ChatGPT plan instead of an API key | Pro or Business Premium | Yes, through your Codex CLI sign-in | Yes, through your Codex CLI sign-in | Yes, through Codex with a separate sign-in |
+| Speech | Streamed to OpenAI | Sent to a speech API or a live model | Sent to the model, or local Whisper | Transcribed on your Mac, or streamed in a live session |
+| Live screen video | Yes | Yes, in preview | Yes, with Gemini Live or MiniCPM | Yes, with Gemini Live |
+| Draws on the screen to guide you | Text, drawings, and annotations | Labels, circles, arrows, and highlights | Labels | Boxes and labels |
+| Acts without moving your pointer | Not documented | Yes, Background mode | Not documented | Yes, Background mode |
+| Decision model on your Mac | Not documented | JSON answers from any supported model, local ones included | Not documented | [Models built for decisions](docs/decision-models.md), or JSON answers from any supported model |
+
+Checked on December 15, 2026, against the [Skydive announcement](https://openai.com/index/meet-skydive/) and [help page](https://learn.chatgpt.com/docs/features/skydive), and the [Freefall](https://github.com/walidboulanouar/freefall) and [Opensky](https://github.com/saadkamal/opensky) READMEs. "Not documented" means those pages don't mention it. All of these projects move fast, so [open an issue](https://github.com/Heman10x-NGU/openskydive/issues) if a row is out of date.
+
+## Models and subscriptions
+
+| What you have | Setting | What you need |
+|---|---|---|
+| ChatGPT Plus, $20 a month | `codex:` | [Codex CLI](https://developers.openai.com/codex/cli/), then sign in to ChatGPT from the app. Shows your remaining quota |
+| DeepSeek Flash | `deepseek:` | `DEEPSEEK_API_KEY` |
+| Google Gemini | `gemini:<model>` | `GEMINI_API_KEY` |
+| Gemini Live: continuous voice and screen | `gemini-live:gemini-4-live` | `GEMINI_API_KEY` |
+| OpenRouter | `openrouter:<model>` | `OPENROUTER_API_KEY` |
+| OpenAI API | `openai:<model>` | `OPENAI_API_KEY` |
+| Anthropic API | `anthropic:<model>` | `ANTHROPIC_API_KEY` |
+| Nothing, 100% local | `ollama:qwen3-vl:2b` | [Ollama](https://ollama.com/) and `ollama pull qwen3-vl:2b` |
+| Claude Pro or Max | `claude mcp add openskydive -- openskydive mcp` | [Claude Code](https://claude.com/claude-code) |
+
+The planner must accept images. LM Studio, vLLM, and any OpenAI-compatible server also work, with `lmstudio:`, `vllm:`, and `openai-compatible:`. To try a setting from the terminal without sending any input:
 
 ```bash
-make dmg                       # writes app/build/OpenSkydive.dmg
+.venv/bin/openskydive run --provider ollama:qwen3-vl:2b --decider local --text "open Safari"
 ```
 
-CLI-only commands:
+### Claude Pro and Max
+
+With a Claude plan, Claude Code is the planner and OpenSkydive is a tool it calls over MCP (the Model Context Protocol, a standard way to give an agent tools). You stay signed in to Claude Code, and OpenSkydive never sees your Claude login.
+
+`make app` installs the `openskydive` command inside this folder, so give Claude Code the full path:
 
 ```bash
-make demo                      # scripted dry run, no API key needed
-make doctor                    # check permissions, keys, and models
-make brain                     # run the brain server on ws://127.0.0.1:8765
-make test                      # run Python + Swift test suites
+claude mcp add openskydive -- "$PWD/.venv/bin/openskydive" mcp
 ```
+
+On its own, the MCP server only plans: it stays in dry run and sends no input. When OpenSkydive.app is running, `openskydive mcp` automatically finds the app's active local control socket (`~/.freefall/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. If you run a brain manually on a fixed port, pass `-e FREEFALL_PORT=<port>`.
+
+## Local decision models
+
+A decision model answers small questions with a probability, such as "is this click risky?" The default is OpenAI's `gpt-6-luna`. Without an `OPENAI_API_KEY`, OpenSkydive uses built-in rules.
+
+| Model | Size | Runs on | Sees screenshots |
+|---|---|---|---|
+| [opendecider-nano](https://huggingface.co/manjunathshiva/opendecider-nano) | 395M | Any Mac | No |
+| [opendecider-small](https://huggingface.co/manjunathshiva/opendecider-small) ([MLX 4-bit](https://huggingface.co/manjunathshiva/opendecider-small-mlx-4bit), [GGUF](https://huggingface.co/manjunathshiva/opendecider-small-GGUF)) | 4B | Apple Silicon, or Ollama | No |
+| [Cloudflare/clef](https://huggingface.co/Cloudflare/clef) | 27B | A data center GPU | Yes |
+| [Your own Jev-training checkpoint](docs/decision-models.md#your-own-checkpoint-jev-training) | Yours | Your server | No |
+
+Start with nano:
+
+```bash
+python3 -m venv ~/.opendecider && ~/.opendecider/bin/pip install "opendecider[serve]"
+~/.opendecider/bin/opendecider serve --model manjunathshiva/opendecider-nano --host 127.0.0.1
+```
+
+Then add one line to `~/.config/freefall/config.toml`:
+
+```toml
+decider = "systemone:http://127.0.0.1:8000"
+```
+
+[Setup for every model, and how to serve your own →](docs/decision-models.md)
+
+## Safety and privacy
+
+**Before it acts**
+
+- When a click comes from tier 0, tier 1, or a vision planner over a cached accessibility snapshot, the safety gate knows the control's name and role. A click on "Delete", "Send", "Buy", or "Submit" asks you first.
+- If a planner clicks an app with no accessibility snapshot available, the decision model judges its risk instead. A vision-capable decider sees the screenshot; built-in rules and text-only models see only the task and command, so watch planner tasks and use dry run when unsure.
+- The gate always asks before <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>Q</kbd>, a paste, a drag, typing a line break, typing into a terminal, and Return outside a search field. It refuses text such as `sudo` and `rm -rf`.
+- A decision model can only make a verdict stricter. It can't approve something a rule stopped.
+- <kbd>Esc</kbd> twice within one second stops everything and releases held keys. In Drive mode, moving the mouse or typing also stops the current action.
+
+**What leaves your Mac**
+
+- With on-device voice, audio stays on your Mac and silence costs nothing. A live session is different: it streams your voice and screen to the provider for as long as it is on.
+- Screenshots go to the planner you pick. A cloud decision model receives them too, and the default one is OpenAI's when `OPENAI_API_KEY` is set. With a local planner and a local decider, nothing is sent.
+- Password fields are left out of the list of controls.
+- There is no telemetry.
+
+**How it is isolated**
+
+- By default, the app starts its own brain on `127.0.0.1` with a random free port and a new 32-byte bearer token at every launch. The brain closes any WebSocket connection without that token. MCP uses a separate local socket that only your macOS user can open.
+- ChatGPT sign-in lives in `~/.openskydive/codex-home`. Your own `~/.codex` is never read, and Codex starts with its shell, plugins, hooks, and memories off. If it tries to call a tool, OpenSkydive stops the turn.
+- API keys you enter in the app are stored in your login Keychain.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Development
+
+```bash
+make app-debug     # faster debug build
+make brain         # run the brain by hand on ws://127.0.0.1:8765
+make test          # Python and Swift tests
+.venv/bin/python scripts/bench.py --offline --runs 20
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions need offline tests and no vendor SDKs.
+
+## Credits
+
+OpenSkydive is built on two open-source projects. Thank you to their authors:
+
+- [Freefall](https://github.com/walidboulanouar/freefall) by [walidboulanouar](https://github.com/walidboulanouar): the Python brain and the macOS client started here.
+- [Opensky](https://github.com/saadkamal/opensky) by [saadkamal](https://github.com/saadkamal): the Codex app-server flow, the shortcut grammar, and the approach to benchmarks.
+
+Their notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). OpenSkydive is an independent project and is not affiliated with OpenAI.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

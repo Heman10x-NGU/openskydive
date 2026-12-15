@@ -61,6 +61,44 @@ class WireGate(SafetyGate):
 
         self.held = session.held
 
+    def _enrich_from_ax(self, cmd):
+        """Attach cached AX label/role/app to unlabeled vision clicks before safety checks."""
+        if cmd.verb not in {"click", "double"} or cmd.target_label:
+            return
+        x, y = cmd.args.get("x"), cmd.args.get("y")
+        if x is None or y is None:
+            return
+        elements = getattr(self.s, "last_ax_elements", None) or []
+        best = None
+        best_area = None
+        for el in elements:
+            try:
+                ex, ey, ew, eh = float(el["x"]), float(el["y"]), float(el["w"]), float(el["h"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if ew <= 0 or eh <= 0:
+                continue
+            if ex <= x <= ex + ew and ey <= y <= ey + eh:
+                label = next(
+                    (str(el[k]).strip() for k in ("title", "label", "placeholder")
+                     if isinstance(el.get(k), str) and el[k].strip()),
+                    "",
+                )
+                if not label:
+                    continue
+                area = ew * eh
+                if best is None or area < best_area:
+                    best = (label, str(el.get("role") or ""))
+                    best_area = area
+        if best is not None:
+            cmd.target_label, cmd.role = best
+            if not cmd.app:
+                cmd.app = getattr(self.s, "last_ax_app", "") or ""
+
+    async def assess(self, cmd, frame=None, context=""):
+        self._enrich_from_ax(cmd)
+        return await super().assess(cmd, frame, context)
+
     async def ask(self, cmd, verdict):
         s = self.s
         key = uuid.uuid4().hex

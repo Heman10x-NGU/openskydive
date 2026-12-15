@@ -1,0 +1,124 @@
+import Foundation
+import Testing
+@testable import FreefallClient
+@testable import FreefallCore
+
+/// What the session tells the UI and the brain, the ChatGPT allowance, and the list of brains.
+@MainActor @Suite struct ClientUITests {
+    // MARK: Takeover
+
+    @Test func onlyInputOutsideOurControlsIsATakeover() {
+        func takeover(_ k: ObservedInput.Kind, typing: Bool = false, over: Bool = false) -> Bool {
+            ClientSession.isTakeover(k, typingInOwnWindow: typing, overOwnControls: over)
+        }
+        #expect(takeover(.keyDown) && takeover(.mouseDown) && takeover(.mouseMove) && takeover(.scroll))
+        #expect(!takeover(.keyDown, typing: true) && !takeover(.flagsChanged, typing: true))  // a correction in the popover
+        #expect(!takeover(.mouseDown, over: true) && !takeover(.mouseMove, over: true))  // reaching for Stop
+        #expect(takeover(.mouseDown, typing: true) && takeover(.keyDown, over: true))
+    }
+
+    @Test func stopAndTakeoverReachTheOverlay() {
+        let s = ClientSession(config: SessionConfig(), overlay: OverlayController())
+        var stops = 0
+        s.events.stopped = { stops += 1 }
+        s.userInput(.interrupt)
+        #expect(s.overlay?.model.pill == .control && stops == 0 && !s.stopped)
+        s.userInput(.killAll)
+        #expect(s.overlay?.model.pill == .stopped("Stopped") && stops == 1 && s.stopped)
+    }
+
+    @Test func customInstructionsTravelWithTheClientState() {
+        let s = ClientSession(config: SessionConfig())
+        let state = ClientState(held: [], frontmostApp: "Notes", pointerX: 1, pointerY: 2)
+        #expect(s.statePayload(state)["custom_instructions"] == nil && s.statePayload(state)["drive_consent"] == false)
+        s.lastState = state
+        s.customInstructions = "Answer in German"
+        #expect(s.lastState == nil)  // so the next tick sends it even when nothing moved
+        #expect(s.statePayload(state)["custom_instructions"] == "Answer in German")
+        #expect(s.statePayload(state)["frontmost_app"] == "Notes")
+    }
+
+    // MARK: Callouts from the brain
+
+    @Test func aBoxFromTheBrainLooksLikeOneFromACommand() {
+        let sent = InkDraw(shape: "rect", params: ["x": 10, "y": 20, "w": 30, "h": 40], color: "#4285ff", ttlMs: 2500, text: "Here")
+        let box = ClientSession.taught(sent, kind: "box")
+        #expect(box.shape == "box" && box.ttl_ms == 7000 && box.color == nil && box.text == "Here" && box.params == sent.params)
+        #expect(ClientSession.taught(InkDraw(shape: "label", params: [:], ttlMs: 1), kind: nil).ttl_ms == 7000)
+        let circle = InkDraw(shape: "circle", params: [:], ttlMs: 900)
+        #expect(ClientSession.taught(circle, kind: nil) == circle)
+    }
+
+    @Test func inkLandsOnTheScreenAndClearRemovesIt() {
+        let s = ClientSession(config: SessionConfig(), overlay: OverlayController())
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 200, heightPt: 200, scale: 2))
+        s.ink(InkDraw(shape: "box", params: ["x": 10, "y": 10, "w": 20, "h": 10], ttlMs: 7000), mapping: m)
+        s.ink(InkDraw(shape: "label", params: ["x": 10, "y": 10, "text": "Hi"], ttlMs: 7000), mapping: m)
+        let ink = s.overlay!.model.ink
+        #expect(ink.count == 2 && abs(ink[0].rect.width - 40) < 1 && abs(ink[0].rect.height - 20) < 1)
+        #expect(ink[1].rect.size == .zero && ink[1].text == "Hi")  // a label points at one point
+        s.ink(InkDraw(shape: "clear", params: [:]), mapping: m)
+        #expect(s.overlay!.model.ink.isEmpty)
+    }
+
+    // MARK: ChatGPT
+
+    private func status(_ json: String) throws -> ChatGPTAccount {
+        ChatGPTAccount(status: try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+    }
+
+    @Test func theTightestWindowIsShown() throws {
+        let a = try status("""
+        {"installed": true, "signed_in": true, "plan": "plus", "models": ["m1", "m2"], "error": null,
+         "rate_limits": {"primary": {"usedPercent": 36, "windowDurationMins": 300, "resetsAt": 1000},
+                         "secondary": {"usedPercent": 81, "windowDurationMins": 10080, "resetsAt": 2000}, "ordinaryUsageAllowed": true}}
+        """)
+        #expect(a.installed && a.signedIn && a.name == "ChatGPT Plus" && a.models == ["m1", "m2"])
+        #expect(a.quota?.percent == "19%" || a.quota?.percent == "18%")
+        #expect(a.quota?.resets == Date(timeIntervalSince1970: 2000) && a.quota?.level == .low)
+    }
+
+    @Test func withoutDataThereIsNoQuota() throws {
+        #expect(try status(#"{"installed": true, "signed_in": true, "rate_limits": null}"#).quota == nil)
+        #expect(try status(#"{"installed": true, "signed_in": true, "rate_limits": {"primary": {}, "secondary": null}}"#).quota == nil)
+        let none = try status("{}")
+        #expect(!none.installed && !none.signedIn && none.name == "ChatGPT" && none.models.isEmpty)
+    }
+
+    @Test func quotaTicksAndLevels() {
+        func quota(_ left: Double) -> ChatGPTAccount.Quota { .init(left: left, resets: nil) }
+        #expect(quota(1).filled == 20 && quota(0.64).filled == 12 && quota(0.01).filled == 1 && quota(0).filled == 0 && quota(-3).filled == 0)
+        #expect(quota(0.2).level == .plenty && quota(0.19).level == .low && quota(0.05).level == .low && quota(0.049).level == .critical)
+    }
+
+    @Test func theResetTimeIsLeftOutOnceItPassed() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func text(_ seconds: Double) -> String? { ChatGPTAccount.Quota(left: 0.5, resets: now.addingTimeInterval(seconds)).resetText(now: now) }
+        #expect(text(-1) == nil)
+        #expect(text(60 * 60 * 48)?.contains(",") == true)  // another day names the day
+        #expect(text(1)?.hasPrefix("Resets ") == true)
+    }
+
+    // MARK: Brains
+
+    @Test func brainsHaveWorkingSpecs() {
+        #expect(BrainCatalog.choice(id: nil) == BrainCatalog.chatGPT && BrainCatalog.choice(id: "gone") == BrainCatalog.chatGPT)
+        #expect(BrainCatalog.chatGPT.spec(model: "") == "codex:gpt-6.3-astra")
+        #expect(BrainCatalog.choice(id: "deepseek").spec(model: " ") == "deepseek:deepseek-flash")
+        #expect(BrainCatalog.choice(id: "ollama").spec(model: "gemma:4b") == "ollama:gemma:4b")
+        #expect(Set(BrainCatalog.all.map(\.id)).count == 8)
+        #expect(BrainCatalog.keyAccounts.contains("TYPESAFE_API_KEY") && BrainCatalog.keyAccounts.contains("DEEPSEEK_API_KEY"))
+        #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.choice(id: "fake")) == .dryRun)
+        #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.chatGPT) == .drive)
+        #expect(BrainCatalog.ollamaModels(Data(#"{"models":[{"name":"a:1"},{"name":"b"}]}"#.utf8)) == ["a:1", "b"])
+        #expect(BrainCatalog.ollamaModels(Data("<html>".utf8)).isEmpty)
+    }
+
+    @Test func decisionModelsHaveTheDocumentedSpecs() {
+        #expect(DecisionModel.allCases.map { $0.spec(server: "http://127.0.0.1:8000") }
+            == ["local", "systemone:http://127.0.0.1:8000", "openai:gpt-6-luna", "typesafe:jev-latest"])
+        #expect(DecisionModel.server.spec(server: "nonsense") == "systemone:http://127.0.0.1:8000")
+        #expect(DecisionModel.serverURL(" https://decide.example/ ") == "https://decide.example/")
+        #expect(DecisionModel.serverURL("file:///etc/passwd") == nil && DecisionModel.serverURL("http://") == nil)
+    }
+}

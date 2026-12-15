@@ -66,6 +66,8 @@ class Session:
         self.frame_guard = None  # optional per-frame privacy check (privacy.FrameGuard)
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
+        self.last_ax_elements = []  # cached AX elements (frame px) for planner click labeling
+        self.last_ax_app = ""
         self.guard_refresh = None
         self.guard_stopped = False
         self.telemetry = None  # also set by the bench for planner runs
@@ -386,7 +388,12 @@ class Session:
             ),
         )
         if self.state:
-            b.hints.append("Client state (untrusted): " + json.dumps(self.state)[:1024])
+            custom = self.state.get("custom_instructions")
+            rest = {k: v for k, v in self.state.items() if k != "custom_instructions"}
+            if rest:
+                b.hints.append("Client state (untrusted): " + json.dumps(rest)[:1024])
+            if isinstance(custom, str) and custom.strip():
+                b.hints.append("User custom instructions: " + custom.strip()[:1000])
         for inst in self.fastpath.preference_instructions():
             b.hints.append(inst)
         return b
@@ -517,12 +524,6 @@ class Session:
                 self.cmd_id = f"c_{self.serial:012d}"
                 await self.emit("computer.safety.started", cmd_id=self.cmd_id)
                 verdict = await gate.check(cmd, frame=frame)
-                await self.emit(
-                    "computer.safety.finished",
-                    cmd_id=self.cmd_id,
-                    verdict=verdict.action,
-                    reason=verdict.reason,
-                )
                 if gen != self.generation:
                     break
                 if verdict.action == "deny":
@@ -630,6 +631,11 @@ class Session:
             return
 
         self.bound_pid = app_pid if isinstance(app_pid, int) else None
+        if isinstance(ax_snapshot, dict):
+            elems = [e for e in ax_snapshot.get("elements", []) if isinstance(e, dict)]
+            if elems:
+                self.last_ax_elements = elems
+                self.last_ax_app = str(ax_snapshot.get("app") or app_name or "")
         decider = get_decider(self.cfg.decider, self.cfg)
 
         # 1. Apply live session preference rules (unless this utterance defines one)
@@ -806,6 +812,8 @@ class Session:
         wins = reply.get("windows")
         self.ax_windows = [r for r in wins if isinstance(r, list)] if isinstance(wins, list) else []
         self.ax_frame = reply.get("frame")
+        self.last_ax_elements = [e for e in reply.get("elements", []) if isinstance(e, dict)]
+        self.last_ax_app = str(reply.get("app") or "")
         if self.frame_guard is not None:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
         return reply

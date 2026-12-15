@@ -174,7 +174,17 @@ class LiveAgent:
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(LIVE_PROMPT, TOOLS)
+        prompt = LIVE_PROMPT
+        state = getattr(self.s, "state", None) or {}
+        custom = state.get("custom_instructions")
+        if isinstance(custom, str) and custom.strip():
+            prompt += "\n\nUser custom instructions:\n" + custom.strip()[:1000]
+        fastpath = getattr(self.s, "fastpath", None)
+        if fastpath is not None:
+            prefs = fastpath.preference_instructions()
+            if prefs:
+                prompt += "\n\n" + "\n".join(prefs)
+        await self.backend.connect(prompt, TOOLS)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),

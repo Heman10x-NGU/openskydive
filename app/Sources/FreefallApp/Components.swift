@@ -1,188 +1,230 @@
+import AppKit
 import FreefallClient
-import FreefallCore
 import SwiftUI
 
-typealias P = Theme.Palette
-typealias T = Theme.Typography
+/// The Line as the pill shows it now.
+struct StateLine: View {
+    @ObservedObject var model: BuddyModel
+    var body: some View { SkyLine(model.pill.line(), color: model.pill.lineColor, levels: { [model] in model.levels }) }
+}
 
-/// The Drop as a brand mark.
-struct DropMark: View {
-    var size: CGFloat = 16
+/// Twenty ticks on the Line, filled up to what is left of the allowance.
+struct QuotaGauge: View {
+    /// Nil draws empty ticks.
+    let quota: ChatGPTAccount.Quota?
+
     var body: some View {
-        DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        Canvas { context, size in
+            let ticks = ChatGPTAccount.Quota.ticks, filled = quota?.filled ?? 0
+            let middle = size.height / 2
+            func line(_ from: CGPoint, _ to: CGPoint, _ color: Color) {
+                context.stroke(Path { $0.move(to: from); $0.addLine(to: to) }, with: .color(color), lineWidth: Sky.lineWidth)
+            }
+            let step = (size.width - Sky.lineWidth) / CGFloat(ticks - 1)
+            func x(_ i: Int) -> CGFloat { CGFloat(i) * step + Sky.lineWidth / 2 }
+            line(CGPoint(x: 0, y: middle), CGPoint(x: size.width, y: middle), Sky.ink2.opacity(0.35))
+            if filled > 0 { line(CGPoint(x: 0, y: middle), CGPoint(x: x(filled - 1), y: middle), color) }
+            for i in 0..<ticks {
+                let reach: CGFloat = i.isMultiple(of: 5) || i == ticks - 1 ? 5 : 3
+                line(CGPoint(x: x(i), y: middle - reach), CGPoint(x: x(i), y: middle + reach), i < filled ? color : Sky.ink2.opacity(0.5))
+            }
+        }
+        .frame(height: 12)
+        .accessibilityElement()
+        .accessibilityLabel(quota.map { "\($0.percent) of your allowance left" } ?? "Quota unavailable")
+    }
+
+    private var color: Color {
+        switch quota?.level {
+        case .critical: return Sky.stop
+        case .low: return Sky.decide
+        default: return Sky.live
+        }
     }
 }
 
-struct Keycap: View {
-    let text: String
-    var lit = false
+/// The ChatGPT allowance with its reset time, or "Quota unavailable".
+struct QuotaView: View {
+    let account: ChatGPTAccount?
+    var name = true
+
     var body: some View {
-        Text(text)
-            .font(T.mono)
-            .foregroundStyle(P.ink2)
-            .padding(.horizontal, 6)
-            .frame(height: 20)
-            .background(RoundedRectangle(cornerRadius: 5).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(lit ? P.canopy : P.hairlineStrong, lineWidth: lit ? 1.5 : 0.5))
+        let quota = account?.quota
+        VStack(alignment: .leading, spacing: Sky.Space.xs) {
+            HStack(spacing: Sky.Space.m) {
+                if name { Text(account?.name ?? BrainCatalog.chatGPT.name).font(Sky.strong).foregroundStyle(Sky.ink).fixedSize() }
+                QuotaGauge(quota: quota)
+                if let quota { Text(quota.percent).font(Sky.data).foregroundStyle(Sky.ink) }
+            }
+            if quota == nil {
+                Text("Quota unavailable").font(Sky.small).foregroundStyle(Sky.ink2)
+            } else if let reset = quota?.resetText() {
+                Text(reset).font(Sky.data).foregroundStyle(Sky.ink2)
+            }
+        }
     }
 }
 
-/// Dry-run | Background | Drive, styled like the mock (white selected segment on a sunken track).
-struct ModeSegments: View {
-    @Binding var mode: InputMode
-    var driveAllowed: Bool
+/// A key for the Keychain. A saved key is never shown again.
+struct KeyField: View {
+    @ObservedObject var state: AppState
+    let account: String
+    let hint: String
+    @State private var value = ""
+    @State private var failed = false
+
+    private var key: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(InputMode.allCases, id: \.self) { m in
-                let disabled = m == .drive && !driveAllowed
-                Button { if !disabled { mode = m } } label: {
-                    Text(m.title)
-                        .font(.system(size: 12, weight: mode == m ? .semibold : .regular))
-                        .foregroundStyle(disabled ? P.ink3 : P.ink)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 24)
-                        .background {
-                            if mode == m {
-                                RoundedRectangle(cornerRadius: Theme.Radius.segment).fill(P.surface)
-                                    .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
-                            }
-                        }
-                        .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: Sky.Space.xs) {
+            HStack(spacing: Sky.Space.s) {
+                if state.savedKeys.contains(account) {
+                    Label("Saved in Keychain", systemImage: "checkmark").font(Sky.body).foregroundStyle(Sky.live)
+                    Spacer(minLength: 0)
+                    Button("Remove", role: .destructive) { state.removeKey(account: account) }
+                } else {
+                    SecureField("API key", text: $value, prompt: Text("API key")).labelsHidden().textFieldStyle(.roundedBorder).onSubmit(save)
+                    Button("Save", action: save).disabled(key.isEmpty)
                 }
-                .buttonStyle(.plain)
-                .help(disabled ? "Turn on Allow Drive mode in Settings first" : m.note)
-                .accessibilityLabel(m.title)
-                .accessibilityAddTraits(mode == m ? .isSelected : [])
             }
+            Text(failed ? "macOS did not save the key. Unlock your login keychain and try again." : hint)
+                .font(Sky.small).foregroundStyle(failed ? Sky.stop : Sky.ink2)
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 9).fill(P.surfaceSunken))
-        .animation(Theme.Motion.snappy, value: mode)
+        .onChange(of: account) { _, _ in
+            value = ""
+            failed = false
+        }
+    }
+
+    private func save() {
+        guard !key.isEmpty else { return }
+        failed = !state.save(key: key, account: account)
+        if !failed { value = "" }
     }
 }
 
-extension InputMode {
-    var title: String {
-        switch self {
-        case .dryRun: return "Dry-run"
-        case .background: return "Background"
-        case .drive: return "Drive"
-        }
-    }
-    var note: String {
-        switch self {
-        case .dryRun: return "Shows what it would do. Nothing is clicked."
-        case .background: return "Works inside the target app. Your pointer stays put."
-        case .drive: return "Uses your real mouse and keyboard. Move to take over."
-        }
-    }
-}
-
-/// 16 pt status glyph for a step or task.
-struct StepGlyph: View {
-    let status: Step.Status
-    var time: Double = 0
-    var body: some View {
-        ZStack {
-            switch status {
-            case .done:
-                Circle().fill(P.canopySoft)
-                Image(systemName: "checkmark").font(.system(size: 7.5, weight: .bold)).foregroundStyle(P.canopy)
-            case .active:
-                Circle().fill(P.canopySoft)
-                Circle().fill(P.canopy).frame(width: 6, height: 6)
-                    .opacity(Theme.Motion.reduce ? 1 : 0.5 + 0.5 * cos(time * 4))
-            case .waiting:
-                Circle().stroke(P.hold, lineWidth: 2).padding(2)
-            case .todo:
-                Circle().stroke(P.ink3, lineWidth: 1).padding(1.5)
-            case .failed:
-                Circle().fill(P.cutaway.opacity(0.14))
-                Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(P.cutaway)
-            }
-        }
-        .frame(width: 16, height: 16)
-        .accessibilityHidden(true)
-    }
-}
-
-struct SectionHeader: View {
+/// Copies `text`, and says so for a moment.
+struct CopyButton: View {
     let text: String
-    var trailing: AnyView? = nil
+    var title = "Copy"
+    @State private var copied = false
+
     var body: some View {
-        HStack {
-            Text(text).font(T.caption).foregroundStyle(P.ink3)
-            Spacer()
-            trailing
+        Button(copied ? "Copied" : title) {
+            NSPasteboard.general.clearContents()
+            copied = NSPasteboard.general.setString(text, forType: .string)
+        }
+        .task(id: copied) {
+            guard copied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            copied = false
         }
     }
 }
 
-struct PrimaryButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.button)
-                .fill(LinearGradient(colors: [P.canopyHi, configuration.isPressed ? P.canopyDeep : P.canopy], startPoint: .top, endPoint: .bottom)))
-            .shadow(color: P.canopy.opacity(0.35), radius: 4, y: 2)
+/// A command to run in Terminal, with a copy button.
+struct CommandRow: View {
+    let command: String
+    var body: some View {
+        HStack(spacing: Sky.Space.s) {
+            Text(command).font(Sky.small.monospaced()).foregroundStyle(Sky.ink).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            CopyButton(text: command)
+        }
     }
 }
 
-struct SecondaryButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(P.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.button).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.button).stroke(P.hairlineStrong, lineWidth: 0.5))
-            .opacity(configuration.isPressed ? 0.7 : 1)
+/// The voice model's download, or why it stopped. Empty once it is ready.
+struct VoiceModelView: View {
+    @ObservedObject var voice: ParakeetVoiceEngine
+
+    var body: some View {
+        switch voice.modelState {
+        case .idle, .ready: EmptyView()
+        case .downloading(let p):
+            HStack(spacing: Sky.Space.m) {
+                Text("Voice model").font(Sky.small).foregroundStyle(Sky.ink2)
+                SkyLine(.progress(p), color: Sky.live).frame(height: Sky.Space.m)
+                Text(AppState.downloadText(p) ?? "Preparing").font(Sky.data).foregroundStyle(Sky.ink2)
+            }
+            .accessibilityElement(children: .combine)
+        case .failed(let why):
+            HStack(spacing: Sky.Space.m) {
+                Text("Voice model: \(why)").font(Sky.small).foregroundStyle(Sky.stop).lineLimit(1).help(why)
+                Spacer(minLength: 0)
+                Button("Retry") { voice.prepareModels() }
+            }
+        }
     }
 }
 
-struct LinkButton: ButtonStyle {
-    var color: Color = P.ink2
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(T.callout).foregroundStyle(color).opacity(configuration.isPressed ? 0.6 : 1)
-    }
-}
+/// The ChatGPT account: install, sign in, or what is left of the plan.
+struct ChatGPTSetup: View {
+    @ObservedObject var state: AppState
+    static let install = "npm i -g @openai/codex"
 
-/// Switch tinted Canopy in every window state (the system switch greys out
-/// in inactive windows, which reads as "off").
-struct CanopySwitch: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack {
-            configuration.label
-            Spacer()
-            Button { configuration.isOn.toggle() } label: {
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule().fill(configuration.isOn ? P.canopy : P.ink.opacity(0.12)).frame(width: 32, height: 19)
-                    Circle().fill(.white).shadow(color: .black.opacity(0.2), radius: 1, y: 0.5).frame(width: 17, height: 17).padding(1)
+    var body: some View {
+        VStack(alignment: .leading, spacing: Sky.Space.s) {
+            if let account = state.account {
+                if !account.installed {
+                    Text("ChatGPT sign-in uses OpenAI's Codex tool. Run this in Terminal, then check again.")
+                        .font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
+                    CommandRow(command: Self.install)
+                    Button("Check again") { state.refreshAccount() }
+                } else if account.signedIn {
+                    QuotaView(account: account)
+                } else {
+                    HStack(spacing: Sky.Space.s) {
+                        Button(state.signingIn ? "Waiting for your browser" : "Sign in with ChatGPT") { state.signIn() }
+                            .disabled(state.signingIn)
+                        if state.signingIn { Button("Open again") { state.signIn() } }
+                    }
                 }
-                .animation(Theme.Motion.snappy, value: configuration.isOn)
+                if let problem = state.signInError ?? (account.installed ? account.error : nil) {
+                    Text(problem).font(Sky.small).foregroundStyle(Sky.stop).fixedSize(horizontal: false, vertical: true)
+                }
+            } else if case .unreachable(let why) = state.status {
+                Text(why).font(Sky.small).foregroundStyle(Sky.stop).fixedSize(horizontal: false, vertical: true)
+                Button("Try again") { state.connect() }
+            } else {
+                Text(state.status == .connected ? "Checking your ChatGPT sign-in" : "Starting the brain").font(Sky.small).foregroundStyle(Sky.ink2)
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(configuration.isOn ? "on" : "off")
         }
     }
 }
 
-struct FormHeader: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(T.caption).foregroundStyle(P.ink3) }
-}
+/// Key, Ollama model or note for a brain that is not ChatGPT.
+struct BrainSetup: View {
+    @ObservedObject var state: AppState
+    let brain: BrainChoice
 
-func formatDuration(_ s: Double) -> String {
-    if s < 10 { return String(format: "%.1f s", s) }
-    if s < 60 { return String(format: "%.0f s", s) }
-    if s < 3600 { return String(format: "%.0f min", s / 60) }
-    return String(format: "%.0f h", s / 3600)
+    var body: some View {
+        Group {
+            if let account = brain.keyAccount {
+                KeyField(state: state, account: account, hint: brain.hint)
+            } else if brain.id == "ollama" {
+                ollama
+            } else {
+                Text("Plans with a fixed script. It clicks nothing.").font(Sky.small).foregroundStyle(Sky.ink2)
+            }
+        }
+        .onAppear { if brain.id == "ollama" { state.detectOllama() } }
+        .onChange(of: brain) { _, new in if new.id == "ollama" { state.detectOllama() } }
+    }
+
+    @ViewBuilder private var ollama: some View {
+        if let models = state.ollamaModels, !models.isEmpty {
+            Picker("Model", selection: Binding(get: { state.model(for: brain) }, set: { state.pick(model: $0, for: brain) })) {
+                ForEach(models, id: \.self) { Text($0).tag($0) }
+            }
+            .accessibilityHint("Choose a model that reads images")
+        } else {
+            HStack(spacing: Sky.Space.s) {
+                Text(state.ollamaModels == nil ? "Ollama is not running. Open it, then check again."
+                     : "Ollama has no models yet. Run: ollama pull \(brain.defaultModel)")
+                    .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Check again") { state.detectOllama() }
+            }
+        }
+    }
 }

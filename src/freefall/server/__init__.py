@@ -23,6 +23,10 @@ def socket_path(port):
     return directory / f"control-{port}.sock"
 
 
+def active_socket_path():
+    return socket_path(0).parent / "control-active.sock"
+
+
 class Hub:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -111,6 +115,19 @@ async def serve(host, port, cfg):
     hub = Hub(cfg)
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None]) as server:
         actual_port = server.sockets[0].getsockname()[1] if server.sockets else port
-        print(f"OPENSKYDIVE_READY port={actual_port}", flush=True)
-        async with await asyncio.start_unix_server(hub.control, socket_path(actual_port)):
-            await asyncio.Future()
+        sock = socket_path(actual_port)
+        active = sock.parent / "control-active.sock"
+        tmp_link = sock.parent / f".control-active-{os.getpid()}.sock"
+        async with await asyncio.start_unix_server(hub.control, sock):
+            try:
+                tmp_link.unlink(missing_ok=True)
+                os.symlink(sock.name, tmp_link)
+                os.replace(tmp_link, active)
+                print(f"OPENSKYDIVE_READY port={actual_port}", flush=True)
+                await asyncio.Future()
+            finally:
+                try:
+                    if active.is_symlink() and os.readlink(active) == sock.name:
+                        active.unlink(missing_ok=True)
+                except OSError:
+                    pass
