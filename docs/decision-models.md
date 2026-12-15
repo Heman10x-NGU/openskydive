@@ -21,13 +21,15 @@ Text-only models read the command and the task, never the screen. OpenSkydive th
 
 ## Use a model
 
-Pass the setting for one run:
+In **OpenSkydive.app**, open **Settings** and paste the URL (such as `http://127.0.0.1:8000`) under **Decision model**.
+
+For terminal runs, pass the setting for one command:
 
 ```bash
 openskydive run --decider systemone:http://127.0.0.1:8000 --text "open Safari"
 ```
 
-To make it the default, add this line to `~/.config/freefall/config.toml`:
+Or set the CLI default in `~/.config/freefall/config.toml` (terminal runs only; the app uses its own Settings):
 
 ```toml
 decider = "systemone:http://127.0.0.1:8000"

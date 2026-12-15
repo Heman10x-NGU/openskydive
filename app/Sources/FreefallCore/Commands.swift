@@ -336,10 +336,21 @@ public enum AppName {
             && name.rangeOfCharacter(from: forbidden) == nil
     }
 
-    /// The one installed app called exactly `name` (ignoring case).
+    /// What people call an app, and the name of its bundle.
+    static let aliases = [
+        "chrome": "Google Chrome",
+        "settings": "System Settings", "system preferences": "System Settings", "preferences": "System Settings",
+        "vscode": "Visual Studio Code", "vs code": "Visual Studio Code", "code": "Visual Studio Code",
+        "iterm": "iTerm",
+        "calc": "Calculator",
+    ]
+
+    /// The one installed app called exactly `name` (ignoring case), else the
+    /// installed app `name` is an alias of.
     public static func match(_ name: String, in installed: [String]) -> String? {
         guard isSafe(name) else { return nil }
-        return installed.first { $0.compare(name, options: .caseInsensitive) == .orderedSame }
+        func exactly(_ n: String) -> String? { installed.first { $0.compare(n, options: .caseInsensitive) == .orderedSame } }
+        return exactly(name) ?? aliases[name.lowercased()].flatMap(exactly)
     }
 }
 

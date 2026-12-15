@@ -51,6 +51,18 @@ import Testing
         #expect(AppName.match("Saf", in: installed) == nil)
     }
 
+    @Test(arguments: [("chrome", "Google Chrome"), ("Settings", "System Settings"), ("system preferences", "System Settings"),
+                      ("preferences", "System Settings"), ("VSCode", "Visual Studio Code"), ("vs code", "Visual Studio Code"),
+                      ("code", "Visual Studio Code"), ("iterm", "iTerm"), ("calc", "Calculator")])
+    func aliasesFindInstalledAppsOnly(_ alias: String, _ app: String) {
+        #expect(AppName.match(alias, in: ["Safari", app]) == app)
+        #expect(AppName.match(alias, in: ["Safari"]) == nil)
+    }
+
+    @Test func anAppReallyCalledLikeAnAliasWins() {
+        #expect(AppName.match("code", in: ["Visual Studio Code", "Code"]) == "Code")
+    }
+
     // MARK: Mouse speed
 
     let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))

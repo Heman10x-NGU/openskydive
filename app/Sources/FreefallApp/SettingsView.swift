@@ -10,8 +10,8 @@ struct SettingsView: View {
     @State private var model = ""
     @State private var server = ""
     @State private var brainURL = ""
+    @State private var mcpCommand = BrainLaunch.mcpCommand(install: nil)
 
-    static let mcpCommand = "claude mcp add openskydive -- openskydive mcp"
     private static let decisionDocs = URL(string: "https://github.com/Heman10x-NGU/openskydive/blob/main/docs/decision-models.md")!
 
     var body: some View {
@@ -48,6 +48,7 @@ struct SettingsView: View {
         model = state.model(for: state.brainChoice)
         server = state.deciderServer
         brainURL = state.brainURL
+        mcpCommand = BrainLaunch.mcpCommand(install: BrainProcess.readInstall())
     }
 
     private func caption(_ text: String) -> some View {
@@ -66,6 +67,12 @@ struct SettingsView: View {
             caption(state.activation == .handsFree ? "Tap once and just talk. Tap again to turn it off." : "Hold the shortcut while you talk. Best in noisy rooms.")
             LabeledContent("Shortcut") { ShortcutRecorder(shortcut: $state.shortcut) }
             if state.shortcutTaken { Text("Another app uses this shortcut. Choose a different one.").font(Sky.small).foregroundStyle(Sky.stop) }
+            Picker("Speech model", selection: $state.voiceModelVersion) {
+                Text("English (v2)").tag(VoiceModelVersion.v2)
+                Text("Multilingual (v3)").tag(VoiceModelVersion.v3)
+            }
+            .pickerStyle(.segmented)
+            caption(state.voiceModelVersion == .v2 ? "English only, and the smaller download." : "Understands 25 European languages.")
             VoiceModelView(voice: state.voice)
         }
     }
@@ -92,8 +99,8 @@ struct SettingsView: View {
             if state.brainID != "gemini" {
                 LabeledContent("Live video key") { KeyField(state: state, account: AppState.liveKey, hint: "Gemini has a free tier: aistudio.google.com/apikey") }
             }
-            LabeledContent("Claude Pro or Max") { CopyButton(text: Self.mcpCommand, title: "Copy command") }
-                .help(Self.mcpCommand)
+            LabeledContent("Claude Pro or Max") { CopyButton(text: mcpCommand, title: "Copy command") }
+                .help(mcpCommand)
             caption("Lets Claude Code use OpenSkydive. Run it in Terminal.")
         }
     }

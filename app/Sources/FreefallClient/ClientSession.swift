@@ -262,9 +262,19 @@ public final class ClientSession {
         tap?.resetKillSwitch()
     }
 
-    public func sendText(_ text: String) {
+    /// Send a typed request. Like a spoken one, it is about the app the user works in.
+    public func sendText(_ text: String) { sendText(text, app: utteranceApp()) }
+
+    func sendText(_ text: String, app: BoundApp?) {
+        // What is left of the last request must not land in `app`.
+        if busy { bargeIn(app: app) } else { executor.bind(to: app?.pid) }
         resumeInput()
-        send(EventType.inputTextAppend, ["text": text])
+        send(EventType.inputTextAppend, Self.textPayload(text, app: app))
+    }
+
+    static func textPayload(_ text: String, app: BoundApp?) -> JSONValue {
+        guard let app else { return ["text": .string(text)] }
+        return ["text": .string(text), "app_name": .string(app.name), "app_pid": .number(Double(app.pid))]
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {

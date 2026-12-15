@@ -9,7 +9,10 @@ from ..act.executor import Executor, ExecResult
 from ..brain.loop import Brain
 from ..clock import ActionTiming
 from ..commands import MUTATING, POINTER, Command, parse_line
-from ..safety.gate import SafetyGate
+from ..safety.gate import SafetyGate, Verdict, is_sensitive_app
+
+
+APP_NOT_INSTALLED = "app_not_installed"  # the client's error for an unknown app name
 
 
 def target(cmd, frame):
@@ -61,8 +64,14 @@ class WireGate(SafetyGate):
 
         self.held = session.held
 
-    def _enrich_from_ax(self, cmd):
-        """Attach cached AX label/role/app to unlabeled vision clicks before safety checks."""
+    def _enrich_context(self, cmd):
+        """Say what a planner command acts on before the safety checks: the app
+        for every verb, plus the cached AX label and role for a click."""
+        self._label_from_ax(cmd)
+        if not cmd.app:
+            cmd.app = self.s.current_app()
+
+    def _label_from_ax(self, cmd):
         if cmd.verb not in {"click", "double"} or cmd.target_label:
             return
         x, y = cmd.args.get("x"), cmd.args.get("y")
@@ -92,11 +101,9 @@ class WireGate(SafetyGate):
                     best_area = area
         if best is not None:
             cmd.target_label, cmd.role = best
-            if not cmd.app:
-                cmd.app = getattr(self.s, "last_ax_app", "") or ""
 
     async def assess(self, cmd, frame=None, context=""):
-        self._enrich_from_ax(cmd)
+        self._enrich_context(cmd)
         return await super().assess(cmd, frame, context)
 
     async def ask(self, cmd, verdict):
@@ -112,10 +119,19 @@ class WireGate(SafetyGate):
             confirm_id=key,
             cmd_id=s.cmd_id,
             summary=cmd.raw + label_part + held_part,
-            countdown_s=60,
+            countdown_s=10,
         )
         await s.label("Working")
         return approved is True
+
+    def ordered_verdict(self, cmd, v):
+        # Lines of one turn are assessed while the model still writes, so
+        # `type` after `open_app "Terminal"` was judged against the old app.
+        if v.action == "allow" and cmd.verb == "type":
+            for app in (self.s.current_app(), self.s.bound_app):
+                if is_sensitive_app(app):
+                    return Verdict("confirm", f"typing into sensitive app {app!r}", v.risk, v.decision_ms, v.backend)
+        return super().ordered_verdict(cmd, v)
 
     async def finalize(self, cmd, v):
         v = self.ordered_verdict(cmd, v)
@@ -217,6 +233,8 @@ class WireSink(Executor):
             return ExecResult(
                 cmd, error=(reply or {}).get("error") or "no acknowledgement"
             )
+        if cmd.verb == "open_app":
+            s.app_opened(cmd.args["app"])
         if cmd.verb in MUTATING:
             s.acted.append((s.clock.now(), cmd.verb, cmd.raw))
         return ExecResult(cmd, posted_t=s.clock.now())
@@ -248,7 +266,7 @@ class SessionBrain(Brain):
             if error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
-            else:
+            elif error != APP_NOT_INSTALLED:  # for that one the next turn finds another way
                 self.killswitch.trigger("command failed or denied")
 
     async def report(self, timing):
@@ -276,6 +294,7 @@ class SessionBrain(Brain):
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
     async def _turn(self, turn):
+        await self.executor.s.refresh_ax()
         result = await super()._turn(turn)
         await self.report_updates()
         return result

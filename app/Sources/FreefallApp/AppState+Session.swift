@@ -55,6 +55,7 @@ extension AppState {
         connection = UUID()
         session?.close()
         session = nil
+        signingIn = false  // the answer would come to the closed session
         liveStatus = live ? "Connecting" : nil
         syncPill()
     }
@@ -65,7 +66,6 @@ extension AppState {
         status = .unreachable(why)
         if !pendingText.isEmpty { overlay.model.showError("Not sent. \(why)") }
         pendingText = []
-        signingIn = false
         if live { endLive() }
     }
 

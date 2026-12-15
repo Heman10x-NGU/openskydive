@@ -144,7 +144,7 @@ struct VoiceModelView: View {
             HStack(spacing: Sky.Space.m) {
                 Text("Voice model").font(Sky.small).foregroundStyle(Sky.ink2)
                 SkyLine(.progress(p), color: Sky.live).frame(height: Sky.Space.m)
-                Text(AppState.downloadText(p) ?? "Preparing").font(Sky.data).foregroundStyle(Sky.ink2)
+                Text(AppState.downloadText(p, version: voice.version) ?? "Preparing").font(Sky.data).foregroundStyle(Sky.ink2)
             }
             .accessibilityElement(children: .combine)
         case .failed(let why):
@@ -217,6 +217,10 @@ struct BrainSetup: View {
                 ForEach(models, id: \.self) { Text($0).tag($0) }
             }
             .accessibilityHint("Choose a model that reads images")
+            if !models.contains(where: BrainCatalog.readsImages) {
+                Text("OpenSkydive needs a model that reads images. Run: ollama pull \(brain.defaultModel)")
+                    .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
         } else {
             HStack(spacing: Sky.Space.s) {
                 Text(state.ollamaModels == nil ? "Ollama is not running. Open it, then check again."

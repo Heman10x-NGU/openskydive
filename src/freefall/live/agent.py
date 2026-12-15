@@ -23,21 +23,24 @@ from typing import Any
 
 from PIL import Image, ImageChops
 
-from ..commands import POINTER, Command, Rejected, parse_line
+from ..commands import COORDINATE_VERBS, GRID, POINTER, Command, Rejected, grid_to_frame, parse_line
 from ..decide.base import Question
 from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
-LIVE_PROMPT = """You are Freefall, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
+LIVE_PROMPT = """You are OpenSkydive, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
 Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
 
 Tools:
-- act(lines): run Freefall command lines in order, one per item:
+- act(lines): run OpenSkydive command lines in order, one per item:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press cmd+a       wait 300
-  @"target" is a short description of a visible element ("search field", "Search button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
+    open_app "Name"    tile left|right|max|main              label @"target" "text"
+    box X Y W H ["text"]                   copy_region X Y W H
+  @"target" is a short description of a visible element ("search field", "Search button", "second result"); OpenSkydive locates it. A ref from find (@t1) also works. Never write coordinates, except in box and copy_region: their X Y W H are on a 0-1000 grid over the screen, 0 0 at the top left.
+  Use open_app to open or switch to an app. label and box only draw on the screen, to show the user where something is. copy_region copies that part of the screen as an image. tile moves the front window.
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
@@ -49,7 +52,7 @@ If a tool fails, fix it or tell the user in a few words. If the user corrects yo
 TOOLS = [
     ToolSpec(
         "act",
-        "Run Freefall command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait). Use @\"description\" or a find ref instead of coordinates.",
+        "Run OpenSkydive command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait, open_app \"Name\", tile left, label @\"target\" \"text\", box X Y W H, copy_region X Y W H). Use @\"description\" or a find ref instead of coordinates.",
         {
             "type": "object",
             "properties": {"lines": {"type": "array", "items": {"type": "string"}, "description": "One command per item."}},
@@ -376,6 +379,10 @@ class LiveAgent:
                     return None, f"unknown ref {m.group(3)}"
             return line[: m.start()] + f"{f.x} {f.y}" + line[m.end():], None
         frame = self.s.ring.newest()
+        # box, label and copy_region take a place on the 0-1000 grid (LIVE_PROMPT).
+        grid = parse_line(line, width=GRID + 1, height=GRID + 1)
+        if isinstance(grid, Command) and grid.verb in COORDINATE_VERBS - POINTER and frame is not None:
+            return grid_to_frame(grid, frame.width, frame.height).raw, None
         p = parse_line(line, width=frame.width if frame else None, height=frame.height if frame else None)
         if isinstance(p, Rejected):
             return None, f"bad line {line!r}: {p.reason}"
@@ -454,7 +461,7 @@ class LiveAgent:
             await asyncio.gather(job, return_exceptions=True)
         d = self.s.describe(self.s.tasks.get(task_id))
         note = (d.get("notes") or [""])[-1]
-        await self.backend.send_text(f"[Freefall note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
+        await self.backend.send_text(f"[OpenSkydive note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
 
     # ----------------------------------------------------------------- report
     def summary(self) -> dict[str, Any]:

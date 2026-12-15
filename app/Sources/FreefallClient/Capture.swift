@@ -55,7 +55,10 @@ public struct CaptureOptions: Sendable {
 /// Continuous ScreenCaptureKit capture of one display, change-gated by
 /// SCFrameStatus plus a cheap luma diff, downscaled, JPEG, session-clock
 /// timestamped, with strictly increasing sequence numbers.
-public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
+///
+/// Unchecked because the compiler cannot see it: once the stream runs, its
+/// state changes on `queue` only, and `stopped` has a lock.
+public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     public let options: CaptureOptions
     let clock: SessionClock
     let onFrame: (CapturedFrame) -> Void

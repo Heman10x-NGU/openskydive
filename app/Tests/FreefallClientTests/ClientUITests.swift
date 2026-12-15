@@ -114,6 +114,32 @@ import Testing
         #expect(BrainCatalog.ollamaModels(Data("<html>".utf8)).isEmpty)
     }
 
+    @Test func onlyOllamaModelsThatReadImagesArePicked() {
+        for m in ["qwen3-vl:2b", "qwen2.5vl:7b", "LLaVA:13b", "llama3.2-vision", "minicpm-v:8b", "pixtral", "moondream", "gemma3:4b", "hf.co/org/Qwen3-VL-GGUF"] {
+            #expect(BrainCatalog.readsImages(m), "\(m)")
+        }
+        for m in ["llama3.2", "llama3.2:3b", "qwen2.5:7b", "gemma3:1b", "vlad/mistral", ""] { #expect(!BrainCatalog.readsImages(m), "\(m)") }
+        let missing = BrainCatalog.choice(id: "ollama").defaultModel
+        #expect(missing == "qwen3-vl:2b")
+        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: ["llama3.2", "llava:7b"]) == "llava:7b")
+        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: ["llama3.2", "qwen2.5:7b"]) == nil)
+        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: ["llava:7b", missing]) == nil)
+    }
+
+    // MARK: Overlay color by voice
+
+    @Test(arguments: [("Make the overlay emerald.", OverlayColor.emerald), ("set overlay color to amber", .amber), ("Overlay color rose", .rose),
+                      ("change overlay to high contrast", .highContrast), ("Overlay, cyan", .cyan), ("Set my overlay colour to high-contrast, please!", .highContrast)])
+    func shortRequestsSetTheOverlayColor(_ said: String, _ color: OverlayColor) {
+        #expect(OverlayColor.requested(in: said) == color)
+    }
+
+    @Test(arguments: ["", "emerald", "overlay", "make the overlay purple", "make the button emerald", "search for overlay color rose gold",
+                      "make the overlay emerald and open Notes", "write an email about the overlay amber", "make the overlay rosewood"])
+    func otherWordsGoToTheBrain(_ said: String) {
+        #expect(OverlayColor.requested(in: said) == nil)
+    }
+
     @Test func decisionModelsHaveTheDocumentedSpecs() {
         #expect(DecisionModel.allCases.map { $0.spec(server: "http://127.0.0.1:8000") }
             == ["local", "systemone:http://127.0.0.1:8000", "openai:gpt-6-luna", "typesafe:jev-latest"])

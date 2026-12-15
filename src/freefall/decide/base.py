@@ -23,6 +23,7 @@ __all__ = [
     "Decider",
     "Frame",
     "addressed_to_agent",
+    "focused_intent",
     "target",
     "step_done",
     "risk",
@@ -69,7 +70,7 @@ class Decider(Protocol):
     ) -> list[Answer]: ...
 
 
-# The five standard questions. Builders keep wording in one place
+# The standard questions. Builders keep wording in one place
 # so every backend sees identical instructions.
 
 
@@ -82,6 +83,19 @@ def addressed_to_agent() -> Question:
             "assistant (as opposed to background talk, a phone call, or the user talking "
             "to someone else)?"
         ),
+    )
+
+
+def focused_intent() -> Question:
+    return Question(
+        name="focused_intent",
+        kind="choice",
+        instructions=(
+            "The user said this while the cursor was in a text field. Is it text to type into "
+            "that field (dictate), or an instruction for the computer assistant to carry out "
+            "(command)? A request to another person, such as 'please send me the report', is dictate."
+        ),
+        options=["dictate", "command"],
     )
 
 

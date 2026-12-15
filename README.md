@@ -27,7 +27,7 @@ open app/build/OpenSkydive.app
 
 Then pick a model in the app, allow the permissions it asks for, and press <kbd>⌃</kbd><kbd>Space</kbd>. Press <kbd>Esc</kbd> twice to stop everything.
 
-To package a drag-to-Applications disk image, run `make dmg`. It writes `app/build/OpenSkydive.dmg`.
+To package a drag-to-Applications disk image, run `make dmg`. It writes `app/build/OpenSkydive.dmg`. The image is for this Mac only: it contains `OpenSkydive.app`, which runs the Python brain from this folder's `.venv`. It doesn't include a Python environment, so the app can't start its brain on another Mac.
 
 To look around without a key or the app:
 
@@ -85,7 +85,7 @@ Checked on December 15, 2026, against the [Skydive announcement](https://openai.
 | OpenAI API | `openai:<model>` | `OPENAI_API_KEY` |
 | Anthropic API | `anthropic:<model>` | `ANTHROPIC_API_KEY` |
 | Nothing, 100% local | `ollama:qwen3-vl:2b` | [Ollama](https://ollama.com/) and `ollama pull qwen3-vl:2b` |
-| Claude Pro or Max | `claude mcp add openskydive -- openskydive mcp` | [Claude Code](https://claude.com/claude-code) |
+| Claude Pro or Max | [Add OpenSkydive to Claude Code](#claude-pro-and-max) with its full path | [Claude Code](https://claude.com/claude-code) |
 
 The planner must accept images. LM Studio, vLLM, and any OpenAI-compatible server also work, with `lmstudio:`, `vllm:`, and `openai-compatible:`. To try a setting from the terminal without sending any input:
 
@@ -103,11 +103,14 @@ With a Claude plan, Claude Code is the planner and OpenSkydive is a tool it call
 claude mcp add openskydive -- "$PWD/.venv/bin/openskydive" mcp
 ```
 
-On its own, the MCP server only plans: it stays in dry run and sends no input. When OpenSkydive.app is running, `openskydive mcp` automatically finds the app's active local control socket (`~/.freefall/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. If you run a brain manually on a fixed port, pass `-e FREEFALL_PORT=<port>`.
+On its own, the MCP server only plans: it stays in dry run and sends no input. When OpenSkydive.app is running, `openskydive mcp` automatically finds the app's active local control socket (`~/.freefall/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. A task runs in the app's current mode unless the call names another one. If you run a brain manually on a fixed port, pass `-e FREEFALL_PORT=<port>`.
 
 ## Local decision models
 
-A decision model answers small questions with a probability, such as "is this click risky?" The default is OpenAI's `gpt-6-luna`. Without an `OPENAI_API_KEY`, OpenSkydive uses built-in rules.
+A decision model answers small questions with a probability, such as "is this click risky?"
+
+- In the app, pick one under **Settings > Safety checks**. The app starts with the built-in rules (`local`), which need no model and no key.
+- In the terminal, the default is OpenAI's `gpt-6-luna`, or the built-in rules when `OPENAI_API_KEY` isn't set. Change it with `--decider` or in `~/.config/freefall/config.toml`. The app's own setting overrides that file.
 
 | Model | Size | Runs on | Sees screenshots |
 |---|---|---|---|
@@ -123,7 +126,7 @@ python3 -m venv ~/.opendecider && ~/.opendecider/bin/pip install "opendecider[se
 ~/.opendecider/bin/opendecider serve --model manjunathshiva/opendecider-nano --host 127.0.0.1
 ```
 
-Then add one line to `~/.config/freefall/config.toml`:
+In the app, choose **Local server** under **Settings > Safety checks**. Its address is already `http://127.0.0.1:8000`. For terminal runs, add one line to `~/.config/freefall/config.toml`:
 
 ```toml
 decider = "systemone:http://127.0.0.1:8000"
@@ -144,7 +147,7 @@ decider = "systemone:http://127.0.0.1:8000"
 **What leaves your Mac**
 
 - With on-device voice, audio stays on your Mac and silence costs nothing. A live session is different: it streams your voice and screen to the provider for as long as it is on.
-- Screenshots go to the planner you pick. A cloud decision model receives them too, and the default one is OpenAI's when `OPENAI_API_KEY` is set. With a local planner and a local decider, nothing is sent.
+- Screenshots go to the planner you pick. A cloud decision model receives them too if you pick one. The app uses built-in rules until you do; terminal runs use OpenAI's when `OPENAI_API_KEY` is set. With a local planner and a local decider, nothing is sent.
 - Password fields are left out of the list of controls.
 - There is no telemetry.
 

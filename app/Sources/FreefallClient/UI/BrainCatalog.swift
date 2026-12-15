@@ -59,6 +59,22 @@ public enum BrainCatalog {
         let reply = try? JSONDecoder().decode(JSONValue.self, from: tags)
         return reply?["models"]?.array?.compactMap { $0["name"]?.string } ?? []
     }
+
+    private static let visionNames = ["vl", "vision", "llava", "minicpm-v", "pixtral", "moondream", "gemma3"]
+    /// The small Gemma 3 sizes have no image input.
+    private static let textOnly = ["gemma3:1b", "gemma3:270m"]
+
+    /// True when the model's name says it reads images. The brain sends
+    /// screenshots, so a text-only model cannot work.
+    public static func readsImages(_ model: String) -> Bool {
+        let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
+        return visionNames.contains(where: name.contains) && !textOnly.contains(where: name.hasPrefix)
+    }
+
+    /// The model to switch to when `current` is not installed; nil keeps it.
+    public static func ollamaReplacement(for current: String, installed: [String]) -> String? {
+        installed.contains(current) ? nil : installed.first(where: readsImages)
+    }
 }
 
 /// Who answers the small safety questions before each command. See docs/decision-models.md.

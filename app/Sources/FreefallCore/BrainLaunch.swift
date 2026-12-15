@@ -33,7 +33,7 @@ public enum BrainLaunch {
         Provider(name: "Gemini", vendor: "gemini", keyAccount: "GEMINI_API_KEY",
                  defaultModel: "gemini-3.1-flash-lite", keyHint: "aistudio.google.com/apikey"),
         Provider(name: "Local", vendor: "ollama", keyAccount: nil,
-                 defaultModel: "qwen2.5vl:7b", keyHint: "Runs on this Mac with Ollama, no key needed"),
+                 defaultModel: "qwen3-vl:2b", keyHint: "Runs on this Mac with Ollama, no key needed"),
         Provider(name: "Demo", vendor: "fake", keyAccount: nil,
                  defaultModel: "demo", keyHint: "A scripted model for a first look: no key, no network"),
     ]
@@ -94,6 +94,16 @@ public enum BrainLaunch {
             self.python = python
             self.root = root
         }
+    }
+
+    /// The Terminal command that adds OpenSkydive to Claude Code. `openskydive`
+    /// sits next to the recorded Python and is rarely on the PATH.
+    public static func mcpCommand(install: Install?) -> String {
+        guard let python = install?.python, !python.isEmpty else { return "claude mcp add openskydive -- openskydive mcp" }
+        let tool = URL(fileURLWithPath: python).deletingLastPathComponent().appendingPathComponent("openskydive").path
+        // Inside double quotes the shell still reads these four.
+        let quoted = tool.replacingOccurrences(of: #"([\\"$`])"#, with: #"\\$1"#, options: .regularExpression)
+        return "claude mcp add openskydive -- \"\(quoted)\" mcp"
     }
 
     public struct Command: Equatable, Sendable {

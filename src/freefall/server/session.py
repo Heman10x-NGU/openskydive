@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import re
 import struct
 import uuid
 from dataclasses import asdict
@@ -16,16 +17,36 @@ from ..capture.ring import FrameRing
 from ..clock import SessionClock
 from ..commands import Command
 from ..decide import Question, get_decider
-from ..fastpath import FastPath
+from ..fastpath import FastPath, strip_utterance
 from ..live.resolve import _sanitize_text, sanitize_ax_elements
 from ..providers import get_provider
 from ..router import route_utterance
 from ..tasks import TaskStore
 from ..types import Frame
-from .dispatch import DryRunOnly, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import APP_NOT_INSTALLED, DryRunOnly, SessionBrain, WireGate, WireSink, scripted
 
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive"}
+AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the turn up for longer
+OWN_APPS = {"openskydive", "freefallapp"}  # our own windows are never the app being worked in
+STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
+EXC_PREFIX_RE = re.compile(r"^[A-Z]\w*:\s*")
+# What a direct command was doing, for the message the user reads when it fails.
+ACTIONS = {
+    "type": "type that",
+    "press": "press that shortcut",
+    "click": "click that",
+    "double": "double-click that",
+    "scroll": "scroll",
+    "tile": "move the window",
+    "open_app": "open that app",
+    "copy_region": "copy that region",
+}
+
+
+def is_stop_phrase(text: str) -> bool:
+    """A bare spoken "stop" or "cancel", with or without a wake word or "please"."""
+    return bool(STOP_RE.match(text.strip()) or STOP_RE.match(strip_utterance(text)))
 
 
 class Session:
@@ -68,6 +89,10 @@ class Session:
         self.ax_frame = None  # [w, h] of the frame those rects belong to
         self.last_ax_elements = []  # cached AX elements (frame px) for planner click labeling
         self.last_ax_app = ""
+        self.last_ax_t = 0.0  # session time of that snapshot
+        self.opened_app = ""  # opened by a command, until the client reports a new frontmost app
+        self.bound_app = ""  # app the current utterance was spoken into
+        self._restore_to = None  # session mode to return to after a task with its own mode
         self.guard_refresh = None
         self.guard_stopped = False
         self.telemetry = None  # also set by the bench for planner runs
@@ -231,7 +256,9 @@ class Session:
     async def listen(self, pcm):
         try:
             text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
-            if text.strip() and not self.guard_tripped():
+            if is_stop_phrase(text):
+                await self.stop_spoken()
+            elif text.strip() and not self.guard_tripped():
                 await self.start(text)
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
@@ -280,10 +307,7 @@ class Session:
                     raise ValueError("invalid text")
                 self._enqueue_utterance(d, explicit=False)
             case "input.barge_in":
-                self.generation += 1
-                self._queued_utterance = None
-                if self._active_utterance_step and not self._active_utterance_step.done():
-                    self._active_utterance_step.cancel()
+                self._drop_utterances()
                 self._save_paused_task()
                 await self.stop()
             case "auth.chatgpt.status" | "auth.chatgpt.login":
@@ -294,7 +318,10 @@ class Session:
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
                     raise ValueError("invalid held keys")
+                before = self.state.get("frontmost_app")
                 self.state.update(d)
+                if self.state.get("frontmost_app") != before:
+                    self._frontmost_changed()
                 if "drive_consent" in d:
                     self.consent = d["drive_consent"] is True
                     if not self.consent and self.mode == "drive":
@@ -308,6 +335,7 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
+                self._drop_utterances()  # one still being routed must not start a task now
                 await self.stop()
                 if d.get("scope") == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
@@ -406,6 +434,7 @@ class Session:
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
+        self._restore_mode()
         self.validate_mode(mode or self.mode)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -418,6 +447,8 @@ class Session:
         except Exception:
             self.mode = previous
             raise
+        if mode is not None:
+            self._restore_to = previous
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -432,20 +463,33 @@ class Session:
                 raise ValueError("waiting for a fresh frame")
             self.fresh_after = None
 
+    def _restore_mode(self):
+        """End a per-task mode: go back to the mode the session had before it."""
+        previous, self._restore_to = self._restore_to, None
+        if previous is not None:
+            self.mode = "dry-run" if previous == "drive" and not self.consent else previous
+
     async def plan(self, b, t):
+        try:
+            await self._plan(b, t)
+        finally:
+            self._restore_mode()
+
+    async def _plan(self, b, t):
         try:
             await self.publish_tasks()
             await self.label("Thinking")
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh()
                 result = await b.run(t.title)
-            self.tasks.note(result.summary or result.status, t.id)
+            reason = EXC_PREFIX_RE.sub("", result.error or "").strip() if result.status == "error" else ""
+            self.tasks.note(result.summary or reason or result.status, t.id)
             if result.status != "done":
                 self.stopped.add(t.id)
                 await self.emit(
                     "error",
                     code=result.status,
-                    message="Task ended without verification",
+                    message=reason or "Task ended without verification",
                 )
         except Exception:
             self.stopped.add(t.id)
@@ -461,6 +505,19 @@ class Session:
             t = self.tasks.get(self.current)
             if t is not None and t.title.strip():
                 self.paused_task = t.title
+
+    def _drop_utterances(self):
+        """Forget the queued utterance and cancel the one being handled."""
+        self.generation += 1
+        self._queued_utterance = None
+        if self._active_utterance_step and not self._active_utterance_step.done():
+            self._active_utterance_step.cancel()
+
+    async def stop_spoken(self):
+        """The user said "stop" or "cancel": end what runs, start nothing."""
+        await self.stop(notify=False, require_fresh=False)
+        await self.publish_tasks()
+        await self.label("Listening")
 
     def _ensure_utterance_worker(self):
         if self._utterance_event is None:
@@ -528,16 +585,26 @@ class Session:
                     break
                 if verdict.action == "deny":
                     outcomes.append(f"{cmd.raw} (denied: {verdict.reason})")
+                    if not verdict.reason.endswith("(not confirmed)"):
+                        await self._command_failed(cmd, f"blocked for safety ({verdict.reason})")
                     break
                 res = await sink.execute(cmd, frame)
                 if res.error:
                     outcomes.append(f"{cmd.raw} (error: {res.error})")
+                    # A missing app goes to the planner instead (_process_utterance),
+                    # and "cancelled" is the user's own takeover.
+                    if not (cmd.verb == "open_app" and res.error == APP_NOT_INSTALLED) and res.error != "cancelled":
+                        await self._command_failed(cmd, res.error)
                     break
                 outcomes.append(f"{cmd.raw} (ok)")
         finally:
             if gen == self.generation:
                 await self.label("Listening")
         return outcomes
+
+    async def _command_failed(self, cmd: Command, reason: str):
+        action = ACTIONS.get(cmd.verb, f"run {cmd.verb}")
+        await self.emit("error", code="command_failed", message=f"Couldn't {action}: {reason.replace('_', ' ')}"[:300])
 
     async def _tier1_ax_choose(self, target: str, ax_snapshot, *, app: str = "") -> Command | None:
         """Tier 1: Decider AX choice over a prompt-injection-sanitized AX list."""
@@ -549,7 +616,9 @@ class Session:
         if not usable:
             return None
         decider = get_decider(self.cfg.decider, self.cfg)
-        if decider is None:
+        # The built-in rules only count shared words, so they would click a
+        # wrong but similar button. The planner looks at the screen instead.
+        if decider is None or getattr(decider, "name", "") == "local":
             return None
         # Skip unconfigured FakeDecider so empty fake deciders don't blindly pick option 0.
         if (
@@ -630,16 +699,33 @@ class Session:
                 raise ValueError("empty task")
             return
 
+        # 0. "Stop" ends the work whatever else is going on. It is never a task.
+        if is_stop_phrase(text):
+            await self.stop_spoken()
+            return
+
         self.bound_pid = app_pid if isinstance(app_pid, int) else None
+        self.bound_app = app_name
         if isinstance(ax_snapshot, dict):
             elems = [e for e in ax_snapshot.get("elements", []) if isinstance(e, dict)]
             if elems:
                 self.last_ax_elements = elems
                 self.last_ax_app = str(ax_snapshot.get("app") or app_name or "")
+                self.last_ax_t = self.clock.now()
         decider = get_decider(self.cfg.decider, self.cfg)
 
         # 1. Apply live session preference rules (unless this utterance defines one)
         rewritten = self.fastpath.apply_preferences(text)
+
+        # A live session is the one brain while it is on: text goes to it too.
+        send_text = getattr(self.live.backend, "send_text", None) if self.live is not None else None
+        if send_text is not None:
+            try:
+                await send_text(rewritten)
+            except Exception as exc:
+                self.last_error = f"live text: {type(exc).__name__}: {exc}"[:300]
+                await self.emit("error", code="live_text", message="Couldn't send that to the live session")
+            return
 
         # 2. Bystander filter + 4-way intent router
         decision = await route_utterance(
@@ -702,7 +788,12 @@ class Session:
                         await self.start(resumed)
                     return
                 if fp.kind == "command":
-                    await self._run_direct_commands(fp.commands, gen)
+                    outcomes = await self._run_direct_commands(fp.commands, gen)
+                    if not (outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})")):
+                        return
+                    # No app has that name ("open Inbox"): the planner can look.
+                    if gen == self.generation:
+                        await self.start(rewritten)
                     return
 
             # Strict match_exact AX click (Tier 0) -> Tier 1 Decider AX choice
@@ -803,10 +894,45 @@ class Session:
             await agent.close()
             await self.emit("live.state", on=False, provider=agent.backend.name)
 
-    async def ax_query_raw(self):
+    def current_app(self) -> str:
+        """Best known name of the app that receives input right now."""
+        front = str(self.state.get("frontmost_app") or "")
+        if front.strip().lower() in OWN_APPS:
+            front = ""
+        return self.opened_app or front or self.last_ax_app or self.bound_app or self.target_app or ""
+
+    def app_opened(self, name: str):
+        """A command opened `name`; the client's next state may lag behind."""
+        self.opened_app = name
+        self.bound_app = ""
+        if name.lower() != self.last_ax_app.lower():
+            self.last_ax_elements = []
+
+    def _frontmost_changed(self):
+        front = str(self.state.get("frontmost_app") or "")
+        if front.strip().lower() in OWN_APPS:
+            return
+        self.opened_app = ""
+        if front != self.last_ax_app:
+            self.last_ax_elements = []  # labels of another app's controls
+
+    async def refresh_ax(self):
+        """New control labels for the next planner turn, or none at all when
+        the cached ones may describe a screen that is gone."""
+        if "ax.query" not in self.capabilities:
+            return
+        try:
+            reply = await self.ax_query_raw(AX_TURN_TIMEOUT_S)
+        except Exception as exc:
+            self.last_error = f"ax refresh: {type(exc).__name__}: {exc}"[:300]
+            reply = None
+        if not reply and self.acted and self.acted[-1][0] > self.last_ax_t:
+            self.last_ax_elements = []
+
+    async def ax_query_raw(self, timeout=2.0):
         """Full ax.result payload (including `truncated` flag) from the client."""
         key = "ax_" + uuid.uuid4().hex
-        reply = await self.request(key, "ax.query", 2.0, query_id=key)
+        reply = await self.request(key, "ax.query", timeout, query_id=key)
         if not reply:
             return None
         wins = reply.get("windows")
@@ -814,6 +940,7 @@ class Session:
         self.ax_frame = reply.get("frame")
         self.last_ax_elements = [e for e in reply.get("elements", []) if isinstance(e, dict)]
         self.last_ax_app = str(reply.get("app") or "")
+        self.last_ax_t = self.clock.now()
         if self.frame_guard is not None:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
         return reply
@@ -838,6 +965,7 @@ class Session:
         """The frame guard tripped: end Live and any running task now, so no
         further model call happens in this session."""
         self.last_error = f"frame guard tripped: {self.frame_guard.tripped}"
+        self._drop_utterances()
         await self.live_stop()
         await self.stop(False)
 
@@ -869,6 +997,7 @@ class Session:
             self.stopped.add(self.current)
             self.tasks.done(self.current)
             self.current = None
+        self._restore_mode()
         self.stopping = False
         if notify:
             await self.label("Paused")
@@ -926,10 +1055,12 @@ class Session:
                 return self.describe(self.tasks.get(args["id"]))
             case "set_mode":
                 self.idle()
+                self._restore_mode()
                 self.validate_mode(args["mode"])
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":
+                self._drop_utterances()
                 await self.stop()
                 return dict(stopped=True)
             case "run_task":
@@ -940,6 +1071,7 @@ class Session:
 
                 async def act():
                     await self.fresh()
+                    await self.refresh_ax()
                     return await self.brain().raw(args["lines"])
 
                 self.job = asyncio.create_task(act())

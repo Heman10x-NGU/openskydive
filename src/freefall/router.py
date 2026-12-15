@@ -43,6 +43,30 @@ BYSTANDER_RE = re.compile(
     re.I,
 )
 
+# Said into a focused text field, these are still commands, never prose.
+WAKE_RE = re.compile(r"^\s*(?:hey\s+(?:mac|freefall|skydive|openskydive)|skydive|openskydive)\b", re.I)
+_SCREEN_THING = r"(?:page|screen|window|tab|article|document|app|dialog|website|site)"
+FOCUSED_COMMAND_RE = re.compile(
+    # Names something on the screen, so a polite prefix leaves no doubt.
+    r"^\s*(?:(?:please|can\s+you|could\s+you)\s+)?(?:"
+    rf"(?:summari[sz]e|explain|describe|translate|read)\s+(?:this|the|my)\s+(?:current\s+|whole\s+)?{_SCREEN_THING}\b|"
+    rf"(?:close|minimi[sz]e|hide)\s+(?:this|the|my)\s+(?:current\s+)?{_SCREEN_THING}\b|"
+    r"take\s+a\s+screenshot\b|"
+    r"copy\s+(?:(?:a|this|that|the)\s+)?region\b|"
+    r"draw\s+(?:a|the)\s+(?:box|rectangle)\b"
+    # Looser wordings count only when the utterance starts with them.
+    r")|^\s*(?:"
+    r"(?:summari[sz]e|explain|describe|translate)\s+(?:this|that|it)\s*[.!?]*$|"
+    r"what(?:'s|\s+is)\s+on\s+(?:my|this|the)\s+screen\b|"
+    r"quit\s+\S|"
+    r"search\s+(?:(?:the\s+web|google|youtube|online)\s+)?for\s+\S|"
+    r"(?:open|launch)\s+(?!to\b|for\b|until\b|till\b|source\b|questions?\b|issues?\b)\S|"
+    r"(?:play|pause)(?:\s+\S|\s*[.!?]*$)|"
+    r"label\s+\S"
+    r")",
+    re.I,
+)
+
 # Dictation cleanup patterns.
 DISFLUENCY_RE = re.compile(r"\b(?:um+|uh+|er+|ah+|hmm+)\b(?:[,\s]+|$)", re.I)
 LEADING_FILLER_RE = re.compile(r"^\s*(?:you\s+know|like)\s*,\s*", re.I)
@@ -141,6 +165,20 @@ async def is_addressed_to_agent(
     return False
 
 
+async def _is_focused_command(text: str, decider: Decider | None, timeout_s: float) -> bool:
+    """Command or prose? Asked only for text no rule settles. Prose when unsure."""
+    name = getattr(decider, "name", "")
+    if decider is None or name == "local":  # the built-in rules cannot judge this
+        return False
+    if name == "fake" and isinstance(getattr(decider, "answers", None), dict) and "focused_intent" not in decider.answers:
+        return False
+    try:
+        answers = await asyncio.wait_for(decider.decide([dq.focused_intent()], text=text), timeout=timeout_s)
+    except Exception:
+        return False
+    return bool(answers) and answers[0].choice == "command"
+
+
 async def route_utterance(
     text: str,
     *,
@@ -177,6 +215,10 @@ async def route_utterance(
 
     # Explicit command verbs inside a focused text box shouldn't be dictated as literal prose.
     if focused_is_text:
+        if WAKE_RE.search(raw) or FOCUSED_COMMAND_RE.search(raw):
+            return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="focused_text_command")
+        if await _is_focused_command(raw, decider, timeout_s):
+            return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="focused_text_decider")
         cleaned = clean_dictation(raw)
         return RouteDecision(
             addressed=True,

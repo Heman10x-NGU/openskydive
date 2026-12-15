@@ -46,7 +46,7 @@ public enum Sky {
 
     public static let body = Font.system(size: 13), strong = Font.system(size: 13, weight: .semibold)
     public static let small = Font.system(size: 11), title = Font.system(size: 20, weight: .semibold)
-    /// Measured values only: `212 ms`, `64%`, `381 / 595 MB`.
+    /// Measured values only: `212 ms`, `64%`, `381 / 465 MB`.
     public static let data = Font.system(size: 11, weight: .medium, design: .monospaced).monospacedDigit()
 
     /// `body` and `strong` for measuring text before it is drawn.

@@ -6,10 +6,19 @@ import Testing
         #expect(BrainLaunch.spec(provider: "OpenRouter", model: "google/gemini-3.1-flash-lite") == "openrouter:google/gemini-3.1-flash-lite")
         #expect(BrainLaunch.spec(provider: "Anthropic", model: "  ") == "anthropic:claude-haiku-5-5")
         #expect(BrainLaunch.spec(provider: "Local", model: "llava") == "ollama:llava")
+        #expect(BrainLaunch.spec(provider: "Local", model: "") == "ollama:qwen3-vl:2b")
         #expect(BrainLaunch.spec(provider: "Demo", model: "") == "fake:demo")
         #expect(BrainLaunch.spec(provider: "openai", model: "gpt-6-luna") == "openai:gpt-6-luna")
         #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"])
         #expect(BrainLaunch.provider(named: "Demo").keyAccount == nil)
+    }
+
+    @Test func mcpCommandUsesTheToolNextToPython() {
+        func command(_ python: String?) -> String { BrainLaunch.mcpCommand(install: .init(python: python)) }
+        #expect(command("/My Apps/sky/.venv/bin/python") == #"claude mcp add openskydive -- "/My Apps/sky/.venv/bin/openskydive" mcp"#)
+        #expect(command(#"/a"b$(id)`c\d/bin/python"#) == #"claude mcp add openskydive -- "/a\"b\$(id)\`c\\d/bin/openskydive" mcp"#)
+        let plain = "claude mcp add openskydive -- openskydive mcp"
+        #expect(command(nil) == plain && command("") == plain && BrainLaunch.mcpCommand(install: nil) == plain)
     }
 
     @Test func demoModelAlwaysGetsADryRun() {

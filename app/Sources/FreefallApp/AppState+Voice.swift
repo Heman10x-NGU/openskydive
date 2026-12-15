@@ -65,6 +65,10 @@ extension AppState {
         let refused = answering && ConfirmPrompt.isRefusal(text)
         answering = false
         guard !refused else { return }
+        if let color = OverlayColor.requested(in: text) {
+            overlayColor = color
+            return overlay.model.say("Overlay color: \(color.name)")
+        }
         heard(text, spoken: true)
         overlay.model.transcript(text)
         if status == .connected, session?.sendTranscript(text, context: context, ax: ax) == true { return }
@@ -134,13 +138,12 @@ extension AppState {
 
     // MARK: - The pill
 
-    /// The voice model's size, from its download page.
-    static let voiceModelMB = 595.0
-
-    /// "381 / 595 MB" while the voice model downloads.
-    static func downloadText(_ progress: Double) -> String? {
+    /// "381 / 465 MB" while the voice model downloads. The sizes are those of
+    /// the files FluidAudio fetches for each version.
+    static func downloadText(_ progress: Double, version: VoiceModelVersion) -> String? {
         let share = progress / 0.95  // the loader keeps the last 5% for loading
-        return share < 1 ? "\(Int(share * voiceModelMB)) / \(Int(voiceModelMB)) MB" : nil
+        let size = version == .v3 ? 632.0 : 465.0
+        return share < 1 ? "\(Int(share * size)) / \(Int(size)) MB" : nil
     }
 
     /// Tell the pill whether the microphone is on, and why it is not hearing yet.
@@ -155,7 +158,7 @@ extension AppState {
     private var waitingFor: String? {
         if live { return status == .connected && mic.running ? nil : "Connecting" }
         guard voice.state == .preparing else { return nil }
-        if case .downloading(let p) = voice.modelState, let text = Self.downloadText(p) { return "Voice model \(text)" }
+        if case .downloading(let p) = voice.modelState, let text = Self.downloadText(p, version: voice.version) { return "Voice model \(text)" }
         return "Preparing the voice model"
     }
 }

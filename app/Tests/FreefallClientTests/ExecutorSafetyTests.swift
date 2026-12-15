@@ -233,6 +233,30 @@ import Testing
         #expect(AppCatalog.installed().contains { $0.name == "Calculator" })
     }
 
+    @Test func catalogListsLinkedAndHiddenBundlesButNoDotfiles() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("apps-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        for p in ["real/Linked.app", "apps/.Dot.app", "apps/Hidden.app"] {
+            try fm.createDirectory(at: root.appendingPathComponent(p), withIntermediateDirectories: true)
+        }
+        let apps = root.appendingPathComponent("apps")
+        try fm.createSymbolicLink(at: apps.appendingPathComponent("Linked.app"), withDestinationURL: root.appendingPathComponent("real/Linked.app"))
+        var hidden = URLResourceValues()
+        hidden.isHidden = true
+        var app = apps.appendingPathComponent("Hidden.app")
+        try app.setResourceValues(hidden)
+        #expect(Set(AppCatalog.installed(in: [apps]).map(\.name)) == ["Linked", "Hidden"])
+    }
+
+    @Test func theAppsOfMacOSAreFound() {
+        let names = AppCatalog.installed().map(\.name)
+        for (said, app) in [("safari", "Safari"), ("Finder", "Finder"), ("settings", "System Settings"), ("calc", "Calculator")] {
+            #expect(AppName.match(said, in: names) == app)
+        }
+        #expect(AppName.match("/System/Library/CoreServices/Finder.app", in: names) == nil)
+    }
+
     // MARK: Utterance binding
 
     @Test func bindingAimsCommandsWithoutAPoint() {
@@ -241,6 +265,29 @@ import Testing
         #expect(ex.targetPID(at: nil) == 111)
         ex.bind(to: 222)
         #expect(ex.targetPID(at: nil) == 222)
+    }
+
+    @Test func aTypedRequestAimsAtTheAppInFront() {
+        var config = SessionConfig()
+        config.mode = .background
+        let s = ClientSession(config: config)
+        s.bargeIn(app: BoundApp(pid: 111, name: "Safari"))  // the last spoken request
+        s.sendText("left half", app: BoundApp(pid: 222, name: "Notes"))
+        #expect(s.executor.targetPID(at: nil) == 222)
+        #expect(ClientSession.textPayload("left half", app: BoundApp(pid: 222, name: "Notes"))
+            == ["text": "left half", "app_name": "Notes", "app_pid": 222])
+        #expect(ClientSession.textPayload("hi", app: nil) == ["text": "hi"])
+    }
+
+    @Test func aTypedRequestDropsWhatIsLeftOfTheLastOne() {
+        var config = SessionConfig()
+        config.mode = .background
+        let s = ClientSession(config: config)
+        s.queue = [WireCommand(cmdID: "a", line: "wait 5000", mode: "background"), WireCommand(cmdID: "b", line: "press a", mode: "background")]
+        s.pump()
+        #expect(s.busy)
+        s.sendText("left half", app: BoundApp(pid: 222, name: "Notes"))
+        #expect(!s.busy && s.queue.isEmpty && s.inFlight == nil && !s.stopped && s.executor.targetPID(at: nil) == 222)
     }
 
     @Test func boxAndLabelBecomeCallouts() {

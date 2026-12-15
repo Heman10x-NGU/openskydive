@@ -42,6 +42,13 @@ SENSITIVE_TYPE_APPS = frozenset({
     "ghostty",
     "alacritty",
     "system settings",
+    # A session's target app may be named by bundle id.
+    "com.apple.terminal",
+    "com.googlecode.iterm2",
+    "dev.warp.warp-stable",
+    "com.mitchellh.ghostty",
+    "org.alacritty",
+    "com.apple.systempreferences",
 })
 CONFIRM_COMBOS = [
     {"cmd", "delete"},
@@ -70,6 +77,11 @@ class Verdict:
     risk: float | None = None  # normalized 0..1
     decision_ms: float | None = None
     backend: str = ""
+
+
+def is_sensitive_app(name: str | None) -> bool:
+    """Terminals and System Settings: text typed there can change the system."""
+    return (name or "").strip().lower().removesuffix(".app") in SENSITIVE_TYPE_APPS
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -114,8 +126,7 @@ class SafetyGate:
                 return Verdict("deny", "dangerous shell text")
             if "\n" in text or "\r" in text:
                 return Verdict("confirm", "type contains newline")
-            app_norm = (cmd.app or "").strip().lower().removesuffix(".app")
-            if app_norm and app_norm in SENSITIVE_TYPE_APPS:
+            if is_sensitive_app(cmd.app):
                 return Verdict("confirm", f"typing into sensitive app {cmd.app!r}")
         if cmd.verb == "drag" or (cmd.verb == "hold" and cmd.args["key"] != "mouse"):
             return Verdict("confirm", "persistent input or drag")

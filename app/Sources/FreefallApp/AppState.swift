@@ -33,6 +33,14 @@ final class AppState: ObservableObject {
             voice.mode = activation
         }
     }
+    @Published var voiceModelVersion: VoiceModelVersion {
+        didSet {
+            defaults.set(voiceModelVersion.rawValue, forKey: "voiceModelVersion")
+            guard voiceModelVersion != oldValue else { return }
+            voice.version = voiceModelVersion
+            prepareVoice()
+        }
+    }
     @Published var mouseSpeed: MouseSpeed {
         didSet {
             defaults.set(mouseSpeed.rawValue, forKey: "mouseSpeed")
@@ -91,7 +99,7 @@ final class AppState: ObservableObject {
     let history: HistoryStore?
     let overlay = OverlayController()
     let brain = BrainProcess()
-    let voice = ParakeetVoiceEngine()
+    let voice: ParakeetVoiceEngine
     let mic = MicStreamer()
     let permissions: PermissionsModel
     var session: ClientSession?
@@ -127,6 +135,9 @@ final class AppState: ObservableObject {
         decider = stored("decider", .builtIn)
         deciderServer = defaults.string(forKey: "deciderServer") ?? DecisionModel.defaultServer
         activation = stored("activation", .handsFree)
+        let version = stored("voiceModelVersion", VoiceModelVersion.v2)
+        voiceModelVersion = version
+        voice = ParakeetVoiceEngine(version: version)
         mouseSpeed = stored("mouseSpeed", .fast)
         instructions = defaults.string(forKey: "instructions") ?? ""
         overlayColor = stored("overlayColor", .cyan)
@@ -243,9 +254,9 @@ final class AppState: ObservableObject {
             let reply = try? await URLSession.shared.data(for: request)
             ollamaModels = reply.map { BrainCatalog.ollamaModels($0.0) }
             // The default model is rarely the one that is installed.
-            if let found = ollamaModels, let first = found.first, let ollama = BrainCatalog.all.first(where: { $0.id == "ollama" }),
-               !found.contains(model(for: ollama)) {
-                models["ollama"] = first
+            if let found = ollamaModels, let ollama = BrainCatalog.all.first(where: { $0.id == "ollama" }),
+               let better = BrainCatalog.ollamaReplacement(for: model(for: ollama), installed: found) {
+                models["ollama"] = better
                 if brainID == "ollama" { restartBrain() }
             }
         }

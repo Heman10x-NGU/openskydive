@@ -1,23 +1,26 @@
 # Security
 
-Freefall can see your screen and, in `--live` mode, control your mouse and keyboard. Treat it like any tool with those powers.
+OpenSkydive can see your screen and control your mouse and keyboard. Treat it like any tool with those powers.
 
 ## Reporting a vulnerability
 
-Please report privately to the maintainers (open a private security advisory on the repository once it is public). Do not open a public issue for vulnerabilities. We aim to reply within 7 days.
+Report privately: [open a private security advisory](https://github.com/Heman10x-NGU/openskydive/security/advisories/new) on this repository. Do not open a public issue for vulnerabilities. We aim to reply within 7 days.
 
-## What the project guarantees
+## What the project does to protect you
 
-- **Dry-run by default.** Nothing is injected unless you pass `--live` and confirm at the prompt.
-- **Kill switch.** Esc twice within 1 s stops the run and releases held keys. Real mouse or keyboard input pauses the agent. `--live` refuses to start if the listen-only input tap cannot be installed.
-- **Confirmation for irreversible actions.** Sends, deletes, purchases and similar actions need a terminal confirmation in live mode. See the Safety section of the README.
-- **No remote telemetry.** Timing logs are local JSONL files under `runs/`. Nothing is sent anywhere except the model and decision providers you configure.
-- **No keys on disk.** Keys are read from environment variables at call time. Config files only name the variable. Logs record variable names, never values. Provider error messages are reduced to the error text.
+- **The app acts by default.** OpenSkydive.app starts in Drive mode, which uses your real pointer and keyboard. Background mode works inside one app you pick. The terminal command is different: `openskydive run` is a dry run and injects nothing unless you pass `--live`.
+- **Safety gate.** Every command from every source (shortcuts, dictation, the planner, a live session, or MCP) passes one gate before it runs. It asks you before a click on a control it knows is named "Delete", "Send", "Buy", or similar, and before quitting, closing, pasting, dragging, pressing Return outside a search field, or typing into a terminal or System Settings. It refuses text such as `sudo` and `rm -rf`. A decision model can make a verdict stricter, never looser.
+- **No answer means no.** In the app, a confirmation expires after 10 seconds and the command does not run. Approving one takes a click.
+- **Kill switch.** Esc twice within 1 s stops everything and releases held keys. In Drive mode, moving the mouse or typing also stops the current action, and a request that was still being worked out does not start afterwards. `--live` in the terminal refuses to start if the listen-only input tap cannot be installed.
+- **No remote telemetry.** Timing logs are local JSONL files under `runs/`. The terminal command writes them; the app's brain does so only when `log_sessions` is on. Nothing is sent anywhere except to the model and decision providers you configure.
+- **No keys in files.** The app keeps API keys in your login Keychain. The terminal command reads them from environment variables at call time. Config files only name the variable. Logs record variable names, never values. Provider error messages are reduced to the error text.
+- **Local connections only.** The app starts its brain on `127.0.0.1` with a new random token at every launch. MCP uses a socket that only your macOS user can open.
 - **Pinned dependencies.** Exact versions in `pyproject.toml`.
 
 ## What you should know
 
-- Screenshots of your screen are sent to the model provider you choose, and to the decision provider for risk and verification checks. Use a local server (`ollama:`, `lmstudio:`) if that is not acceptable.
-- `runs/*.jsonl` contains the prompts, typed text and model output. Keep it private.
-- Exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager).
-- Grant Screen Recording, Accessibility and Input Monitoring only to the terminal you run it from.
+- The gate reads control names from macOS accessibility data. In an app that provides none, it cannot see that a planner's click lands on "Delete". The decision model then judges the risk, and built-in rules only see the task and the command. Watch those tasks, or use dry run.
+- Screenshots of your screen are sent to the planner you choose, and to a cloud decision model if you pick one. Use local models (`ollama:`, `lmstudio:`, and the built-in rules) if that is not acceptable.
+- `runs/*.jsonl` contains the prompts, typed text, and model output. Keep it private.
+- In the terminal, exclude apps from capture with `--exclude-app <bundle id>` (for example, a password manager).
+- Grant Screen Recording, Accessibility, and Input Monitoring only to OpenSkydive.app, or to the terminal you run it from.

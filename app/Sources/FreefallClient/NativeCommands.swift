@@ -154,21 +154,35 @@ public enum AppCatalog {
 
     public enum LaunchError: String, Error { case failed = "open_failed", timedOut = "open_timeout" }
 
+    /// Safari lives on the cryptex; `/Applications/Safari.app` is a hidden link to it.
     static var folders: [URL] {
         [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
+         URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications"),
          FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
     }
 
+    static let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+
+    /// Every app `open_app` can open. Finder is listed on its own: the rest of
+    /// its folder is system helpers.
+    static func installed() -> [Entry] {
+        installed(in: folders) + (FileManager.default.fileExists(atPath: finder.path) ? [entry(finder)] : [])
+    }
+
+    private static func entry(_ url: URL) -> Entry { Entry(name: url.deletingPathExtension().lastPathComponent, url: url) }
+
     /// `.app` bundles in `folders` and one level below (`Utilities`).
-    static func installed(in folders: [URL] = folders) -> [Entry] {
+    static func installed(in folders: [URL]) -> [Entry] {
+        // Only dotfiles are skipped: macOS flags the Safari link as hidden.
         func list(_ dir: URL) -> [URL] {
-            (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+            ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [])) ?? [])
+                .filter { !$0.lastPathComponent.hasPrefix(".") }
         }
         func isApp(_ u: URL) -> Bool { u.pathExtension.lowercased() == "app" }
         return folders.flatMap { folder -> [URL] in
             let top = list(folder)
             return top.filter(isApp) + top.filter { !isApp($0) && $0.hasDirectoryPath }.flatMap(list).filter(isApp)
-        }.map { Entry(name: $0.deletingPathExtension().lastPathComponent, url: $0) }
+        }.map(entry)
     }
 
     /// Open the bundle through NSWorkspace and wait briefly for its process.

@@ -117,7 +117,7 @@ class FastPathResult:
     meta: dict[str, Any] = field(default_factory=dict)
 
 
-def _strip_utterance(text: str) -> str:
+def strip_utterance(text: str) -> str:
     s = POLITE_PREFIX_RE.sub("", text.strip())
     s = POLITE_SUFFIX_RE.sub("", s)
     return " ".join(s.split())
@@ -148,7 +148,7 @@ class FastPath:
         return bool(PREFERENCE_RE.match((text or "").strip()))
 
     def is_resume(self, text: str) -> bool:
-        norm = _strip_utterance(text or "")
+        norm = strip_utterance(text or "")
         return bool(RESUME_RE.match(norm))
 
     def apply_preferences(self, text: str) -> str:
@@ -170,7 +170,7 @@ class FastPath:
     def extract_click_target(self, text: str) -> str | None:
         if not text or self.has_negation(text):
             return None
-        norm = _strip_utterance(text)
+        norm = strip_utterance(text)
         m = CLICK_TARGET_RE.match(norm)
         if not m:
             return None
@@ -183,7 +183,7 @@ class FastPath:
             return False
         if self.is_preference(text):
             return True
-        norm = _strip_utterance(text)
+        norm = strip_utterance(text)
         if not norm:
             return False
         if has_paused_task and RESUME_RE.match(norm):
@@ -252,7 +252,7 @@ class FastPath:
                 )
             return None
 
-        norm = _strip_utterance(text)
+        norm = strip_utterance(text)
         if not norm:
             return None
 
