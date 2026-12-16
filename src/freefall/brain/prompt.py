@@ -19,6 +19,7 @@ hold KEY | release KEY    (modifiers only, release what you hold)
 hold mouse [left|right|middle] | release mouse   (press or release a button at the pointer; move while held drags)
 wait MS                   (max 10000)
 open_app "Name"           (open an app or bring it to the front, by its name)
+open_url "https://..." ["Browser"]  (open a website or search URL directly in the default or named browser)
 tile left|right|max|main  (move the front window: left half, right half, full screen area, main display)
 copy_region X Y W H       (copy that part of the screen to the clipboard as an image)
 box X Y W H ["text"]      (draw a box on the screen for the user, with an optional caption)
@@ -35,6 +36,7 @@ How to work:
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 - To open or switch to an app, write open_app "Name", never Spotlight. If that app is not installed, look for another way.
 - After open_app the screenshot follows the app to its display. If feedback says it has no visible window, do not open it again.
+- To navigate to a URL or search YouTube, Google, or GitHub directly, prefer open_url "https://..." over pressing cmd+l, typing, and pressing return.
 - When the user asks where something is or how to do it, show them with box or label. Those only draw, they never click.
 - Prefer keyboard shortcuts: cmd+l focuses a browser address bar, cmd+t opens a new tab.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return.

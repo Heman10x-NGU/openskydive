@@ -335,6 +335,91 @@ import Testing
         #expect(ex.targetPID(at: nil) == 222)
     }
 
+    // MARK: open_url
+
+    @Test func openURLUsesExplicitBoundOrDefaultBrowserAndReportsDisplay() {
+        let chromeURL = URL(fileURLWithPath: "/Applications/Google Chrome.app")
+        let diaURL = URL(fileURLWithPath: "/Applications/Dia.app")
+        let safariURL = URL(fileURLWithPath: "/Applications/Safari.app")
+        let installed: [AppCatalog.Entry] = [
+            .init(name: "Google Chrome", url: chromeURL),
+            .init(name: "Dia", url: diaURL),
+            .init(name: "Safari", url: safariURL),
+            .init(name: "Notes", url: URL(fileURLWithPath: "/Applications/Notes.app")),
+        ]
+        let all = all
+
+        func makeExecutor(boundPID: pid_t? = nil, appNames: [pid_t: String] = [:], defaultBrowser: URL? = safariURL,
+                          launchedPID: pid_t = 5050, window: CGRect? = nil) -> (Executor, () -> [(URL, URL)]) {
+            let ex = Executor(mode: .background, poster: RecordingPoster())
+            var opened: [(URL, URL)] = []
+            ex.displays = { all }
+            ex.installedApps = { installed }
+            ex.isRunning = { _ in true }
+            ex.appNameForPID = { appNames[$0] }
+            ex.defaultBrowserURL = { _ in defaultBrowser }
+            ex.openURLInApp = { url, appURL in
+                opened.append((url, appURL))
+                return .success(launchedPID)
+            }
+            ex.openURLFallback = { _ in false }
+            ex.frontWindow = { _ in window }
+            ex.uptime = { 0 }
+            ex.pause = { _ in }
+            if let boundPID { ex.bind(to: boundPID) }
+            return (ex, { opened })
+        }
+
+        // 1. Explicit app ("Chrome browser" alias -> Google Chrome)
+        let (ex1, opened1) = makeExecutor(window: onD2)
+        let r1 = ex1.execute(.openURL(url: "https://youtube.com", app: "Chrome browser"), mapping: nil)
+        #expect(r1.ok && r1.via == "workspace")
+        #expect(opened1().count == 1 && opened1()[0].1 == chromeURL)
+        #expect(r1.observed == ["app": "Google Chrome", "url": "https://youtube.com", "window_visible": "true", "display": "9002"])
+        #expect(ex1.targetPID(at: nil) == 5050)
+
+        // 2. No explicit app, bound app is a browser ("Dia") -> opens directly in Dia
+        let (ex2, opened2) = makeExecutor(boundPID: 88, appNames: [88: "Dia"], launchedPID: 88, window: leftHalfOfD3)
+        let r2 = ex2.execute(.openURL(url: "https://example.com/docs", app: nil), mapping: nil)
+        #expect(r2.ok && opened2().count == 1 && opened2()[0].1 == diaURL)
+        #expect(r2.observed["app"] == "Dia" && r2.observed["display"] == "9003")
+
+        // 3. No explicit app, bound app is NOT a browser ("Notes") -> uses default browser (Safari)
+        let (ex3, opened3) = makeExecutor(boundPID: 99, appNames: [99: "Notes"], defaultBrowser: safariURL, launchedPID: 9090, window: onD2)
+        let r3 = ex3.execute(.openURL(url: "https://apple.com", app: nil), mapping: nil)
+        #expect(r3.ok && opened3().count == 1 && opened3()[0].1 == safariURL)
+        #expect(r3.observed["app"] == "Safari" && r3.observed["display"] == "9002")
+        #expect(ex3.targetPID(at: nil) == 9090)
+
+        // 4. Rejects bad URL schemes in both background and dry-run modes
+        for bad in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi", "ssh://host"] {
+            let out = ex1.execute(.openURL(url: bad, app: nil), mapping: nil)
+            #expect(!out.ok && out.error == "bad_url")
+            let dry = Executor(mode: .dryRun, poster: RecordingPoster()).execute(.openURL(url: bad, app: nil), mapping: nil)
+            #expect(!dry.ok && dry.error == "bad_url")
+        }
+        #expect(opened1().count == 1)  // bad URLs never invoke NSWorkspace
+    }
+
+    @Test func openURLSwitchesDisplayAndHandlesStructuredWireCommand() async {
+        let s = session([5050: leftHalfOfD3], mode: .background)
+        let c = capturer(for: s)
+        let diaURL = URL(fileURLWithPath: "/Applications/Dia.app")
+        s.executor.installedApps = { [.init(name: "Dia", url: diaURL)] }
+        s.executor.isRunning = { _ in true }
+        s.executor.openURLInApp = { _, _ in .success(5050) }
+
+        let goodCmd = WireCommand(cmdID: "u1", mode: "background", verb: "open_url",
+                                  args: ["url": "https://youtube.com", "app": "Dia"])
+        let badCmd = WireCommand(cmdID: "u2", mode: "background", verb: "open_url",
+                                 args: ["url": "javascript:alert(1)"])
+        let out = await run(s, [goodCmd, badCmd])
+        #expect(out.count == 2)
+        #expect(out[0].ok && out[0].observed["display"] == "9003" && out[0].observed["app"] == "Dia")
+        #expect(c.captured == d3)
+        #expect(!out[1].ok && out[1].error == "bad_url")
+    }
+
     // MARK: On real displays
 
     /// `OPENSKYDIVE_LIVE_DISPLAYS=1 app/scripts/test.sh --filter ForReal` with

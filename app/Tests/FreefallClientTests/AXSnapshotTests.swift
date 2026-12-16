@@ -56,6 +56,46 @@ import Testing
         #expect(focus("AXTextField", "AXSecureTextField") == FocusedElement(isTextField: false, role: "AXSecureTextField", title: ""))
     }
 
+    @Test func addressBarDetectionDistinguishesOmniboxSearchAndEditors() {
+        // Chrome omnibox (description keyword + browser single-line text field)
+        let chromeOmnibox = FocusedElement(role: "AXTextField", subrole: "", names: ["", "Address and search bar", ""], appName: "Google Chrome")
+        #expect(chromeOmnibox.isTextField && chromeOmnibox.isAddressBar)
+        // Dia / Safari single-line address bar even without descriptive label
+        let diaBar = FocusedElement(role: "AXComboBox", subrole: "", names: [], appName: "Dia")
+        #expect(diaBar.isTextField && diaBar.isAddressBar)
+        let safariBar = FocusedElement(role: "AXTextField", subrole: "", names: [], appName: "Safari")
+        #expect(safariBar.isTextField && safariBar.isAddressBar)
+        // Generic AXSearchField role or subrole (even in a non-browser app)
+        #expect(FocusedElement(role: "AXSearchField", subrole: "", names: ["Search"], appName: "Notes").isAddressBar)
+        #expect(FocusedElement(role: "AXTextField", subrole: "AXSearchField", names: [], appName: "Finder").isAddressBar)
+        // Non-browser AXTextField with search/url identifier
+        #expect(FocusedElement(role: "AXTextField", subrole: "", names: [], identifier: "url-input", appName: "Slack").isAddressBar)
+        // Notes AXTextArea must NOT be treated as an address bar
+        let notesBody = FocusedElement(role: "AXTextArea", subrole: "", names: ["Body"], appName: "Notes")
+        #expect(notesBody.isTextField && !notesBody.isAddressBar)
+        // Webpage textarea or contentEditable AXWebArea in a browser must NOT be treated as an address bar
+        let webTextArea = FocusedElement(role: "AXTextArea", subrole: "", names: ["Comment"], appName: "Google Chrome")
+        #expect(webTextArea.isTextField && !webTextArea.isAddressBar)
+        let webArea = FocusedElement(role: "AXWebArea", subrole: "", names: ["Google Docs"], appName: "Dia")
+        #expect(!webArea.isAddressBar)
+        // Non-browser plain text field must NOT be treated as an address bar
+        let plainField = FocusedElement(role: "AXTextField", subrole: "", names: ["Subject"], appName: "Mail")
+        #expect(plainField.isTextField && !plainField.isAddressBar)
+        // Password field inside a browser must NEVER be treated as text or address bar
+        let pwInChrome = FocusedElement(role: "AXTextField", subrole: "AXSecureTextField", names: ["Password"], appName: "Google Chrome")
+        #expect(!pwInChrome.isTextField && !pwInChrome.isAddressBar)
+    }
+
+    @MainActor @Test func finalPayloadIncludesFocusedIsAddressBar() {
+        let s = ClientSession(config: SessionConfig())
+        let omnibox = VoiceContext(app: BoundApp(pid: 10, name: "Google Chrome"),
+                                   focused: FocusedElement(role: "AXTextField", subrole: "", names: ["", "Address and search bar"], appName: "Google Chrome"))
+        let notes = VoiceContext(app: BoundApp(pid: 11, name: "Notes"),
+                                 focused: FocusedElement(role: "AXTextArea", subrole: "", names: ["Body"], appName: "Notes"))
+        #expect(s.finalPayload("youtube", context: omnibox, ax: nil).focused_is_address_bar == true)
+        #expect(s.finalPayload("hello", context: notes, ax: nil).focused_is_address_bar == false)
+    }
+
     @Test func trackerRemembersTheLastAppThatIsNotUs() {
         var front: BoundApp? = BoundApp(pid: 10, name: "Notes")
         var dead: Set<pid_t> = []

@@ -37,10 +37,10 @@ Tools:
 - act(lines): run OpenSkydive command lines in order, one per item:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press cmd+a       wait 300
-    open_app "Name"    tile left|right|max|main              label @"target" "text"
-    box X Y W H ["text"]                   copy_region X Y W H
+    open_app "Name"    open_url "https://..." ["Browser"]    tile left|right|max|main
+    label @"target" "text"    box X Y W H ["text"]           copy_region X Y W H
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); OpenSkydive locates it. A ref from find (@t1) also works. Never write coordinates, except in box and copy_region: their X Y W H are on a 0-1000 grid over the screen, 0 0 at the top left.
-  Use open_app to open or switch to an app. label and box only draw on the screen, to show the user where something is. copy_region copies that part of the screen as an image. tile moves the front window.
+  Use open_app to open or switch to an app. To navigate to a URL or search YouTube, Google, or GitHub directly, prefer open_url "https://..." over pressing cmd+l, typing, and pressing return. label and box only draw on the screen, to show the user where something is. copy_region copies that part of the screen as an image. tile moves the front window.
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
@@ -52,7 +52,7 @@ If a tool fails, fix it or tell the user in a few words. If the user corrects yo
 TOOLS = [
     ToolSpec(
         "act",
-        "Run OpenSkydive command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait, open_app \"Name\", tile left, label @\"target\" \"text\", box X Y W H, copy_region X Y W H). Use @\"description\" or a find ref instead of coordinates.",
+        "Run OpenSkydive command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait, open_app \"Name\", open_url \"https://...\", tile left, label @\"target\" \"text\", box X Y W H, copy_region X Y W H). Use @\"description\" or a find ref instead of coordinates.",
         {
             "type": "object",
             "properties": {"lines": {"type": "array", "items": {"type": "string"}, "description": "One command per item."}},
@@ -365,7 +365,7 @@ class LiveAgent:
 
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
-        m = REF.search(line)
+        m = None if line.lstrip().lower().startswith("open_url") else REF.search(line)
         if m:
             desc = m.group(1) or m.group(2)
             if desc:

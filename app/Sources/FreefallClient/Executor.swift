@@ -84,6 +84,10 @@ public final class Executor {
     var screens: () -> [ScreenArea] = ScreenArea.current
     var installedApps: () -> [AppCatalog.Entry] = { AppCatalog.installed() }
     var launchApp: (URL) -> Result<pid_t, AppCatalog.LaunchError> = AppCatalog.launch
+    var openURLInApp: (URL, URL) -> Result<pid_t, AppCatalog.LaunchError> = AppCatalog.openURL(_:withAppAt:)
+    var defaultBrowserURL: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+    var openURLFallback: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var appNameForPID: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.localizedName }
     var isRunning: (URL) -> Bool = AppCatalog.isRunning
     var displays: () -> [DisplayGeometry] = Displays.all
     var frontWindow: (pid_t) -> CGRect? = Displays.frontWindow(of:)
@@ -212,6 +216,9 @@ public final class Executor {
     public func execute(_ cmd: Command, mapping: Mapping?, epoch: Int? = nil) -> ExecOutcome {
         activeEpoch = epoch ?? self.epoch
         if cancelled { return ExecOutcome(ok: false, error: "\(PostError.cancelled)", via: "none") }
+        if case .openURL(let url, _) = cmd, SafeURL.validate(url) == nil {
+            return ExecOutcome(ok: false, error: "bad_url", via: "none")
+        }
         if mode != .dryRun, let out = native(cmd, mapping: mapping) { return out }
         var planHeld = held
         let planned: [OSEvent]

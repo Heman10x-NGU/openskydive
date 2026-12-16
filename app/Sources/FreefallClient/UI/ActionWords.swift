@@ -24,6 +24,7 @@ public enum ActionWords {
         case .copyRegion: return "Copying a region"
         case .tile: return "Moving the window"
         case .openApp(let name): return "Opening \(name)"
+        case .openURL(let url, _): return "Opening \(SafeURL.host(of: url) ?? clipped(url))"
         case .say, .done, .note, .taskAdd, .taskActivate, .taskDone, .box, .label: return nil
         }
     }
@@ -123,6 +124,9 @@ public struct ConfirmPrompt: Equatable, Sendable {
         case .copyRegion: return ("Copy this part of the screen?", "Copy")
         case .tile: return ("Move the window?", "Move")
         case .openApp(let name): return ("Open \(name)?", "Open")
+        case .openURL(let url, let app):
+            let host = SafeURL.host(of: url) ?? ActionWords.clipped(url)
+            return ("Open \(host)\(app.map { " in \($0)" } ?? "")?", "Open")
         default: return phrase(line)
         }
     }

@@ -72,7 +72,8 @@ extension ClientSession {
         let fits = mapping != nil && (mapping == latest || mapping == capturer?.expectedMapping)
         return InputTextFinal(text: text, focusedIsText: context.focused.isTextField, focusedRole: context.focused.role,
                               appName: context.app?.name ?? "", appPID: context.app?.pid,
-                              axSnapshot: fits ? ax : nil, display: captureDisplay)
+                              axSnapshot: fits ? ax : nil, display: captureDisplay,
+                              focusedIsAddressBar: context.focused.isAddressBar)
     }
 
     // MARK: - ChatGPT sign-in (the answers arrive in `events.auth`)

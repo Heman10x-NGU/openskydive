@@ -59,6 +59,44 @@ public struct VoiceContext: Equatable, Sendable {
     }
 }
 
+/// Adjusts the end-of-speech silence window using the latest partial
+/// transcript: longer after a dangling connector, shorter after a complete
+/// short instant command.
+public enum AdaptivePause {
+    public static let danglingPause = 0.85
+    public static let instantPause = 0.22
+
+    public static let danglingWords: Set<String> = [
+        "for", "to", "and", "or", "but", "with", "about", "in", "on", "of",
+        "at", "from", "into", "the", "a", "an", "my", "this", "that", "then",
+        "open", "click", "search",
+    ]
+
+    public static let instantCommands: Set<String> = [
+        "scroll down", "scroll up", "more", "a little more", "a bit more",
+        "keep scrolling", "new tab", "close tab", "go back", "go forward",
+        "undo", "copy", "reload", "refresh", "left half", "right half",
+        "maximize", "zoom in", "zoom out", "stop", "cancel",
+    ]
+
+    public static func seconds(for partial: String?, base: Double = ParakeetVoiceEngine.defaultEndOfSpeechPause) -> Double {
+        guard let partial else { return base }
+        let words = partial
+            .lowercased()
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
+            .map(String.init)
+        guard let last = words.last else { return base }
+        let normalized = words.joined(separator: " ")
+        if instantCommands.contains(normalized) {
+            return min(base, instantPause)
+        }
+        if danglingWords.contains(last) {
+            return max(base, danglingPause)
+        }
+        return base
+    }
+}
+
 // MARK: - Engine
 
 /// One-button voice. While on, the microphone feeds a speech detector on this
@@ -137,6 +175,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
         var samples: [Float]
         /// How many of `samples` the last partial transcript had.
         var partialSamples = 0
+        /// Most recent partial transcript for this utterance, for adaptive endpointing.
+        var latestPartial: String?
     }
 
     private let source: any VoiceAudioSource
@@ -330,9 +370,10 @@ public final class ParakeetVoiceEngine: ObservableObject {
         while pending.count >= VoiceAudio.chunk, let detector = models?.detector {
             let chunk = Array(pending.prefix(VoiceAudio.chunk))
             pending.removeFirst(VoiceAudio.chunk)
+            let currentPause = AdaptivePause.seconds(for: utterance?.latestPartial, base: endOfSpeechPause)
             let event: SpeechEvent?
             do {
-                event = try await detector.process(chunk, pause: endOfSpeechPause)
+                event = try await detector.process(chunk, pause: currentPause)
             } catch {
                 if session == mine { onError?("Speech detection failed: \(error.localizedDescription)") }
                 continue
@@ -381,6 +422,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
             self.partial = nil
             // The user finished, went on to another sentence or turned it off meanwhile.
             guard let text, !text.isEmpty, self.utterance?.id == u.id, self.session == mine, self.cancelEpoch == epoch else { return }
+            self.utterance?.latestPartial = text
             self.onPartial?(text)
         }
     }

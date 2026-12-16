@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
-from ..commands import Command
+from ..commands import Command, validate_app_name, validate_url
 from ..decide import base as q
 from ..decide.base import Answer, Decider
 from ..decide.local import LocalDecider
@@ -35,7 +35,7 @@ DENY_TEXT = re.compile(
 # decider that scores a button low never drops a confirmation the built-in rules ask for.
 RISKY_LABEL = re.compile(
     r"\b(delete|remove|erase|trash|send|sent|submit|buy|purchase|pay|payment|checkout|check\s+out|"
-    r"order|transfer|wire|publish|post|tweet|confirm|unsubscribe|uninstall|format|quit|reset|"
+    r"order|transfer|wire|publish|post|comment|tweet|confirm|unsubscribe|uninstall|format|quit|reset|"
     r"drop\s+table|permanently|sign\s*out|log\s*out)\b",
     re.I,
 )
@@ -63,6 +63,63 @@ SENSITIVE_TYPE_APPS = frozenset({
     "co.zeit.hyper",
     "com.apple.systempreferences",
 })
+CHAT_OR_MAIL_APPS = frozenset({
+    "mail",
+    "apple mail",
+    "com.apple.mail",
+    "messages",
+    "imessage",
+    "com.apple.mobilesms",
+    "slack",
+    "com.tinyspeck.slackmacgap",
+    "discord",
+    "com.hnc.discord",
+    "whatsapp",
+    "net.whatsapp.whatsapp",
+    "telegram",
+    "ru.keepcoder.telegram",
+    "signal",
+    "org.whispersystems.signal-desktop",
+    "outlook",
+    "microsoft outlook",
+    "com.microsoft.outlook",
+    "spark",
+    "superhuman",
+    "mimestream",
+    "thunderbird",
+    "teams",
+    "microsoft teams",
+})
+BROWSER_APPS = frozenset({
+    "safari",
+    "com.apple.safari",
+    "google chrome",
+    "chrome",
+    "com.google.chrome",
+    "dia",
+    "company.thebrowser.dia",
+    "arc",
+    "company.thebrowser.browser",
+    "firefox",
+    "org.mozilla.firefox",
+    "brave browser",
+    "brave",
+    "com.brave.browser",
+    "microsoft edge",
+    "edge",
+    "com.microsoft.edgemac",
+    "opera",
+    "vivaldi",
+    "zen",
+    "zen browser",
+    "comet",
+    "orion",
+    "chromium",
+})
+SEARCH_BAR_LABEL = re.compile(
+    r"\b(?:search|address(?:\s+and\s+search)?(?:\s+bar)?|url|location)\b",
+    re.I,
+)
 CONFIRM_COMBOS = [
     {"cmd", "delete"},
     {"cmd", "shift", "delete"},
@@ -93,9 +150,27 @@ class Verdict:
     backend: str = ""
 
 
+def _norm_app(name: str | None) -> str:
+    return (name or "").strip().lower().removesuffix(".app")
+
+
+def _norm_keys(keys: list[str]) -> set[str]:
+    return {k.removeprefix("right") if k.startswith("right") and k != "right" else k for k in keys}
+
+
 def is_sensitive_app(name: str | None) -> bool:
     """Terminals and System Settings: text typed there can change the system."""
-    return (name or "").strip().lower().removesuffix(".app") in SENSITIVE_TYPE_APPS
+    return _norm_app(name) in SENSITIVE_TYPE_APPS
+
+
+def is_chat_or_mail_app(name: str | None) -> bool:
+    """Mail and chat apps where bare Return can send a message."""
+    return _norm_app(name) in CHAT_OR_MAIL_APPS
+
+
+def is_browser_app(name: str | None) -> bool:
+    """Web browsers where URL / search bar navigation uses bare Return."""
+    return _norm_app(name) in BROWSER_APPS
 
 
 def is_field_dictation(cmd: Command) -> bool:
@@ -135,6 +210,7 @@ class SafetyGate:
         levels: int = len(q.RISK_CRITERIA),
         confirm: Callable[[Command, Verdict], Awaitable[bool]] | None = None,
         live: bool = False,
+        focused_is_address_bar: bool = False,
     ):
         self.decider = decider
         self.fallback = LocalDecider()
@@ -145,12 +221,82 @@ class SafetyGate:
         self.confirm = confirm
         self.live = live
         self.held: set[str] = set()
+        self.focused_is_address_bar = focused_is_address_bar
+        # 0 = idle, 1 = focused URL/search bar (cmd+l / browser search click),
+        # 2 = typed single-line query into that bar -> next bare Return is navigation.
+        self._nav_stage: int = 0
+
+    def _is_safe_navigation_return(self, cmd: Command) -> bool:
+        if is_sensitive_app(cmd.app) or is_chat_or_mail_app(cmd.app):
+            return False
+        if cmd.role == "AXSearchField":
+            return True
+        if cmd.navigation_return:
+            return True
+        if self._nav_stage >= 2:
+            return True
+        if self.focused_is_address_bar:
+            return True
+        return False
+
+    def _record_nav_state(self, cmd: Command) -> None:
+        if cmd.verb == "wait":
+            return
+        if cmd.verb == "press":
+            keys = _norm_keys(cmd.args["keys"])
+            if keys == {"cmd", "l"}:
+                self._nav_stage = 0 if (is_sensitive_app(cmd.app) or is_chat_or_mail_app(cmd.app)) else 1
+                return
+            if keys == {"cmd", "t"} and is_browser_app(cmd.app):
+                self._nav_stage = 1
+                return
+            if keys in ({"cmd", "a"}, {"delete"}, {"backspace"}) and self._nav_stage in (1, 2):
+                return
+            self._nav_stage = 0
+            if keys == {"return"}:
+                self.focused_is_address_bar = False
+            return
+        if cmd.verb == "type":
+            text = cmd.args.get("text", "")
+            single_line = "\n" not in text and "\r" not in text
+            safe_app = not (is_sensitive_app(cmd.app) or is_chat_or_mail_app(cmd.app))
+            if single_line and safe_app and (
+                self._nav_stage == 1
+                or self.focused_is_address_bar
+                or cmd.role == "AXSearchField"
+                or (is_browser_app(cmd.app) and cmd.role in {"AXComboBox", "AXTextField"} and SEARCH_BAR_LABEL.search(cmd.target_label or ""))
+            ):
+                self._nav_stage = 2
+            else:
+                self._nav_stage = 0
+            return
+        if cmd.verb in {"click", "double"}:
+            if is_browser_app(cmd.app) and (
+                cmd.role in {"AXSearchField", "AXComboBox"}
+                or (cmd.target_label and SEARCH_BAR_LABEL.search(cmd.target_label))
+            ):
+                self._nav_stage = 1
+            else:
+                self._nav_stage = 0
+                self.focused_is_address_bar = False
+            return
+        self._nav_stage = 0
+        if cmd.verb in {"open_app", "open_url"}:
+            self.focused_is_address_bar = False
 
     def rule_check(self, cmd: Command) -> Verdict | None:
         raw = cmd.raw or ""
         label = cmd.target_label or ""
         if DENY_TEXT.search(raw) or (label and DENY_TEXT.search(label)):
             return Verdict("deny", "dangerous shell text")
+        if cmd.verb == "open_url":
+            url = cmd.args.get("url", "")
+            if not isinstance(url, str) or validate_url(url) is None:
+                return Verdict("deny", "unsafe or invalid URL")
+            app = cmd.args.get("app")
+            if app is not None and (not isinstance(app, str) or validate_app_name(app) is None):
+                return Verdict("deny", "invalid app name")
+            return None
         if cmd.verb == "type":
             text = cmd.args.get("text", "")
             if DENY_TEXT.search(text):
@@ -167,13 +313,12 @@ class SafetyGate:
             if cmd.verb in {"click", "double"} and RISKY_LABEL.search(raw):
                 return Verdict("confirm", f"risky target in {raw!r}")
         if cmd.verb == "press":
-            keys = {k.removeprefix("right") if k.startswith("right") and k != "right" else k
-                    for k in cmd.args["keys"]}
+            keys = _norm_keys(cmd.args["keys"])
             if {"cmd", "v"} <= keys or {"control", "v"} <= keys:
                 return Verdict("confirm", "clipboard contents are unknown")
             if any(c <= keys for c in CONFIRM_COMBOS):
                 return Verdict("confirm", f"irreversible key combo {'+'.join(cmd.args['keys'])}")
-            if keys == {"return"} and cmd.role != "AXSearchField":
+            if keys == {"return"} and not self._is_safe_navigation_return(cmd):
                 return Verdict("confirm", "bare return outside search field")
         return None
 
@@ -183,7 +328,9 @@ class SafetyGate:
         if self.mode == "off" or cmd.verb not in CHECK_VERBS:
             return False
         if cmd.verb == "press":
-            keys = set(cmd.args["keys"])
+            keys = _norm_keys(cmd.args["keys"])
+            if keys == {"return"} and self._is_safe_navigation_return(cmd):
+                return False
             return not (keys <= SAFE_KEYS or keys in SAFE_COMBOS)
         # rule_check has already stopped shell text, newlines and sensitive apps.
         return not is_field_dictation(cmd)
@@ -259,6 +406,7 @@ class SafetyGate:
                     self.held.clear()
                 else:
                     self.held.discard(cmd.args["key"])
+            self._record_nav_state(cmd)
         return v
 
 

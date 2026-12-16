@@ -9,7 +9,7 @@ from ..act.executor import Executor, ExecResult
 from ..brain.loop import Brain
 from ..clock import ActionTiming
 from ..commands import MUTATING, POINTER, Command, parse_line
-from ..safety.gate import SafetyGate, Verdict, is_sensitive_app
+from ..safety.gate import SafetyGate, Verdict, _norm_keys, is_chat_or_mail_app, is_sensitive_app
 
 
 APP_NOT_INSTALLED = "app_not_installed"  # the client's error for an unknown app name
@@ -74,6 +74,7 @@ class WireGate(SafetyGate):
             threshold=cfg.risk_threshold,
             timeout_s=cfg.risk_timeout_s,
             mode=cfg.risk_check,
+            focused_is_address_bar=bool(getattr(session, "focused_is_address_bar", False)),
         )
 
         self.held = session.held
@@ -148,6 +149,10 @@ class WireGate(SafetyGate):
             for app in (self.s.current_app(), self.s.bound_app):
                 if is_sensitive_app(app):
                     return Verdict("confirm", f"typing into sensitive app {app!r}", v.risk, v.decision_ms, v.backend)
+        if v.action == "allow" and cmd.verb == "press" and _norm_keys(cmd.args["keys"]) == {"return"}:
+            for app in (self.s.current_app(), self.s.bound_app):
+                if is_sensitive_app(app) or is_chat_or_mail_app(app):
+                    return Verdict("confirm", f"bare return in {app!r}", v.risk, v.decision_ms, v.backend)
         return super().ordered_verdict(cmd, v)
 
     async def finalize(self, cmd, v):
@@ -160,7 +165,10 @@ class WireGate(SafetyGate):
             risk=v.risk,
             reason=v.reason,
         )
-        return await super().finalize(cmd, v)
+        res = await super().finalize(cmd, v)
+        if not self.focused_is_address_bar:
+            s.focused_is_address_bar = False
+        return res
 
 
 class DryRunOnly(ValueError):
@@ -245,6 +253,9 @@ class WireSink(Executor):
             frame_seq=seq,
             mode=s.mode,
         )
+        if cmd.verb == "open_url":
+            item["verb"] = "open_url"
+            item["args"] = dict(cmd.args)
         if cmd.anchor:
             item["anchor"] = cmd.anchor
         if getattr(s, "bound_pid", None) is not None:
@@ -264,9 +275,13 @@ class WireSink(Executor):
             self.observed = reply["observed"]
         if cmd.verb == "open_app":
             s.app_opened(cmd.args["app"])
+        elif cmd.verb == "open_url":
+            opened = self.observed.get("app") or cmd.args.get("app") or ""
+            if isinstance(opened, str) and opened.strip():
+                s.app_opened(opened.strip())
         if cmd.verb in MUTATING:
             s.acted.append((posted_t, cmd.verb, cmd.raw))
-        if cmd.verb in ("open_app", "tile") and (display := self.observed_display()) is not None:
+        if cmd.verb in ("open_app", "open_url", "tile") and (display := self.observed_display()) is not None:
             s.want(display)
             await s.on_display()
         return ExecResult(cmd, posted_t=posted_t)

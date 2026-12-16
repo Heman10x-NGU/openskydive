@@ -257,11 +257,11 @@ public final class ClientSession {
     /// What new screen coordinates belong to: the display capture is moving to, else the newest frame.
     var expectedMapping: Mapping? { capturer?.expectedMapping ?? latest }
 
-    /// `open_app` and `tile` report where their window is now.
+    /// `open_app`, `open_url` and `tile` report where their window is now.
     func followResult(_ command: Command, _ out: ExecOutcome) {
         guard out.ok else { return }
         switch command {
-        case .openApp, .tile:
+        case .openApp, .openURL, .tile:
             if config.targetApp != nil {
                 followDisplay(of: nil)
             } else if let id = out.observed["display"].flatMap(UInt32.init) {
@@ -621,11 +621,17 @@ public final class ClientSession {
         }
         let ticket = generation
         var mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
-        let parsed = CommandParser.parse(cmd.line, width: mapping?.shotW, height: mapping?.shotH)
+        let parsed: ParsedLine?
+        if let verb = cmd.verb, let structured = Command.parse(verb: verb, args: cmd.args ?? [:]) {
+            parsed = ParsedLine(raw: cmd.line.isEmpty ? verb : cmd.line, index: 0, result: structured)
+        } else {
+            parsed = CommandParser.parse(cmd.line, width: mapping?.shotW, height: mapping?.shotH)
+        }
         guard let p = parsed, var command = p.command else {
             var reason = "unparsed"
             if case .rejected(let r)? = parsed?.result { reason = r }
-            finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
+            let error = reason == "bad_url" ? "bad_url" : "bad_command: \(reason)"
+            finish(cmd, ExecOutcome(ok: false, error: error, via: "none"))
             return
         }
         let callout = Self.callout(command)

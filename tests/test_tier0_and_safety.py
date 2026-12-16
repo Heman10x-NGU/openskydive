@@ -311,7 +311,9 @@ def test_tier0_12_shortcuts_tiling_open_app_and_micro_repeat():
     assert fp.match("open Safari").commands[0].raw == 'open_app "Safari"'
     assert fp.match("switch to Visual Studio Code").commands[0].raw == 'open_app "Visual Studio Code"'
     assert fp.match("open /etc/passwd") is None
-    assert fp.match("open https://example.com") is None
+    assert fp._parse_open_app("open https://example.com") is None
+    assert fp.match("open https://example.com").commands[0].raw == 'open_url "https://example.com"'
+    assert fp.match("open javascript:alert(1)") is None
     assert fp.match("open Safari; rm -rf /") is None
     assert fp.match("open the settings menu and click save") is None
 

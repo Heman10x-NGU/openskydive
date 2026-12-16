@@ -10,8 +10,9 @@ import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
+from urllib.parse import quote_plus, urlsplit
 
-from .commands import Command, validate_app_name
+from .commands import Command, validate_app_name, validate_url
 from .live.resolve import exact_click_command
 
 REPEAT_WINDOW_S = 60.0  # people read for a while between scrolls
@@ -64,9 +65,11 @@ REPEAT_LESS_RE = re.compile(
 )
 
 OPEN_APP_RE = re.compile(
-    r"^(?:open|launch|switch\s+to|focus\s+app)\s+(.+?)(?:\s+app)?$",
+    r"^(?:open|launch|switch\s+to|focus\s+app)\s+(.+?)$",
     re.I,
 )
+APP_SUFFIX_RE = re.compile(r"\s+(?:app|browser|application)$", re.I)
+NAV_LEADIN_RE = re.compile(r"^\s*(?:(?:first|now|then|okay|ok|hey|so)\b\s*,?\s*)+", re.I)
 CLICK_TARGET_RE = re.compile(
     r"^(?:click|press|tap|focus)(?:\s+on)?\s+(?:the\s+)?(.+)$",
     re.I,
@@ -76,10 +79,82 @@ ROLE_SUFFIX_RE = re.compile(
     re.I,
 )
 URL_OR_SENTENCE_RE = re.compile(
-    r"(?:\.(?:com|org|net|io|ai|dev|gov|edu|co|app)\b|^www\.|\b(?:and|then|for|with|from|into|that|this|my|your)\b)",
+    r"(?:^[a-z][a-z0-9+.-]*:|\.(?:com|org|net|io|ai|dev|gov|edu|co|app|gg|tv|xyz|me)\b|^www\.|"
+    r"\b(?:and|then|for|with|from|into|that|this|my|your)\b)",
     re.I,
 )
-OPEN_DETERMINER_RE = re.compile(r"^(?:a|an|the|my|this|that|some)\s+", re.I)
+OPEN_DETERMINER_RE = re.compile(r"^(?:a|an|the|my|this|that|some)(?:\s+|$)", re.I)
+APP_CONNECTOR_RE = re.compile(r"\b(?:in|on|of|to|a|an|the)\b", re.I)
+
+VALID_TLDS = frozenset({
+    "com", "org", "net", "io", "ai", "dev", "app", "co", "edu", "gov", "gg", "tv", "xyz", "me",
+})
+BROWSER_ALIASES: dict[str, str] = {
+    "chrome": "Google Chrome",
+    "google chrome": "Google Chrome",
+    "dia": "Dia",
+    "diya": "Dia",
+    "deya": "Dia",
+    "the uh": "Dia",
+    "safari": "Safari",
+    "arc": "Arc",
+    "firefox": "Firefox",
+    "brave": "Brave Browser",
+    "brave browser": "Brave Browser",
+    "edge": "Microsoft Edge",
+    "microsoft edge": "Microsoft Edge",
+    "opera": "Opera",
+    "vivaldi": "Vivaldi",
+    "zen": "Zen Browser",
+    "zen browser": "Zen Browser",
+    "comet": "Comet",
+    "orion": "Orion",
+    "chromium": "Chromium",
+}
+APP_ALIASES: dict[str, str] = {
+    **BROWSER_ALIASES,
+    "the uh browser": "Dia",
+    "t3": "T3 Code (Beta)",
+    "t3 code": "T3 Code (Beta)",
+    "t three": "T3 Code (Beta)",
+    "t three code": "T3 Code (Beta)",
+    "vscode": "Visual Studio Code",
+    "vs code": "Visual Studio Code",
+}
+
+IN_BROWSER_RE = re.compile(r"^(?P<head>.+?)\s+(?:in|on|using)\s+(?P<browser>.+)$", re.I)
+OPEN_URL_VERB_RE = re.compile(
+    r"^(?:open|go\s+to|navigate\s+to|visit|browse\s+to|launch)\s+(?P<target>.+)$",
+    re.I,
+)
+YOUTUBE_SEARCH_RE = re.compile(
+    r"^(?:"
+    r"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?youtube(?:\.com)?(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?youtube)?\s+for\s+|"
+    r"search(?:\s+on)?\s+youtube(?:\.com)?\s+for\s+|"
+    r"youtube\s+search(?:\s+for)?\s+"
+    r")(?P<query>.+)$",
+    re.I,
+)
+GOOGLE_SEARCH_RE = re.compile(
+    r"^(?:"
+    r"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?google(?:\.com)?(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?google)?\s+for\s+|"
+    r"search(?:\s+on)?\s+(?:google(?:\.com)?|the\s+web|online)\s+for\s+|"
+    r"google\s+search(?:\s+for)?\s+"
+    r")(?P<query>.+)$",
+    re.I,
+)
+GITHUB_SEARCH_RE = re.compile(
+    r"^(?:"
+    r"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?github(?:\.com)?(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?github)?\s+for\s+|"
+    r"search(?:\s+on)?\s+github(?:\.com)?\s+for\s+"
+    r")(?P<query>.+)$",
+    re.I,
+)
+SEARCH_FOLLOWUP_RE = re.compile(
+    r"\b(?:and|then)\s+(?:click|open|play|select|press|scroll|type|download|copy|comment|subscribe)\b",
+    re.I,
+)
+EXPLICIT_SCHEME_RE = re.compile(r"^([a-z][a-z0-9+.-]*):", re.I)
 
 STATIC_SHORTCUTS: list[tuple[re.Pattern[str], list[str]]] = [
     (re.compile(r"^(?:open\s+(?:a\s+)?)?new\s+tab$", re.I), ["cmd", "t"]),
@@ -228,6 +303,8 @@ class FastPath:
             return True
         if any(p.match(norm) for p, _ in TILE_PATTERNS):
             return True
+        if self._parse_open_url(norm) is not None:
+            return True
         if self._parse_open_app(norm) is not None:
             return True
         return False
@@ -245,12 +322,122 @@ class FastPath:
                 return "up"
         return "down"
 
-    def _parse_open_app(self, norm: str) -> str | None:
-        m = OPEN_APP_RE.match(norm)
+    def _strip_nav_leadin(self, norm: str) -> str:
+        s = norm
+        while True:
+            nxt = strip_utterance(NAV_LEADIN_RE.sub("", s))
+            if nxt == s:
+                return s
+            s = nxt
+
+    def _resolve_browser_alias(self, text: str) -> str | None:
+        raw = " ".join(text.strip().strip("\"'“”").lower().split())
+        if not raw:
+            return None
+        if raw in BROWSER_ALIASES:
+            return BROWSER_ALIASES[raw]
+        stripped = APP_SUFFIX_RE.sub("", raw).strip()
+        if stripped in BROWSER_ALIASES:
+            return BROWSER_ALIASES[stripped]
+        if stripped.startswith("the "):
+            inner = stripped[4:].strip()
+            if inner in BROWSER_ALIASES:
+                return BROWSER_ALIASES[inner]
+        return None
+
+    def _extract_browser_suffix(self, text: str) -> tuple[str, str | None]:
+        m = IN_BROWSER_RE.match(text)
+        if not m:
+            return text, None
+        browser = self._resolve_browser_alias(m.group("browser"))
+        if browser is None:
+            return text, None
+        return m.group("head").strip(), browser
+
+    def _parse_open_url(self, norm: str) -> tuple[str, str | None] | None:
+        s = self._strip_nav_leadin(norm)
+        if not s:
+            return None
+        head, browser = self._extract_browser_suffix(s)
+
+        # 1. Direct web-search URLs (YouTube, Google/web, GitHub)
+        for pattern, template in (
+            (YOUTUBE_SEARCH_RE, "https://www.youtube.com/results?search_query={}"),
+            (GOOGLE_SEARCH_RE, "https://www.google.com/search?q={}"),
+            (GITHUB_SEARCH_RE, "https://github.com/search?q={}"),
+        ):
+            m = pattern.match(head)
+            if m:
+                query = m.group("query").strip().strip("\"'“”")
+                if not query or SEARCH_FOLLOWUP_RE.search(query):
+                    return None
+                url = validate_url(template.format(quote_plus(query)))
+                return (url, browser) if url is not None else None
+
+        # 2. Direct URL / domain navigation
+        m = OPEN_URL_VERB_RE.match(head)
         if not m:
             return None
-        candidate = m.group(1).strip().strip("\"'“”")
-        if not candidate or OPEN_DETERMINER_RE.match(candidate):
+        target = m.group("target").strip().strip("\"'“”")
+        if not target or any(ch.isspace() for ch in target):
+            return None
+
+        m_scheme = EXPLICIT_SCHEME_RE.match(target)
+        if m_scheme:
+            if m_scheme.group(1).lower() not in {"http", "https"}:
+                return None
+            url = validate_url(target)
+            return (url, browser) if url is not None else None
+
+        if target.lower().startswith("www."):
+            url = validate_url("https://" + target)
+            return (url, browser) if url is not None else None
+
+        # Bare domain with optional :port and /path?query#fragment: require a real TLD
+        # so prose like "version 2.0" or "dr. smith" is never treated as a URL.
+        candidate = "https://" + target
+        url = validate_url(candidate)
+        if url is None:
+            return None
+        host = (urlsplit(url).hostname or "").lower()
+        if "." not in host:
+            return None
+        tld = host.rsplit(".", 1)[-1]
+        if tld not in VALID_TLDS:
+            return None
+        return url, browser
+
+    def _parse_open_app(self, norm: str) -> str | None:
+        s = self._strip_nav_leadin(norm)
+        m = OPEN_APP_RE.match(s)
+        if not m:
+            return None
+        raw_candidate = m.group(1).strip().strip("\"'“”")
+        if not raw_candidate:
+            return None
+        low_raw = " ".join(raw_candidate.lower().split())
+        if low_raw in APP_ALIASES:
+            return APP_ALIASES[low_raw]
+
+        had_suffix = bool(APP_SUFFIX_RE.search(raw_candidate))
+        candidate = APP_SUFFIX_RE.sub("", raw_candidate).strip()
+        if not candidate:
+            return None
+        low_cand = " ".join(candidate.lower().split())
+        if low_cand in APP_ALIASES:
+            return APP_ALIASES[low_cand]
+
+        if had_suffix and re.match(r"^the\s+", candidate, re.I):
+            candidate = re.sub(r"^the\s+", "", candidate, count=1, flags=re.I).strip()
+            if not candidate:
+                return None
+            low_cand = " ".join(candidate.lower().split())
+            if low_cand in APP_ALIASES:
+                return APP_ALIASES[low_cand]
+            if APP_CONNECTOR_RE.search(candidate):
+                return None
+
+        if OPEN_DETERMINER_RE.match(candidate):
             return None
         if URL_OR_SENTENCE_RE.search(candidate):
             return None
@@ -385,7 +572,21 @@ class FastPath:
                     meta={"rule": "tile", "position": pos},
                 )
 
-        # 8. Safe open_app
+        # 8. Instant Tier 0 URL & web search (`open_url`)
+        parsed_url = self._parse_open_url(norm)
+        if parsed_url is not None:
+            url, browser = parsed_url
+            args_url: dict[str, Any] = {"url": url}
+            if browser:
+                args_url["app"] = browser
+            raw_url_cmd = f'open_url "{url}"' + (f' "{browser}"' if browser else "")
+            return FastPathResult(
+                kind="command",
+                commands=[Command("open_url", args_url, raw=raw_url_cmd, app=browser or "")],
+                meta={"rule": "open_url", "url": url, **({"app": browser} if browser else {})},
+            )
+
+        # 9. Safe open_app
         app_name = self._parse_open_app(norm)
         if app_name is not None:
             return FastPathResult(

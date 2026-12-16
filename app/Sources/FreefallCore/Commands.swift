@@ -10,6 +10,7 @@ import Foundation
 ///     task add "..." | task activate ID | task done ID | note "..."
 ///     box X Y W H ["caption"]   label X Y "text"   copy_region X Y W H
 ///     tile left|right|max|main  open_app "App name"
+///     open_url "https://..." ["App name"]
 ///
 /// Lenient like the Python parser: bullets, numbering, backticks, commas,
 /// `click(10, 20)` and smart quotes are accepted; prose returns nil.
@@ -40,6 +41,7 @@ public enum Command: Equatable, Sendable {
     case copyRegion(x: Int, y: Int, w: Int, h: Int)
     case tile(layout: String)  // a `TileLayout` raw value
     case openApp(name: String)
+    case openURL(url: String, app: String?)
 
     public var verb: String {
         switch self {
@@ -63,12 +65,13 @@ public enum Command: Equatable, Sendable {
         case .copyRegion: return "copy_region"
         case .tile: return "tile"
         case .openApp: return "open_app"
+        case .openURL: return "open_url"
         }
     }
 
     /// Commands that change the outside world.
     public var isMutating: Bool {
-        ["click", "double", "drag", "type", "press", "hold", "scroll", "copy_region", "tile", "open_app"].contains(verb)
+        ["click", "double", "drag", "type", "press", "hold", "scroll", "copy_region", "tile", "open_app", "open_url"].contains(verb)
     }
 
     /// The screenshot point a pointer command acts on (first point for drag).
@@ -95,6 +98,11 @@ public struct ParsedLine: Equatable, Sendable {
         case command(Command)
         case rejected(String)
     }
+    public init(raw: String, index: Int, result: Result) {
+        self.raw = raw
+        self.index = index
+        self.result = result
+    }
     public var command: Command? { if case .command(let c) = result { return c }; return nil }
 }
 
@@ -105,7 +113,7 @@ public enum CommandParser {
     static let verbs: Set<String> = [
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
         "wait", "inspect", "say", "done", "task", "note",
-        "box", "label", "copy_region", "tile", "open_app",
+        "box", "label", "copy_region", "tile", "open_app", "open_url",
     ]
     static let verbAliases: [String: String] = [
         "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -284,6 +292,16 @@ public enum CommandParser {
                 return verbWord.first?.isUppercase == true ? nil : bad("tile needs left|right|max|main")
             }
             return ok(.tile(layout: layout.rawValue))
+        case "open_url":
+            guard let (rawURL, rawApp) = parseOpenURLArgs(rest) else {
+                return verbWord.first?.isUppercase == true ? nil : bad("bad_url")
+            }
+            guard SafeURL.validate(rawURL) != nil else { return bad("bad_url") }
+            if let app = rawApp, !app.isEmpty {
+                guard AppName.isSafe(app) else { return bad("bad_app_name") }
+                return ok(.openURL(url: rawURL, app: app))
+            }
+            return ok(.openURL(url: rawURL, app: nil))
         case "press":
             guard let first = tokens.first else { return bad("press needs KEY[+KEY]") }
             let combo = rest.contains("+") ? Keys.parseCombo(rest.replacingOccurrences(of: " ", with: "")) : Keys.parseCombo(first)
@@ -324,6 +342,153 @@ public enum CommandParser {
             return nil
         }
     }
+
+    /// Parse `open_url` arguments: `"https://..."`, `"https://..." "App"`,
+    /// `https://...`, or `url="..." app="..."`.
+    static func parseOpenURLArgs(_ rest: String) -> (url: String, app: String?)? {
+        var s = rest.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix(":") { s = String(s.dropFirst()).trimmingCharacters(in: .whitespaces) }
+        guard !s.isEmpty else { return nil }
+
+        func takeArg(_ input: Substring) -> (value: String, tail: Substring)? {
+            let trimmed = input.drop(while: { $0.isWhitespace || $0 == "," })
+            guard let first = trimmed.first else { return nil }
+            if first == "\"" || first == "'" {
+                let quote = first
+                var i = trimmed.index(after: trimmed.startIndex)
+                var escaped = false
+                while i < trimmed.endIndex {
+                    let ch = trimmed[i]
+                    if escaped {
+                        escaped = false
+                    } else if ch == "\\" {
+                        escaped = true
+                    } else if ch == quote {
+                        let end = trimmed.index(after: i)
+                        return (unquote(String(trimmed[..<end])), trimmed[end...])
+                    }
+                    i = trimmed.index(after: i)
+                }
+                return (unquote(String(trimmed)), trimmed[trimmed.endIndex...])
+            }
+            let end = trimmed.firstIndex(where: { $0.isWhitespace || $0 == "," }) ?? trimmed.endIndex
+            return (String(trimmed[..<end]), trimmed[end...])
+        }
+
+        func stripKey(_ sub: Substring, key: String) -> Substring {
+            let t = sub.drop(while: { $0.isWhitespace || $0 == "," })
+            let lower = t.lowercased()
+            for sep in ["=", ":"] {
+                let prefix = key + sep
+                if lower.hasPrefix(prefix) {
+                    return t.dropFirst(prefix.count).drop(while: \.isWhitespace)
+                }
+            }
+            return t
+        }
+
+        let afterURLKey = stripKey(s[...], key: "url")
+        guard let (url, tail) = takeArg(afterURLKey), !url.isEmpty else { return nil }
+        let rem = tail.drop(while: { $0.isWhitespace || $0 == "," })
+        guard !rem.isEmpty else { return (url, nil) }
+        let afterAppKey = stripKey(rem, key: "app")
+        let appTrimmed = afterAppKey.trimmingCharacters(in: .whitespaces)
+        if appTrimmed.isEmpty { return (url, nil) }
+        if appTrimmed.first == "\"" || appTrimmed.first == "'" {
+            guard let (app, _) = takeArg(afterAppKey) else { return (url, nil) }
+            return (url, app.trimmingCharacters(in: .whitespaces))
+        }
+        return (url, appTrimmed)
+    }
+}
+
+public extension Command {
+    /// Parse a structured wire command (`verb` + `args`). Returns nil for verbs
+    /// that are parsed via `CommandParser.parse(_:)` line grammar.
+    static func parse(verb: String, args: [String: JSONValue]) -> ParsedLine.Result? {
+        switch verb.lowercased() {
+        case "open_url":
+            guard let rawURL = args["url"]?.string else { return .rejected("bad_url") }
+            let trimmedURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard SafeURL.validate(trimmedURL) != nil else { return .rejected("bad_url") }
+            if let rawApp = args["app"]?.string {
+                let app = rawApp.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !app.isEmpty {
+                    guard AppName.isSafe(app) else { return .rejected("bad_app_name") }
+                    return .command(.openURL(url: trimmedURL, app: app))
+                }
+            }
+            return .command(.openURL(url: trimmedURL, app: nil))
+        default:
+            return nil
+        }
+    }
+}
+
+/// Strict URL validator for `open_url`: only `http://` and `https://` with a
+/// valid non-empty host. Refuses `javascript:`, `file:`, `data:`, `ssh:`, etc.
+public enum SafeURL {
+    public static func validate(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 2048 else { return nil }
+        guard trimmed.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else { return nil }
+        guard let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty,
+              !host.contains(where: \.isWhitespace),
+              host.contains(where: { $0.isLetter || $0.isNumber }),
+              let url = components.url
+        else { return nil }
+        return url
+    }
+
+    public static func host(of raw: String) -> String? {
+        validate(raw)?.host
+    }
+}
+
+/// Known macOS web browsers shared across `open_url` and address-bar detection.
+public enum BrowserApps {
+    public static let canonicalNames: [String] = [
+        "Google Chrome",
+        "Dia",
+        "Safari",
+        "Arc",
+        "Brave Browser",
+        "Firefox",
+        "Microsoft Edge",
+        "Orion",
+    ]
+
+    private static let normalizedNames: Set<String> = [
+        "google chrome", "chrome", "chromium",
+        "dia",
+        "safari", "safari technology preview",
+        "arc",
+        "brave browser", "brave",
+        "firefox", "firefox developer edition",
+        "microsoft edge", "edge",
+        "orion",
+    ]
+
+    private static let channelSuffixes = [" beta", " canary", " dev", " nightly", " browser"]
+
+    public static func isBrowser(_ appName: String) -> Bool {
+        var lower = appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        if normalizedNames.contains(lower) { return true }
+        // Strip parenthesized channel suffix like "Dia (Beta)".
+        if let r = lower.range(of: #"\s*\([^)]+\)$"#, options: .regularExpression) {
+            lower = String(lower[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+            if normalizedNames.contains(lower) { return true }
+        }
+        for suffix in channelSuffixes where lower.hasSuffix(suffix) {
+            let stem = String(lower.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+            if normalizedNames.contains(stem) { return true }
+        }
+        return false
+    }
 }
 
 /// What `open_app` accepts: a plain app name. Paths, URLs and anything a shell
@@ -339,24 +504,76 @@ public enum AppName {
     /// What people call an app, and the name of its bundle.
     static let aliases = [
         "chrome": "Google Chrome",
+        "diya": "Dia",
+        "brave": "Brave Browser",
+        "edge": "Microsoft Edge",
+        "t3": "T3 Code",
         "settings": "System Settings", "system preferences": "System Settings", "preferences": "System Settings",
         "vscode": "Visual Studio Code", "vs code": "Visual Studio Code", "code": "Visual Studio Code",
-        "iterm": "iTerm",
+        "iterm": "iTerm", "iterm2": "iTerm",
         "calc": "Calculator",
     ]
 
+    private static let genericSuffixes = ["browser", "app", "application"]
+
+    private static func stripGenericSuffix(_ name: String) -> String? {
+        let parts = name.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard parts.count >= 2, let last = parts.last, genericSuffixes.contains(last.lowercased()) else { return nil }
+        return parts.dropLast().joined(separator: " ")
+    }
+
+    private static func baseName(_ name: String) -> String {
+        guard let r = name.range(of: #"\s*\([^)]+\)$"#, options: .regularExpression) else { return name }
+        let stem = String(name[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+        return stem.isEmpty ? name : stem
+    }
+
     /// The one installed app called exactly `name` (ignoring case), else the
-    /// installed app `name` is an alias of, else the only one spelled the same
-    /// but for spaces: people say "voice memos", its bundle is VoiceMemos.
+    /// unique app whose base name (without a parenthesized channel tag like
+    /// "(Beta)") matches, else an installed alias target, else the only one
+    /// spelled the same but for spaces: people say "voice memos", its bundle
+    /// is VoiceMemos. Trailing generic words ("browser", "app", "application")
+    /// are stripped only when the full phrase does not match.
     public static func match(_ name: String, in installed: [String]) -> String? {
         guard isSafe(name) else { return nil }
-        func exactly(_ n: String) -> String? { installed.first { $0.compare(n, options: .caseInsensitive) == .orderedSame } }
-        func letters(_ n: String) -> String { String(String.UnicodeScalarView(n.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains))) }
-        func spelled() -> String? {
-            let found = Set(installed.filter { !letters($0).isEmpty && letters($0) == letters(name) })
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+
+        func exactly(_ n: String) -> String? {
+            installed.first { $0.compare(n, options: .caseInsensitive) == .orderedSame }
+        }
+        func byBaseName(_ n: String) -> String? {
+            let found = Set(installed.filter { baseName($0).compare(n, options: .caseInsensitive) == .orderedSame })
             return found.count == 1 ? found.first : nil
         }
-        return exactly(name) ?? aliases[name.lowercased()].flatMap(exactly) ?? spelled()
+        func letters(_ n: String) -> String {
+            String(String.UnicodeScalarView(n.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
+        }
+        func spelled(_ n: String) -> String? {
+            let key = letters(n)
+            guard !key.isEmpty else { return nil }
+            let found = Set(installed.filter {
+                let full = letters($0)
+                let base = letters(baseName($0))
+                return (!full.isEmpty && full == key) || (!base.isEmpty && base == key)
+            })
+            return found.count == 1 ? found.first : nil
+        }
+        func resolve(_ candidate: String) -> String? {
+            if let hit = exactly(candidate) { return hit }
+            if let hit = byBaseName(candidate) { return hit }
+            if let alias = aliases[candidate.lowercased()],
+               let hit = exactly(alias) ?? byBaseName(alias) ?? spelled(alias) {
+                return hit
+            }
+            return spelled(candidate)
+        }
+
+        if let hit = resolve(trimmed) { return hit }
+        if let stripped = stripGenericSuffix(trimmed), !stripped.isEmpty {
+            return resolve(stripped)
+        }
+        return nil
     }
 }
 

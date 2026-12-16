@@ -71,6 +71,79 @@ import Testing
         #expect(AppName.match("code", in: ["Visual Studio Code", "Code"]) == "Code")
     }
 
+    @Test func improvedAppNameMatchingHandlesBrowsersAliasesAndChannelTags() {
+        let installed = ["Google Chrome", "Dia", "T3 Code (Beta)", "Visual Studio Code", "Safari", "Notes", "Brave Browser"]
+        #expect(AppName.match("Chrome browser", in: installed) == "Google Chrome")
+        #expect(AppName.match("Google Chrome browser", in: installed) == "Google Chrome")
+        #expect(AppName.match("Dia browser", in: installed) == "Dia")
+        #expect(AppName.match("Diya", in: installed) == "Dia")
+        #expect(AppName.match("Diya browser", in: installed) == "Dia")
+        #expect(AppName.match("T3", in: installed) == "T3 Code (Beta)")
+        #expect(AppName.match("T3 Code", in: installed) == "T3 Code (Beta)")
+        #expect(AppName.match("T3 Code app", in: installed) == "T3 Code (Beta)")
+        #expect(AppName.match("VS Code", in: installed) == "Visual Studio Code")
+        #expect(AppName.match("Notes app", in: installed) == "Notes")
+        #expect(AppName.match("Notes application", in: installed) == "Notes")
+        #expect(AppName.match("Brave Browser", in: installed) == "Brave Browser")
+        // Installed only: Diya does not match when Dia is absent.
+        #expect(AppName.match("Diya", in: ["Safari", "Notes"]) == nil)
+        #expect(AppName.match("Diya browser", in: ["Safari", "Notes"]) == nil)
+        // Exact app beats parenthesized variant when both are installed.
+        #expect(AppName.match("T3 Code", in: ["T3 Code", "T3 Code (Beta)"]) == "T3 Code")
+        // Generic suffixes alone or with unknown prefixes must not false-positive.
+        for bad in ["browser", "app", "application", "Unknown browser", "Fake app", "Note app"] {
+            #expect(AppName.match(bad, in: installed) == nil, "\(bad)")
+        }
+    }
+
+    @Test func openURLParsesLineAndStructuredWirePayloads() throws {
+        #expect(cmd(#"open_url "https://youtube.com""#) == .openURL(url: "https://youtube.com", app: nil))
+        #expect(cmd("open_url https://example.com/search?q=swift") == .openURL(url: "https://example.com/search?q=swift", app: nil))
+        #expect(cmd(#"open_url "https://youtube.com" "Google Chrome""#) == .openURL(url: "https://youtube.com", app: "Google Chrome"))
+        #expect(cmd(#"open_url("https://youtube.com", "Dia")"#) == .openURL(url: "https://youtube.com", app: "Dia"))
+        #expect(cmd(#"open_url "http://localhost:3000/app" app="Safari""#) == .openURL(url: "http://localhost:3000/app", app: "Safari"))
+        #expect(Command.openURL(url: "https://youtube.com", app: nil).verb == "open_url")
+        #expect(Command.openURL(url: "https://youtube.com", app: nil).isMutating)
+
+        // Structured JSON wire payload (`verb` + `args`, with or without `line`).
+        #expect(Command.parse(verb: "open_url", args: ["url": "https://youtube.com"]) == .command(.openURL(url: "https://youtube.com", app: nil)))
+        #expect(Command.parse(verb: "open_url", args: ["url": "https://youtube.com", "app": "Google Chrome"]) == .command(.openURL(url: "https://youtube.com", app: "Google Chrome")))
+        let wire = try JSONDecoder().decode(WireCommand.self, from: Data(#"{"cmd_id":"u1","verb":"open_url","args":{"url":"https://youtube.com","app":"Dia"},"mode":"background"}"#.utf8))
+        #expect(wire.verb == "open_url" && wire.args?["url"]?.string == "https://youtube.com" && wire.args?["app"]?.string == "Dia" && wire.line == "")
+    }
+
+    @Test(arguments: [
+        "javascript:alert(1)",
+        "JAVASCRIPT:void(0)",
+        "file:///etc/passwd",
+        "data:text/html,<script>alert(1)</script>",
+        "ssh://user@host",
+        "ftp://example.com/file",
+        "tel:5551234",
+        "mailto:test@example.com",
+        "https://",
+        "http:///no-host",
+        "youtube.com",
+        "",
+        "https://example.com\nfoo",
+    ])
+    func openURLRejectsUnsafeOrInvalidURLs(_ badURL: String) {
+        #expect(SafeURL.validate(badURL) == nil)
+        #expect(Command.parse(verb: "open_url", args: ["url": .string(badURL)]) == .rejected("bad_url"))
+        if !badURL.contains("\n") {
+            #expect(rejected(#"open_url "\#(badURL)""#) == "bad_url")
+        }
+    }
+
+    @Test func browserAppsRecognizesKnownBrowsersWithoutFalsePositives() {
+        for browser in ["Google Chrome", "Chrome", "Dia", "Safari", "Arc", "Brave Browser", "Firefox", "Microsoft Edge", "Orion", "Dia (Beta)"] {
+            #expect(BrowserApps.isBrowser(browser), "\(browser)")
+        }
+        for other in ["Notes", "Diagram", "Archive Utility", "T3 Code (Beta)", "Visual Studio Code", "Terminal", ""] {
+            #expect(!BrowserApps.isBrowser(other), "\(other)")
+        }
+    }
+
     // MARK: Mouse speed
 
     let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
@@ -144,5 +217,12 @@ import Testing
         #expect(try v.decode(InputTextFinal.self) == p)
         #expect(EventType.inputTextFinal == "input.text.final" && EventType.inputBargeIn == "input.barge_in")
         #expect(EventType.authChatGPTStatus == "auth.chatgpt.status" && EventType.authChatGPTLogin == "auth.chatgpt.login")
+        let withAddr = InputTextFinal(text: "open youtube", focusedIsText: true, focusedRole: "AXTextField",
+                                      appName: "Google Chrome", focusedIsAddressBar: true)
+        let encoded = try JSONValue.from(withAddr)
+        #expect(encoded["focused_is_address_bar"]?.bool == true)
+        #expect(try encoded.decode(InputTextFinal.self) == withAddr)
+        let legacy = try JSONDecoder().decode(InputTextFinal.self, from: Data(#"{"text":"hi","focused_is_text":false,"focused_role":"","app_name":"Notes"}"#.utf8))
+        #expect(legacy.focused_is_address_bar == nil)
     }
 }

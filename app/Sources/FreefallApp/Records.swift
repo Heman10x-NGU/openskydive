@@ -107,6 +107,7 @@ extension Step {
         case .done(let t): return t.isEmpty ? "Done" : t
         case .inspect: return "Looked closer"
         case .openApp(let name): return "Opened \(name)"
+        case .openURL(let url, _): return "Opened \(SafeURL.host(of: url) ?? url)"
         default: return line
         }
     }

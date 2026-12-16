@@ -135,11 +135,14 @@ public enum AXSearch {
     public static func focusedTextFieldSnapshot(for pid: pid_t) -> FocusedElement {
         wakeAccessibility(pid: pid)
         guard let f = AXNode.application(pid: pid).focused,
-              let v = f.attrs([kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute])
+              let v = f.attrs([kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+                               kAXPlaceholderValueAttribute, kAXIdentifierAttribute])
         else { return .none }
         func s(_ k: String) -> String { v[k] as? String ?? "" }
+        let appName = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
         return FocusedElement(role: s(kAXRoleAttribute), subrole: s(kAXSubroleAttribute),
-                              names: [s(kAXTitleAttribute), s(kAXDescriptionAttribute), s(kAXPlaceholderValueAttribute)])
+                              names: [s(kAXTitleAttribute), s(kAXDescriptionAttribute), s(kAXPlaceholderValueAttribute)],
+                              identifier: s(kAXIdentifierAttribute), appName: appName)
     }
 
     /// The app's on-screen window rectangles in frame pixels (the same
@@ -154,21 +157,38 @@ public enum AXSearch {
 /// What had keyboard focus when an utterance began.
 public struct FocusedElement: Equatable, Sendable {
     public var isTextField: Bool
+    public var isAddressBar: Bool
     public var role: String
     public var title: String
-    public static let none = FocusedElement(isTextField: false, role: "", title: "")
+    public static let none = FocusedElement(isTextField: false, isAddressBar: false, role: "", title: "")
 
-    public init(isTextField: Bool, role: String, title: String) {
+    public init(isTextField: Bool, isAddressBar: Bool = false, role: String, title: String) {
         self.isTextField = isTextField
+        self.isAddressBar = isAddressBar
         self.role = role
         self.title = title
     }
 
+    private static let addressBarKeywords = ["address", "search", "url", "location", "omnibox"]
+
+    static func detectAddressBar(role: String, subrole: String, names: [String], identifier: String, appName: String) -> Bool {
+        if role == "AXSearchField" || subrole == "AXSearchField" { return true }
+        guard role == "AXTextField" || role == "AXComboBox" else { return false }
+        let metadata = (names + [identifier]).map { $0.lowercased() }
+        if metadata.contains(where: { field in addressBarKeywords.contains(where: { field.contains($0) }) }) {
+            return true
+        }
+        return BrowserApps.isBrowser(appName)
+    }
+
     /// `names` in order of preference; the first non-empty one is the title.
     /// A password field says so in its role, so the brain never treats it as prose.
-    init(role: String, subrole: String, names: [String]) {
+    init(role: String, subrole: String, names: [String], identifier: String = "", appName: String = "") {
         let secure = AXSearch.isSecure(role: role, subrole: subrole)
-        self.init(isTextField: AXNode.textRoles.contains(role) && !secure, role: secure ? "AXSecureTextField" : role,
+        let isText = AXNode.textRoles.contains(role) && !secure
+        let addressBar = !secure && Self.detectAddressBar(role: role, subrole: subrole, names: names,
+                                                          identifier: identifier, appName: appName)
+        self.init(isTextField: isText, isAddressBar: addressBar, role: secure ? "AXSecureTextField" : role,
                   title: names.first { !$0.isEmpty } ?? "")
     }
 }

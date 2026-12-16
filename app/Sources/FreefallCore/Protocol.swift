@@ -243,8 +243,10 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
     public var ax_snapshot: AXResult?
     /// The display the client captures or is switching to.
     public var display: UInt32?
+    /// True when the focused element is a browser address bar or search field.
+    public var focused_is_address_bar: Bool?
     public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil,
-                display: UInt32? = nil) {
+                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil) {
         self.text = text
         focused_is_text = focusedIsText
         focused_role = focusedRole
@@ -252,6 +254,7 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
         app_pid = appPID
         ax_snapshot = axSnapshot
         self.display = display
+        focused_is_address_bar = focusedIsAddressBar
     }
 }
 
@@ -383,6 +386,8 @@ public struct WireCommand: Codable, Equatable, Sendable {
     }
     public var cmd_id: String
     public var line: String
+    public var verb: String?
+    public var args: [String: JSONValue]?
     public var target: Target?
     public var mode: String?
     /// Newest frame seq the model had seen when it wrote this line.
@@ -390,12 +395,27 @@ public struct WireCommand: Codable, Equatable, Sendable {
     /// "window": scroll at the center of the target window; the X Y of the
     /// line count only when no window is found.
     public var anchor: String?
-    public init(cmdID: String, line: String, frameSeq: UInt32? = nil, mode: String? = nil, anchor: String? = nil) {
+    public init(cmdID: String, line: String = "", frameSeq: UInt32? = nil, mode: String? = nil, anchor: String? = nil,
+                verb: String? = nil, args: [String: JSONValue]? = nil) {
         self.cmd_id = cmdID
         self.line = line
+        self.verb = verb
+        self.args = args
         self.frame_seq = frameSeq
         self.mode = mode
         self.anchor = anchor
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cmd_id = try c.decode(String.self, forKey: .cmd_id)
+        line = try c.decodeIfPresent(String.self, forKey: .line) ?? ""
+        verb = try c.decodeIfPresent(String.self, forKey: .verb)
+        args = try c.decodeIfPresent([String: JSONValue].self, forKey: .args)
+        target = try c.decodeIfPresent(Target.self, forKey: .target)
+        mode = try c.decodeIfPresent(String.self, forKey: .mode)
+        frame_seq = try c.decodeIfPresent(UInt32.self, forKey: .frame_seq)
+        anchor = try c.decodeIfPresent(String.self, forKey: .anchor)
     }
 }
 

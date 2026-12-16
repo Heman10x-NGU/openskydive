@@ -18,12 +18,14 @@ IMPERATIVE_RE = re.compile(
     r"please|can\s+you|could\s+you|would\s+you|help\s+me|don['’]?t|do\s+not|stop|cancel|"
     r"click|press|tap|focus|double\s*click|right\s*click|hover|move|drag|"
     r"scroll|open|launch|switch\s+to|close|reopen|bring\s+(?:it|that)\s+back|"
-    r"new\s+tab|go\s+back|go\s+forward|find|copy|paste|undo|redo|reload|refresh|"
+    r"new\s+tab|go\s+to|go\s+back|go\s+forward|navigate\s+to|visit|browse\s+to|"
+    r"find|copy|paste|undo|redo|reload|refresh|"
     r"zoom|make\s+(?:the\s+)?(?:font|text)|font\s+(?:bigger|smaller)|"
     r"left\s+half|right\s+half|maximize|tile|snap|type|write|search|show|hide|"
     r"resume|continue|whenever\s+i\s+say|more|a\s+little\s+more|a\s+bit\s+more|"
     r"less|a\s+little\s+less|a\s+bit\s+less|too\s+much|again|keep\s+going|"
-    r"read|summarize|explain|check|look\s+at|play|pause|delete|remove|send|submit|save|select|box|label)\b",
+    r"read|summarize|explain|check|look\s+at|play|pause|delete|remove|send|submit|save|select|"
+    r"comment\s+on|reply\s+to|box|label)\b",
     re.I,
 )
 
@@ -45,27 +47,72 @@ BYSTANDER_RE = re.compile(
 
 # Said into a focused text field, these are still commands, never prose.
 WAKE_RE = re.compile(r"^\s*(?:hey\s+(?:mac|freefall|skydive|openskydive)|skydive|openskydive)\b", re.I)
+DISCOURSE_LEADIN_RE = re.compile(
+    r"^\s*(?:(?:first|now|then|okay|ok|hey|so)\b\s*,?\s*)+",
+    re.I,
+)
+POLITE_LEADIN_RE = re.compile(
+    r"^\s*(?:(?:please|can\s+you|could\s+you|would\s+you)\b\s*,?\s*)+",
+    re.I,
+)
+ALL_LEADIN_RE = re.compile(
+    r"^\s*(?:(?:first|now|then|okay|ok|hey|so|please|can\s+you|could\s+you|would\s+you)\b\s*,?\s*)+",
+    re.I,
+)
+EXPLICIT_TYPE_RE = re.compile(
+    r"^\s*(?:(?:first|now|then|okay|ok|hey|so|please|can\s+you|could\s+you|would\s+you)\b\s*,?\s*)*"
+    r"type\s+(.+)$",
+    re.I,
+)
 _SCREEN_THING = r"(?:page|screen|window|tab|article|document|app|dialog|website|site)"
-FOCUSED_COMMAND_RE = re.compile(
-    # Names something on the screen, so a polite prefix leaves no doubt.
-    r"^\s*(?:(?:please|can\s+you|could\s+you)\s+)?(?:"
+_DOMAIN_TLD = r"(?:com|org|net|io|ai|dev|app|co|edu|gov|gg|tv|xyz|me)"
+# Unambiguous screen / browser / app / GitHub commands: valid even after polite prefixes
+# ("can you", "could you", "please", "first", "now", "okay", ...).
+FOCUSED_STRONG_COMMAND_RE = re.compile(
+    r"^\s*(?:"
     rf"(?:summari[sz]e|explain|describe|translate|read)\s+(?:this|the|my)\s+(?:current\s+|whole\s+)?{_SCREEN_THING}\b|"
     rf"(?:close|minimi[sz]e|hide)\s+(?:this|the|my)\s+(?:current\s+)?{_SCREEN_THING}\b|"
     r"take\s+a\s+screenshot\b|"
     r"copy\s+(?:(?:a|this|that|the)\s+)?region\b|"
-    r"draw\s+(?:a|the)\s+(?:box|rectangle)\b"
-    # Looser wordings count only when the utterance starts with them.
-    r")|^\s*(?:"
-    r"(?:summari[sz]e|explain|describe|translate)\s+(?:this|that|it)\s*[.!?]*$|"
+    r"draw\s+(?:a|the)\s+(?:box|rectangle)\b|"
     r"what(?:'s|\s+is)\s+on\s+(?:my|this|the)\s+screen\b|"
+    rf"(?:go\s+to|navigate\s+to|visit|browse\s+to|open|launch)\s+(?:https?://\S+|www\.\S+|\S+\.{_DOMAIN_TLD}\b)|"
+    r"(?:open|launch)\s+(?:the\s+)?(?:\S+\s+){0,2}(?:browser|app|application|tab|window|page|website|site|link|url|"
+    r"settings|preferences|terminal|repo|repos|repository|repositories|prs?|pull\s+requests?)\b|"
+    r"switch\s+to\s+\S|"
     r"quit\s+\S|"
-    r"search\s+(?:(?:the\s+web|google|youtube|online)\s+)?for\s+\S|"
-    r"(?:open|launch)\s+(?!to\b|for\b|until\b|till\b|source\b|questions?\b|issues?\b)\S|"
-    r"(?:play|pause)(?:\s+\S|\s*[.!?]*$)|"
-    r"label\s+\S"
+    r"search\s+(?:the\s+web|google|youtube|github|online)\s+for\s+\S|"
+    r"(?:check|show|view|list)\s+(?:my|the|this)\s+(?:open\s+source\s+)?"
+    r"(?:prs?|pull\s+requests?|repos?|repositories|issues?|github|notifications?|tabs?|windows?|bookmarks?|downloads?|history|browser)\b|"
+    r"(?:comment|reply)\s+on\s+(?:this|the)\s+(?:pr|pull\s+request|issue|post|video|thread|tweet|comment|doc|document)\b"
     r")",
     re.I,
 )
+# Looser command shapes: matched after discourse lead-ins ("first", "now", "then", "okay", "ok", "hey", "so"),
+# but NOT after polite prose requests like "could you open the door for them".
+FOCUSED_COMMAND_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:summari[sz]e|explain|describe|translate)\s+(?:this|that|it)\s*[.!?]*$|"
+    r"search\s+(?:(?:the\s+web|google|youtube|github|online)\s+)?for\s+\S|"
+    r"(?:open|launch)\s+(?!to\b|for\b|until\b|till\b|source\b|questions?\b|issues?\b)\S|"
+    r"(?:play|pause)(?:\s+\S|\s*[.!?]*$)|"
+    r"label\s+\S|"
+    r"go\s+to\s+(?:the\s+)?(?:next|previous|first|last|top|bottom|settings|home|homepage|tab|page|github|youtube|google)\b"
+    r")",
+    re.I,
+)
+
+
+def _is_focused_rule_command(text: str) -> bool:
+    if WAKE_RE.search(text):
+        return True
+    after_all = ALL_LEADIN_RE.sub("", text).strip()
+    if after_all and FOCUSED_STRONG_COMMAND_RE.search(after_all):
+        return True
+    after_discourse = DISCOURSE_LEADIN_RE.sub("", text).strip()
+    if after_discourse and FOCUSED_COMMAND_RE.search(after_discourse):
+        return True
+    return False
 
 # Dictation cleanup patterns.
 DISFLUENCY_RE = re.compile(r"\b(?:um+|uh+|er+|ah+|hmm+)\b(?:[,\s]+|$)", re.I)
@@ -135,12 +182,15 @@ async def is_addressed_to_agent(
         return False
     if focused_is_text:
         return True
+    if BYSTANDER_RE.search(s):
+        return False
     if IMPERATIVE_RE.search(s):
+        return True
+    after_discourse = DISCOURSE_LEADIN_RE.sub("", s).strip()
+    if after_discourse and after_discourse != s and IMPERATIVE_RE.search(after_discourse):
         return True
     if s.endswith("?") or QUESTION_START_RE.search(s):
         return True
-    if BYSTANDER_RE.search(s):
-        return False
 
     if decider is not None:
         # If FakeDecider has no explicit addressed_to_agent override, fall through to heuristic.
@@ -188,6 +238,7 @@ async def route_utterance(
     text: str,
     *,
     focused_is_text: bool = False,
+    focused_is_address_bar: bool = False,
     focused_role: str = "",
     app_name: str = "",
     decider: Decider | None = None,
@@ -224,9 +275,28 @@ async def route_utterance(
     if answering:
         return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="answer")
 
+    # Browser address / URL bars are never auto-dictated: only explicit "type ..." dictates.
+    if focused_is_address_bar:
+        m_type = EXPLICIT_TYPE_RE.match(raw)
+        if m_type:
+            payload = m_type.group(1).strip().strip("\"'“”")
+            cleaned = clean_dictation(payload)
+            return RouteDecision(
+                addressed=True,
+                mode="dictate",
+                text=cleaned,
+                reason=f"explicit_type_address_bar:{focused_role or 'address_bar'}@{app_name or 'app'}",
+            )
+        return RouteDecision(
+            addressed=True,
+            mode="vision_cua",
+            text=raw,
+            reason=f"focused_address_bar:{focused_role or 'address_bar'}@{app_name or 'app'}",
+        )
+
     # Explicit command verbs inside a focused text box shouldn't be dictated as literal prose.
     if focused_is_text:
-        if WAKE_RE.search(raw) or FOCUSED_COMMAND_RE.search(raw):
+        if _is_focused_rule_command(raw):
             return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="focused_text_command")
         if await _is_focused_command(raw, decider, timeout_s):
             return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="focused_text_decider")

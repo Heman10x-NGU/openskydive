@@ -195,4 +195,81 @@ import Testing
         #expect(errors == 0)
         e.turnOff()
     }
+
+    @Test func adaptivePauseExtendsDanglingAndSpeedsUpInstantCommands() {
+        let base = ParakeetVoiceEngine.defaultEndOfSpeechPause
+        #expect(AdaptivePause.seconds(for: nil, base: base) == base)
+        #expect(AdaptivePause.seconds(for: "", base: base) == base)
+        #expect(AdaptivePause.seconds(for: "Can you open Notes", base: base) == base)
+        // Dangling connectors/prepositions extend pause to 0.85 s
+        for dangling in ["Can you open youtube.com and search for...", "search for", "open", "click", "go to,", "with"] {
+            #expect(AdaptivePause.seconds(for: dangling, base: base) == 0.85, "\(dangling)")
+        }
+        // Complete short instant commands shorten pause to 0.22 s (including "zoom in" which ends with "in")
+        for instant in ["scroll down", "Scroll down.", "a little more", "new tab", "left half", "zoom in", "stop!", "cancel"] {
+            #expect(AdaptivePause.seconds(for: instant, base: base) == 0.22, "\(instant)")
+        }
+        // Respects custom base bounds
+        #expect(AdaptivePause.seconds(for: "search for", base: 1.1) == 1.1)
+        #expect(AdaptivePause.seconds(for: "scroll down", base: 0.15) == 0.15)
+    }
+
+    @Test func voiceEnginePassesAdaptivePauseToDetector() async {
+        actor RecordingDetector: SpeechDetecting {
+            var speaking = false, silent = 0
+            private(set) var pauses: [Double] = []
+            func process(_ chunk: [Float], pause: Double) -> SpeechEvent? {
+                pauses.append(pause)
+                if chunk.contains(where: { $0 > 0.5 }) {
+                    silent = 0
+                    defer { speaking = true }
+                    return speaking ? nil : .started
+                }
+                guard speaking else { return nil }
+                silent += 1
+                guard Double(silent * VoiceAudio.chunk) / Double(VoiceAudio.sampleRate) >= pause else { return nil }
+                speaking = false
+                silent = 0
+                return .ended
+            }
+            func reset() { speaking = false; silent = 0 }
+        }
+        struct ScriptedTranscriber: SpeechTranscribing {
+            let reply: String
+            func transcribe(_ samples: [Float]) async -> String { reply }
+        }
+
+        // 1) Instant command ("scroll down") ends after a single 256 ms silent chunk (pause = 0.22 s)
+        let detFast = RecordingDetector()
+        let eFast = fakes.engine(loader: { _, _, _ in VoiceModels(detector: detFast, transcriber: ScriptedTranscriber(reply: "scroll down")) })
+        var fastPartials: [String] = [], fastFinals: [String] = []
+        eFast.onPartial = { fastPartials.append($0) }
+        eFast.onTranscript = { t, _, _ in fastFinals.append(t) }
+        eFast.turnOn()
+        await fakes.wait("fast listening") { eFast.state == .listening }
+        fakes.say([loud, loud, loud])
+        await fakes.wait("fast partial") { fastPartials == ["scroll down"] }
+        fakes.say([quiet])  // 1 silent chunk (256 ms >= 0.22 s) triggers end!
+        await fakes.wait("fast final") { fastFinals == ["scroll down"] }
+        #expect(await detFast.pauses.last == 0.22)
+        eFast.turnOff()
+
+        // 2) Dangling partial ("search for") waits past 2 silent chunks (0.512 s < 0.85 s) until 4 silent chunks (1.024 s >= 0.85 s)
+        let detSlow = RecordingDetector()
+        let eSlow = fakes.engine(loader: { _, _, _ in VoiceModels(detector: detSlow, transcriber: ScriptedTranscriber(reply: "search for")) })
+        var slowPartials: [String] = [], slowFinals: [String] = []
+        eSlow.onPartial = { slowPartials.append($0) }
+        eSlow.onTranscript = { t, _, _ in slowFinals.append(t) }
+        eSlow.turnOn()
+        await fakes.wait("slow listening") { eSlow.state == .listening }
+        fakes.say([loud, loud, loud])
+        await fakes.wait("slow partial") { slowPartials == ["search for"] }
+        fakes.say([quiet, quiet, quiet])  // 3 silent chunks = 0.768 s < 0.85 s: still hearing!
+        await settle()
+        #expect(slowFinals.isEmpty && eSlow.state == .hearing)
+        fakes.say([quiet])  // 4th silent chunk = 1.024 s >= 0.85 s: ends!
+        await fakes.wait("slow final") { slowFinals == ["search for"] }
+        #expect(await detSlow.pauses.last == 0.85)
+        eSlow.turnOff()
+    }
 }

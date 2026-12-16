@@ -206,7 +206,7 @@ public enum EventPlanner {
         case .wait(let ms):
             return [OSEvent(.sleep, ms: ms)]
         case .inspect, .say, .done, .note, .taskAdd, .taskActivate, .taskDone,
-             .box, .label, .copyRegion, .tile, .openApp:  // run by the client itself, not as input events
+             .box, .label, .copyRegion, .tile, .openApp, .openURL:  // run by the client itself, not as input events
             return []
         }
     }

@@ -51,6 +51,7 @@ ACTIONS = {
     "scroll": "scroll",
     "tile": "move the window",
     "open_app": "open that app",
+    "open_url": "open that site",
     "copy_region": "copy that region",
 }
 
@@ -219,6 +220,7 @@ class Session:
         self.last_ax_t = 0.0  # session time of that snapshot
         self.opened_app = ""  # opened by a command, until the client reports a new frontmost app
         self.bound_app = ""  # app the current utterance was spoken into
+        self.focused_is_address_bar = False  # True when current utterance started in a browser URL bar
         self._restore_to = None  # session mode to return to after a task with its own mode
         self.guard_refresh = None
         self.guard_stopped = False
@@ -816,7 +818,7 @@ class Session:
                     outcomes.append(f"{cmd.raw} (error: {res.error})")
                     # A missing app goes to the planner instead (_process_utterance),
                     # and "cancelled" is the user's own takeover.
-                    if not (cmd.verb == "open_app" and res.error == APP_NOT_INSTALLED) and res.error != "cancelled":
+                    if not (cmd.verb in ("open_app", "open_url") and res.error == APP_NOT_INSTALLED) and res.error != "cancelled":
                         await self._command_failed(cmd, res.error)
                     break
                 outcomes.append(f"{cmd.raw} (ok)")
@@ -869,6 +871,7 @@ class Session:
         text = item.get("text", "")
         explicit = bool(item.get("explicit", False))
         focused_is_text = bool(item.get("focused_is_text", False))
+        focused_is_address_bar = bool(item.get("focused_is_address_bar", False))
         focused_role = str(item.get("focused_role") or "")
         app_name = str(item.get("app_name") or "")
         app_pid = item.get("app_pid")
@@ -886,6 +889,7 @@ class Session:
 
         self.bound_pid = app_pid if isinstance(app_pid, int) else None
         self.bound_app = app_name
+        self.focused_is_address_bar = focused_is_address_bar
         if (display := display_id(item.get("display"))) is not None:
             self.want(display)
         if isinstance(ax_snapshot, dict):
@@ -917,6 +921,7 @@ class Session:
         decision = await route_utterance(
             rewritten,
             focused_is_text=focused_is_text,
+            focused_is_address_bar=focused_is_address_bar,
             focused_role=focused_role,
             app_name=app_name,
             decider=decider,
@@ -1093,6 +1098,7 @@ class Session:
         """A command opened `name`; the client's next state may lag behind."""
         self.opened_app = name
         self.bound_app = ""
+        self.focused_is_address_bar = False
         if name.lower() != self.last_ax_app.lower():
             self.last_ax_elements = []
         if self._active_exchange is not None:
@@ -1103,6 +1109,7 @@ class Session:
         if front.strip().lower() in OWN_APPS:
             return
         self.opened_app = ""
+        self.focused_is_address_bar = False
         if front != self.last_ax_app:
             self.last_ax_elements = []  # labels of another app's controls
 

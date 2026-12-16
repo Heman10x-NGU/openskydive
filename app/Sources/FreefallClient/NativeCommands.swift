@@ -5,7 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// Commands the client runs itself instead of posting input events:
-/// `copy_region`, `tile` and `open_app`.
+/// `copy_region`, `tile`, `open_app` and `open_url`.
 extension Executor {
     /// Nil for every other command.
     func native(_ cmd: Command, mapping: Mapping?) -> ExecOutcome? {
@@ -17,6 +17,8 @@ extension Executor {
             return tile(layout)
         case .openApp(let name):
             return openApp(name)
+        case .openURL(let url, let app):
+            return openURL(url, app: app)
         default:
             return nil
         }
@@ -78,6 +80,60 @@ extension Executor {
             let window = waitForWindow(of: pid, limit: wasRunning ? Self.runningAppWait : Self.launchedAppWait)
             if cancelled { return cancelledOutcome([]) }
             var observed = ["app": app.name, "window_visible": String(window != nil)]
+            observed["display"] = window.flatMap(display)
+            return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
+        case .failure(let e):
+            return failed(e.rawValue)
+        }
+    }
+
+    private func openURL(_ urlString: String, app appName: String?) -> ExecOutcome {
+        guard let url = SafeURL.validate(urlString) else { return failed("bad_url") }
+        if cancelled { return cancelledOutcome([]) }
+        let apps = installedApps()
+        let browser: AppCatalog.Entry?
+        if let rawApp = appName?.trimmingCharacters(in: .whitespacesAndNewlines), !rawApp.isEmpty {
+            guard AppName.isSafe(rawApp) else { return failed("bad_app_name") }
+            guard let match = AppName.match(rawApp, in: apps.map(\.name)),
+                  let entry = apps.first(where: { $0.name == match }) else {
+                return failed("app_not_installed")
+            }
+            browser = entry
+        } else if let pid = targetPID(at: nil),
+                  let currentName = appNameForPID(pid),
+                  BrowserApps.isBrowser(currentName),
+                  let match = AppName.match(currentName, in: apps.map(\.name)),
+                  let entry = apps.first(where: { $0.name == match }) {
+            browser = entry
+        } else if let defaultAppURL = defaultBrowserURL(url) {
+            browser = AppCatalog.Entry(name: defaultAppURL.deletingPathExtension().lastPathComponent, url: defaultAppURL)
+        } else {
+            browser = nil
+        }
+
+        let t = clock.now()
+        guard let browser else {
+            guard openURLFallback(url) else { return failed("open_failed") }
+            return ExecOutcome(ok: true, via: "workspace", postedAt: t,
+                               observed: ["url": url.absoluteString, "window_visible": "false"])
+        }
+
+        let wasRunning = isRunning(browser.url)
+        switch openURLInApp(url, browser.url) {
+        case .success(let pid):
+            let current = stateLock.withLock { () -> Bool in
+                guard !cancelled else { return false }
+                if targetApp == nil { bind(to: pid) }
+                return true
+            }
+            guard current else { return cancelledOutcome([]) }
+            let window = waitForWindow(of: pid, limit: wasRunning ? Self.runningAppWait : Self.launchedAppWait)
+            if cancelled { return cancelledOutcome([]) }
+            var observed = [
+                "app": browser.name,
+                "url": url.absoluteString,
+                "window_visible": String(window != nil),
+            ]
             observed["display"] = window.flatMap(display)
             return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
         case .failure(let e):
@@ -258,6 +314,20 @@ public enum AppCatalog {
         let done = DispatchSemaphore(value: 0)
         let box = Box()
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
+            box.result = app.map { .success($0.processIdentifier) } ?? .failure(.failed)
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 5) == .success ? box.result : .failure(.timedOut)
+    }
+
+    /// Open `url` directly in the browser bundle at `appURL` via NSWorkspace.
+    /// Fast, native, inherits the user's active profile/cookies, and never
+    /// triggers AppleScript Automation permission prompts.
+    static func openURL(_ url: URL, withAppAt appURL: URL) -> Result<pid_t, LaunchError> {
+        final class Box: @unchecked Sendable { var result: Result<pid_t, LaunchError> = .failure(.timedOut) }
+        let done = DispatchSemaphore(value: 0)
+        let box = Box()
+        NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
             box.result = app.map { .success($0.processIdentifier) } ?? .failure(.failed)
             done.signal()
         }

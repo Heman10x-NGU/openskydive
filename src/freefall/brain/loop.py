@@ -23,7 +23,7 @@ from ..commands import MUTATING, NORM1000, Command, LineParser, Rejected, coordi
 from ..decide import base as dq
 from ..decide.base import Decider
 from ..providers.base import Message, Provider
-from ..safety.gate import SafetyGate, Verdict
+from ..safety.gate import SafetyGate, Verdict, _norm_keys
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
@@ -496,9 +496,10 @@ class Brain:
         stopped = False
         text_parts: list[str] = []
         timing_obj = None
+        turn_nav_stage = 0
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds
+            nonlocal n_cmds, turn_nav_stage
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -507,6 +508,28 @@ class Brain:
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
+                if p.verb == "wait":
+                    pass
+                elif p.verb == "press":
+                    keys = _norm_keys(p.args["keys"])
+                    if keys == {"cmd", "l"}:
+                        turn_nav_stage = 1
+                    elif keys in ({"cmd", "a"}, {"delete"}, {"backspace"}) and turn_nav_stage in (1, 2):
+                        pass
+                    elif keys == {"return"} and turn_nav_stage == 2:
+                        p.navigation_return = True
+                        turn_nav_stage = 0
+                    else:
+                        turn_nav_stage = 0
+                elif (
+                    p.verb == "type"
+                    and turn_nav_stage == 1
+                    and "\n" not in p.args.get("text", "")
+                    and "\r" not in p.args.get("text", "")
+                ):
+                    turn_nav_stage = 2
+                else:
+                    turn_nav_stage = 0
                 n_cmds += 1
                 t = ActionTiming(
                     turn=turn,

@@ -9,6 +9,7 @@ One command per line; a line is executed as soon as its newline arrives.
     inspect X Y W H     say "short spoken reply"                done "summary"
     box X Y W H ["caption"]       label X Y "text"              copy_region X Y W H
     tile left|right|max|main      open_app "AppName"
+    open_url "https://..." ["Browser"]
     task add "..." | task activate ID | task done ID | note "..."
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
 
@@ -19,17 +20,19 @@ not start with a verb are ignored (kept in `LineParser.prose`).
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Union
+from urllib.parse import urlsplit
 
 from .act.keys import MODIFIERS, normalize_key, parse_combo
 
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
     "wait", "inspect", "say", "done", "task", "note", "point",
-    "box", "label", "copy_region", "tile", "open_app",
+    "box", "label", "copy_region", "tile", "open_app", "open_url",
 }
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -38,7 +41,7 @@ VERB_ALIASES = {
     "finish": "done", "write": "type",
 }
 # Commands that change the outside world (used by safety and timing).
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll"}
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open_url"}
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 COORDINATE_VERBS = POINTER | {"box", "label", "copy_region"}
 STRING_VERBS = {"type", "say", "done", "note", "point"}
@@ -48,6 +51,56 @@ MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
 MAX_APP_NAME_CHARS = 128
+MAX_URL_CHARS = 2_048
+
+_HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.I)
+_TLD_RE = re.compile(r"^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$", re.I)
+
+
+def _valid_hostname(host: str) -> bool:
+    if not host or len(host) > 253:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    if "." not in host or ".." in host or host.startswith(".") or host.endswith("."):
+        return False
+    labels = host.split(".")
+    if not all(_HOST_LABEL_RE.fullmatch(lbl) for lbl in labels):
+        return False
+    return bool(_TLD_RE.fullmatch(labels[-1]))
+
+
+def validate_url(url: str) -> str | None:
+    """Return a clean http:// or https:// URL, or None if unsafe/malformed."""
+    if not isinstance(url, str):
+        return None
+    s = url.strip()
+    if not s or len(s) > MAX_URL_CHARS:
+        return None
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in s):
+        return None
+    if '"' in s or "\\" in s:
+        return None
+    try:
+        parsed = urlsplit(s)
+        port = parsed.port
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        return None
+    if not parsed.netloc or not _valid_hostname(parsed.hostname or ""):
+        return None
+    if port is not None and not (1 <= port <= 65535):
+        return None
+    if not s.startswith(scheme + "://"):
+        s = scheme + s[len(scheme):]
+    return s
 
 
 def validate_app_name(name: str) -> str | None:
@@ -79,6 +132,9 @@ class Command:
     # "window": the client scrolls at the center of the target window and uses
     # X Y only when it finds no window.
     anchor: str = ""
+    # True when a bare `press return` follows safe URL/search bar navigation
+    # (e.g. `press cmd+l`, `type "youtube.com"`, `press return`).
+    navigation_return: bool = False
 
     def summary(self) -> str:
         return self.raw
@@ -118,6 +174,53 @@ def _unquote(text: str) -> str:
             i += 1
         return "".join(out)
     return s
+
+
+def _split_open_url_args(rest: str) -> list[tuple[str, bool]] | None:
+    """Split 1 or 2 arguments for `open_url "https://..." ["Browser"]`.
+
+    Returns [(value, was_quoted), ...] or None on malformed quoting.
+    """
+    out: list[tuple[str, bool]] = []
+    i, n = 0, len(rest)
+    while i < n:
+        while i < n and (rest[i].isspace() or rest[i] == ","):
+            i += 1
+        if i >= n:
+            break
+        if rest[i] in "\"'":
+            quote = rest[i]
+            j = i + 1
+            buf: list[str] = []
+            closed = False
+            while j < n:
+                ch = rest[j]
+                if ch == "\\" and j + 1 < n:
+                    nxt = rest[j + 1]
+                    buf.append({"n": "\n", "t": "\t", '"': '"', "'": "'", "\\": "\\"}.get(nxt, "\\" + nxt))
+                    j += 2
+                    continue
+                if ch == quote:
+                    closed = True
+                    j += 1
+                    break
+                buf.append(ch)
+                j += 1
+            if not closed:
+                return None
+            if j < n and not (rest[j].isspace() or rest[j] == ","):
+                return None
+            out.append(("".join(buf), True))
+            i = j
+        else:
+            j = i
+            while j < n and not (rest[j].isspace() or rest[j] == ","):
+                if rest[j] in "\"'":
+                    return None
+                j += 1
+            out.append((rest[i:j], False))
+            i = j
+    return out
 
 
 def _clean(line: str) -> str:
@@ -305,6 +408,29 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad('open_app needs a clean application name')
         return Command("open_app", {"app": name}, raw, index, app=name)
 
+    if verb == "open_url":
+        parts = _split_open_url_args(rest)
+        if parts is None or not (1 <= len(parts) <= 2):
+            if m.group(1)[0].isupper() and not rest.startswith(('"', "'")):
+                return None
+            return bad('open_url needs "https://..." ["Browser"]')
+        raw_url, first_quoted = parts[0]
+        if not first_quoted and m.group(1)[0].isupper():
+            return None
+        url = validate_url(raw_url)
+        if url is None:
+            return bad("open_url needs a valid http:// or https:// URL")
+        args_url: dict[str, Any] = {"url": url}
+        app_name = ""
+        if len(parts) == 2:
+            app_val = validate_app_name(parts[1][0])
+            if app_val is None:
+                return bad("open_url needs a clean application name")
+            args_url["app"] = app_val
+            app_name = app_val
+        canonical = f'open_url "{url}"' + (f' "{app_name}"' if app_name else "")
+        return Command("open_url", args_url, canonical, index, app=app_name)
+
     if verb == "press":
         if not tokens:
             return bad("press needs KEY[+KEY]")
@@ -427,6 +553,8 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Command:
         target_label=cmd.target_label,
         role=cmd.role,
         app=cmd.app,
+        anchor=cmd.anchor,
+        navigation_return=cmd.navigation_return,
     )
     out.raw = format_command(out)
     return out
