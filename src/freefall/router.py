@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from .decide import base as dq
 from .decide.base import Decider
 from .fastpath import FastPath, strip_utterance
+from .safety.request import ABOUT_THE_BOX_RE, is_ai_chat_app, message_for_here
 
 # Explicit imperatives, commands, wake words, or direct computer actions.
 IMPERATIVE_RE = re.compile(
@@ -25,7 +26,8 @@ IMPERATIVE_RE = re.compile(
     r"resume|continue|whenever\s+i\s+say|more|a\s+little\s+more|a\s+bit\s+more|"
     r"less|a\s+little\s+less|a\s+bit\s+less|too\s+much|again|keep\s+going|"
     r"read|summarize|explain|check|look\s+at|play|pause|delete|remove|send|submit|save|select|"
-    r"(?:(?:write|leave|add|post)\s+(?:a\s+)?)?comment\s+on|reply\s+to|box|label)\b",
+    r"(?:(?:write|leave|add|post)\s+(?:a\s+)?)?comment|reply|highlight|merge|approve|box|label|"
+    r"(?:give|tell)\s+me|i\s+(?:want|need)\s+you\s+to)\b",
     re.I,
 )
 
@@ -133,7 +135,7 @@ def _is_focused_click_command(raw: str, target: str) -> bool:
 
 
 def _is_focused_rule_command(text: str) -> bool:
-    if WAKE_RE.search(text):
+    if WAKE_RE.search(text) or ABOUT_THE_BOX_RE.match(text):
         return True
     after_all = ALL_LEADIN_RE.sub("", text).strip()
     if after_all and FOCUSED_STRONG_COMMAND_RE.search(after_all):
@@ -302,7 +304,7 @@ async def route_utterance(
     # Before the bystander filter, which would drop "keep scrolling" or "one more".
     # It matches whole phrases only and refuses negations, so talk does not pass.
     fp = fastpath or FastPath()
-    if fp.is_shortcut_like(raw, has_paused_task=has_paused_task):
+    if fp.is_shortcut_like(raw, has_paused_task=has_paused_task, app=app_name):
         return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="tier0_shortcut")
 
     if not explicit and not answering:
@@ -345,7 +347,7 @@ async def route_utterance(
 
     # Explicit command verbs inside a focused text box shouldn't be dictated as literal prose.
     if focused_is_text:
-        if _is_focused_rule_command(raw):
+        if _is_focused_rule_command(raw) or is_ai_chat_app(app_name) and message_for_here(raw):
             return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="focused_text_command")
         if await _is_focused_command(raw, decider, timeout_s):
             return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="focused_text_decider")

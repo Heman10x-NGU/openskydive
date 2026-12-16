@@ -161,8 +161,8 @@ def test_repeated_scrolling_in_a_session_never_calls_the_planner(monkeypatch):
     planned, outcomes = [], []
     direct = Session._run_direct_commands
 
-    async def recorded(self, commands, gen):
-        outcomes.extend(await direct(self, commands, gen))
+    async def recorded(self, commands, gen, **kw):
+        outcomes.extend(await direct(self, commands, gen, **kw))
         return outcomes
 
     monkeypatch.setattr(Session, "_run_direct_commands", recorded)

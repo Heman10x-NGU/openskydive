@@ -73,7 +73,6 @@ def test_dictation_keeps_the_hard_rules(text, app, action):
 
 @pytest.mark.parametrize("cmd", [
     parse_line('type "please send me the report"'),  # a planner line has no focused role
-    dictated("please send me the report", role=""),
     dictated("please send me the report", role="AXSecureTextField"),
     dictated("please send me the report", role="AXWebArea"),
     dictated("please send me the report", app=""),

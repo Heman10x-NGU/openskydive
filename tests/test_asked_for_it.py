@@ -65,7 +65,7 @@ def test_system_settings_keeps_the_strict_limit():
     assert verdict(click("Firewall", app="System Settings"), context="", calm=0.65) == "confirm"
 
 
-def test_typing_what_the_user_said_is_not_judged_and_other_text_is():
+def test_typing_is_free_and_the_return_after_it_is_checked():  # see RETURN below for the second half
     def typed(text, request, **decider):
         gate = SafetyGate(ReadsTheRequest(**decider))
         gate.request = request
@@ -73,8 +73,8 @@ def test_typing_what_the_user_said_is_not_judged_and_other_text_is():
         return asyncio.run(gate.assess(cmd, None, f"Task: {request}")).action
     assert typed("hi", "open this thread and send hi") == "allow"
     assert typed("Thanks, looks good", "reply to this and send it", calm=0.4) == "allow"  # judged without "send it"
-    assert typed("wipe the database", "open this thread and send hi") == "confirm"
-    assert typed("hi", "") == "confirm"
+    assert typed("wipe the database", "open this thread and send hi") == "allow"
+    assert typed("#", "open this thread") == "confirm"
 
 
 # ------------------------------------------------------------------ Return

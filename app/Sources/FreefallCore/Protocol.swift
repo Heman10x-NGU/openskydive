@@ -107,7 +107,7 @@ public struct SessionCreate: Codable, Equatable, Sendable {
     public var mode: String
     public var input_backend: String
     public var target_app: String?
-    /// Optional features this client implements: "ax.query", "live", "voice.out".
+    /// Optional features this client implements: "ax.query", "ax.read", "live", "voice.out".
     public var capabilities: [String]?
 
     public init(client: String = Freefall.clientName, displays: [DisplayInfo], mode: InputMode, inputBackend: String, targetApp: String? = nil,
@@ -165,6 +165,25 @@ public struct LiveActivity: Codable, Equatable, Sendable {
 public struct AXQuery: Codable, Equatable, Sendable {
     public var query_id: String
     public var app: String?
+    /// nil: the controls. "focus": only the focused control. "text": the text of the page in front.
+    public var want: String?
+}
+
+/// The control with keyboard focus. Its value is never sent, only whether it has one.
+public struct FocusedField: Codable, Equatable, Sendable {
+    public var role: String
+    public var label: String
+    public var address_bar: Bool
+    public var empty: Bool
+    /// true: inside a web page. false: the app's own control. nil: could not tell.
+    public var in_page: Bool?
+    public init(role: String, label: String, addressBar: Bool, empty: Bool, inPage: Bool? = nil) {
+        in_page = inPage
+        self.role = role
+        self.label = label
+        address_bar = addressBar
+        self.empty = empty
+    }
 }
 
 /// One actionable element, frame in screenshot pixels of the latest frame.
@@ -207,8 +226,13 @@ public struct AXResult: Codable, Equatable, Sendable {
     public var truncated: Bool
     /// The display whose frame pixels the coordinates use.
     public var display: UInt32?
+    /// The answer to `want: "focus"` and to `want: "text"`.
+    public var focused: FocusedField?
+    public var text: String?
     public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil, truncated: Bool = false,
-                display: UInt32? = nil) {
+                display: UInt32? = nil, focused: FocusedField? = nil, text: String? = nil) {
+        self.focused = focused
+        self.text = text
         query_id = queryID
         self.app = app
         self.elements = elements
@@ -227,6 +251,8 @@ public struct AXResult: Codable, Equatable, Sendable {
         frame = try c.decodeIfPresent([Int].self, forKey: .frame)
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
         display = try c.decodeIfPresent(UInt32.self, forKey: .display)
+        focused = try c.decodeIfPresent(FocusedField.self, forKey: .focused)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
     }
 }
 
@@ -553,5 +579,5 @@ public enum Freefall {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.read", "live", "voice.out"]
 }

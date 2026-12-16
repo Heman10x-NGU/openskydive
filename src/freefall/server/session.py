@@ -20,7 +20,7 @@ from ..brain import BrainConfig
 from ..brain.loop import is_question
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
-from ..commands import NORM1000, Command
+from ..commands import NORM1000, Command, parse_line
 from ..config import split_spec
 from ..decide import Question, get_decider
 from ..decide import base as dq
@@ -38,6 +38,7 @@ from ..live.resolve import (
 from ..providers import get_provider
 from ..providers._http import is_loopback
 from ..router import WAKE_RE, clean_dictation, route_utterance
+from ..safety.request import is_ai_chat_app, message_for_here
 from ..tasks import TaskStore
 from ..types import Frame
 from .dispatch import (
@@ -55,6 +56,22 @@ from .dispatch import (
 
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive"}
+PAGE_CHARS = 40_000  # of a page the planner reads, about 10,000 tokens
+
+
+def fit_page(text: str) -> str:
+    """The page without its list of references, cut in the middle when still too long:
+    a paper says what it found at its start and at its end."""
+    # Two plain steps: one pattern for both takes minutes on a page full of spaces.
+    text = re.sub(r" ?\n[ \n]*", "\n", re.sub(r"[^\S\n]+", " ", text)).strip()
+    refs = text.rfind("\nReferences\n")
+    if refs > len(text) // 4:
+        text = text[:refs]
+    if len(text) <= PAGE_CHARS:
+        return text
+    return text[: PAGE_CHARS * 3 // 4] + "\n[... part of the page left out ...]\n" + text[-PAGE_CHARS // 4:]
+
+
 AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the turn up for longer
 OWN_APPS = {"openskydive", "freefallapp"}  # our own windows are never the app being worked in
 STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
@@ -825,7 +842,9 @@ class Session:
 
     async def fresh(self):
         if self.fresh_after is not None:
-            if not await self.ring.wait_for(lambda f: f.t > self.fresh_after, 5):
+            # The app sends a frame when the screen changes. None within a second means
+            # that nothing moved, so the newest frame still shows the screen.
+            if not await self.ring.wait_for(lambda f: f.t > self.fresh_after, 1) and self.ring.newest() is None:
                 raise ValueError("waiting for a fresh frame")
             self.fresh_after = None
 
@@ -1040,13 +1059,14 @@ class Session:
                     if self._active_utterance_step is step:
                         self._active_utterance_step = None
 
-    async def _run_direct_commands(self, commands: list[Command], gen: int, *, handled: frozenset[str] = frozenset()) -> list[str]:
+    async def _run_direct_commands(self, commands: list[Command], gen: int, *, handled: frozenset[str] = frozenset(), request: str = "") -> list[str]:
         """Run Tier 0 / Tier 1 / dictation commands through SafetyGate + WireSink.
         Errors in `handled` are left to the caller; the user is told about the others."""
         self.validate_mode(self.mode)
         self.stopping = False
         decider = self.decider()
         gate = WireGate(self, decider)
+        gate.request = request
         sink = WireSink(self)
         frame = self.ring.newest()
         outcomes: list[str] = []
@@ -1212,6 +1232,20 @@ class Session:
             await self._run_direct_commands([cmd], gen)
             return
 
+        # "send hi in this thread", said into the empty prompt box of an AI app
+        message = message_for_here(rewritten) if self.live is None and focused_role == "AXTextArea" and is_ai_chat_app(app_name) else None
+        if message and ((await self.focused_field()) or {}).get("empty") is True:
+            if gen != self.generation:
+                return
+            commands = [parse_line(f"type {json.dumps(message, ensure_ascii=False)}"), parse_line("press return")]
+            for c in commands:
+                c.app = app_name
+            self.log("path", path="send here", commands=[c.raw for c in commands])
+            await self._run_direct_commands(commands, gen, request=rewritten)
+            return
+        if gen != self.generation:
+            return
+
         # 5. Tier 0 local fast-path (disabled whenever Gemini Live is active)
         if self.live is None:
             frame = self.ring.newest()
@@ -1237,7 +1271,7 @@ class Session:
                         await self.start(resumed)
                     return
                 if fp.kind == "command":
-                    outcomes = await self._run_direct_commands(fp.commands, gen)
+                    outcomes = await self._run_direct_commands(fp.commands, gen, request=rewritten)
                     if not (outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})")):
                         return
                     # No app has that name ("open Inbox"): the planner can look.
@@ -1521,6 +1555,32 @@ class Session:
         if self.frame_guard is not None:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
         return reply
+
+    async def ax_read(self, want: str, timeout: float) -> dict:
+        """One fact from the front app: the "focus"ed control or the page "text"."""
+        if "ax.read" not in self.capabilities:
+            return {}
+        key = "ax_" + uuid.uuid4().hex
+        try:
+            reply = await self.request(key, "ax.query", timeout, query_id=key, want=want)
+        except Exception as exc:
+            self.last_error = f"ax read: {type(exc).__name__}: {exc}"[:300]
+            reply = None
+        return reply if isinstance(reply, dict) else {}
+
+    async def focused_field(self) -> dict | None:
+        t0 = time.perf_counter()
+        field = (await self.ax_read("focus", AX_TURN_TIMEOUT_S)).get("focused")
+        field = field if isinstance(field, dict) else None
+        self.log("focus_read", ms=round((time.perf_counter() - t0) * 1000, 1), **{k: (field or {}).get(k) for k in ("role", "label", "address_bar", "empty", "in_page")})
+        return field
+
+    async def read_page(self) -> str:
+        t0 = time.perf_counter()
+        text = (await self.ax_read("text", 5.0)).get("text")
+        text = fit_page(text) if isinstance(text, str) else ""
+        self.log("page_read", ms=round((time.perf_counter() - t0) * 1000, 1), characters=len(text))
+        return text
 
     async def ax_query(self):
         """Actionable elements of the session's target app (only that app when

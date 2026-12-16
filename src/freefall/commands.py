@@ -2,7 +2,7 @@
 
 One command per line; a line is executed as soon as its newline arrives.
 
-    move X Y            click X Y [left|right|middle] [xN]     double X Y
+    move X Y            click X Y [left|right|middle] [xN] ["name"]     double X Y ["name"]
     drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
     press KEY[+KEY]     hold KEY | release KEY                  wait MS
     hold mouse [left|right|middle] | release mouse
@@ -11,6 +11,7 @@ One command per line; a line is executed as soon as its newline arrives.
     tile left|right|max|main      open_app "AppName"
     open_url "https://..." ["Browser"]
     task add "..." | task activate ID | task done ID | note "..."
+    read_page           (the text of the whole page, for the next turn)
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
 
 Coordinates are screenshot pixels. The parser is lenient with what models
@@ -32,7 +33,7 @@ from .act.keys import MODIFIERS, normalize_key, parse_combo
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
     "wait", "inspect", "say", "done", "task", "note", "point",
-    "box", "label", "copy_region", "tile", "open_app", "open_url",
+    "box", "label", "copy_region", "tile", "open_app", "open_url", "read_page",
 }
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -139,6 +140,9 @@ class Command:
     typed_before: str | None = None
     # Set by the gate: this Return ran without a question because the user asked for it.
     requested_return: bool = False
+    # What the planner calls the control it clicks: click 10 20 "Send".
+    said_label: str = ""
+    approved: bool = False  # the user said yes to exactly this command
 
     def summary(self) -> str:
         return self.raw
@@ -291,7 +295,16 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
         return Command(verb, {"text": text}, raw, index)
 
+    said = ""
+    if verb in {"click", "double"} and (named := re.search(r"[\s,]+([\"'])(.{0,200}?)\1$", rest)):
+        # The name is for the safety check. The client gets the plain line.
+        said, rest = " ".join(named.group(2).split()), rest[: named.start()].strip()
+        raw = raw[: raw.rindex(named.group(0))].strip()
+    source = s if raw != s else None
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
+
+    if verb == "read_page":
+        return Command("read_page", {}, raw, index) if not tokens else None
 
     if verb in {"move", "double"}:
         xy = _nums(tokens, 2)
@@ -299,7 +312,7 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad(f"{verb} needs X Y") if tokens and re.match(_NUM, tokens[0]) else None
         if not in_bounds(*xy):
             return bad(f"point {xy[0]},{xy[1]} outside screenshot")
-        return Command(verb, {"x": xy[0], "y": xy[1]}, raw, index)
+        return Command(verb, {"x": xy[0], "y": xy[1]}, raw, index, source=source, said_label=said)
 
     if verb == "click":
         xy = _nums(tokens, 2)
@@ -319,7 +332,7 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
                 return bad(f"unknown click option {t!r}")
         if not 1 <= count <= 3:
             return bad("click count must be 1-3")
-        return Command("click", {"x": xy[0], "y": xy[1], "button": button, "count": count}, raw, index)
+        return Command("click", {"x": xy[0], "y": xy[1], "button": button, "count": count}, raw, index, source=source, said_label=said)
 
     if verb == "drag":
         v = _nums(tokens, 4)
@@ -553,12 +566,13 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Command:
         a,
         cmd.raw,
         cmd.index,
-        source=cmd.raw,
+        source=cmd.as_written,
         target_label=cmd.target_label,
         role=cmd.role,
         app=cmd.app,
         anchor=cmd.anchor,
         navigation_return=cmd.navigation_return,
+        said_label=cmd.said_label,
     )
     out.raw = format_command(out)
     return out

@@ -443,6 +443,13 @@ public final class ClientSession {
         let t0 = Date()
         axWork.async { [weak self] in
             let app = AXSearch.app(target: target, bound: bound)
+            if let want = q.want {
+                let result = AXResult(queryID: q.query_id, app: app?.localizedName, elements: [],
+                                      focused: want == "focus" ? app.flatMap { AXSearch.focusedField(pid: $0.processIdentifier) } : nil,
+                                      text: want == "text" ? app.flatMap { AXSearch.pageText(pid: $0.processIdentifier) } : nil)
+                DispatchQueue.main.async { self?.send(EventType.axResult, result) }
+                return
+            }
             let snap = AXSearch.snapshot(of: app, mapping: mapping)
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
             DispatchQueue.main.async {

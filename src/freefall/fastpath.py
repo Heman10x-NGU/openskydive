@@ -14,6 +14,7 @@ from urllib.parse import quote_plus, urlsplit
 
 from .commands import Command, validate_app_name, validate_url
 from .live.resolve import exact_click_command
+from .safety.request import spoken_return
 
 REPEAT_WINDOW_S = 60.0  # people read for a while between scrolls
 CUSTOM_WORDS_MAX = 50
@@ -347,7 +348,7 @@ class FastPath:
         target = m.group(1).strip().strip("\"'“”")
         return target or None
 
-    def is_shortcut_like(self, text: str, *, has_paused_task: bool = False) -> bool:
+    def is_shortcut_like(self, text: str, *, has_paused_task: bool = False, app: str = "") -> bool:
         """True if `text` matches any non-AX Tier 0 pattern (without mutating state)."""
         if not text or self.has_negation(text):
             return False
@@ -357,6 +358,8 @@ class FastPath:
         if not norm:
             return False
         if has_paused_task and RESUME_RE.match(norm):
+            return True
+        if spoken_return(norm, app):
             return True
         if self._has_active_repeatable():
             repeat = scroll_text(norm)
@@ -646,6 +649,9 @@ class FastPath:
                     commands=[_press_cmd(keys, app=app)],
                     meta={"rule": "shortcut", "keys": keys},
                 )
+
+        if spoken_return(norm, app):
+            return FastPathResult(kind="command", commands=[_press_cmd(["return"], app=app)], meta={"rule": "shortcut", "keys": ["return"]})
 
         # 7. Window tiling
         for pattern, pos in TILE_PATTERNS:

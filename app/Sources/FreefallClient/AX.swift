@@ -101,6 +101,21 @@ public struct AXNode: CustomStringConvertible {
         return out
     }
 
+    /// All text of a web page in one question. Browsers answer it, native apps do not.
+    var allText: String? {
+        guard let start = attr("AXStartTextMarker"), let end = attr("AXEndTextMarker"),
+              let range = attr("AXTextMarkerRangeForUnorderedTextMarkers", of: [start, end] as CFArray),
+              let text = attr("AXStringForTextMarkerRange", of: range) as? String, !text.isEmpty
+        else { return nil }
+        return text
+    }
+
+    private func attr(_ name: String, of parameter: CFTypeRef) -> CFTypeRef? {
+        var out: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(element, name as CFString, parameter, &out) == .success else { return nil }
+        return out
+    }
+
     /// Frame in Quartz global points (top-left origin).
     public var frame: CGRect? {
         guard let p = attr(kAXPositionAttribute), let s = attr(kAXSizeAttribute) else { return nil }
