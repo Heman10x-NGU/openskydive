@@ -121,6 +121,21 @@ def test_only_dead_sockets_are_removed(control_dir):
     assert run(go()) == ["control-2.sock", "control-3.sock"]
 
 
+@pytest.mark.parametrize("mode, starts", [(0o755, True), (0o700, True), (0o775, False), (0o777, False)])
+def test_the_data_folder_is_made_private(monkeypatch, tmp_path, mode, starts):
+    """`make decider` makes ~/.openskydive with the usual 755, and the brain then refused to start."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    folder = tmp_path / ".openskydive"
+    folder.mkdir()
+    folder.chmod(mode)
+    if starts:
+        assert server.socket_path(1) == folder / "control-1.sock"
+        assert folder.stat().st_mode & 0o777 == 0o700
+    else:  # someone else may have put files in it
+        with pytest.raises(PermissionError, match="must be private"):
+            server.socket_path(1)
+
+
 def test_sigterm_leaves_no_sockets():
     with TemporaryDirectory(dir="/tmp", prefix="osd-") as home:
         env = {**os.environ, "HOME": home, "FREEFALL_DECIDER": "local", "PYTHONUNBUFFERED": "1"}

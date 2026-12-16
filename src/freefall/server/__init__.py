@@ -28,8 +28,10 @@ def socket_path(port):
     directory = Path.home() / ".openskydive"
     directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.stat()
-    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise PermissionError("~/.openskydive must be private (0700)")
+    if info.st_mode & 0o077:  # `make decider` may have made it, with the usual 755
+        directory.chmod(0o700)
     return directory / f"control-{port}.sock"
 
 
