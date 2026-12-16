@@ -36,6 +36,7 @@ final class PermissionsModel: ObservableObject {
     /// Called with the permissions that were granted or taken away.
     var onChange: ((Set<Kind>) -> Void)?
     private let defaults: UserDefaults
+    private let helper = PermissionHelperController()
     private var timer: Timer?
     private var viewers = 0
 
@@ -92,11 +93,16 @@ final class PermissionsModel: ObservableObject {
         defaults.set(true, forKey: "asked.\(kind.rawValue)")
         guard first else {
             NSWorkspace.shared.open(kind.pane)
+            if kind == .accessibility || kind == .screen { helper.show(for: kind, permissions: self) }
             return
         }
         switch kind {
-        case .accessibility: Permissions.requestAccessibilityAccess()
-        case .screen: Permissions.requestScreenRecordingAccess()
+        case .accessibility:
+            Permissions.requestAccessibilityAccess()
+            helper.show(for: kind, permissions: self)
+        case .screen:
+            Permissions.requestScreenRecordingAccess()
+            helper.show(for: kind, permissions: self)
         case .microphone:
             Task {
                 _ = await Permissions.requestMicrophoneAccess()
@@ -127,6 +133,32 @@ final class PermissionsModel: ObservableObject {
                 if let error { NSLog("OpenSkydive: relaunch failed: %@", error.localizedDescription) } else { NSApp.terminate(nil) }
             }
         }
+    }
+
+    static func resetTCCCommand(bundleID: String) -> (executable: String, arguments: [String]) {
+        ("/usr/bin/tccutil", ["reset", "All", bundleID])
+    }
+
+    /// Clears stale macOS TCC permission state for this app and reopens it cleanly.
+    func resetAndRelaunch() {
+        helper.hide()
+        for kind in Kind.allCases { defaults.removeObject(forKey: "asked.\(kind.rawValue)") }
+        let bundleID = Bundle.main.bundleIdentifier ?? "dev.openskydive.app"
+        let cmd = Self.resetTCCCommand(bundleID: bundleID)
+        let reset = Process()
+        reset.executableURL = URL(fileURLWithPath: cmd.executable)
+        reset.arguments = cmd.arguments
+        try? reset.run()
+        reset.waitUntilExit()
+        guard Self.canRelaunch else {
+            refresh()
+            return
+        }
+        let reopen = Process()
+        reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
+        reopen.arguments = ["-c", "sleep 1; /usr/bin/open \"$1\"", "_", Bundle.main.bundlePath]
+        try? reopen.run()
+        NSApp.terminate(nil)
     }
 }
 

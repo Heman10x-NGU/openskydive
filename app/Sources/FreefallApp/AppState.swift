@@ -123,6 +123,7 @@ final class AppState: ObservableObject {
     /// Take the keyboard from the popover before the agent types, and give it back after.
     var lendKeys: () -> Void = OwnWindows.resignKeyFocus
     var returnKeys: () -> Void = {}
+    var voiceKeyMonitors: [Any] = []
     private var changes: Set<AnyCancellable> = []
 
     /// Sample data for screenshots: nothing is saved, downloaded or asked.

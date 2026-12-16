@@ -134,6 +134,7 @@ public final class BuddyModel: ObservableObject {
     /// Start each flight at the real pointer. Off: where the last one ended.
     public var followPointer = true
     public var onStop: (() -> Void)?
+    public var onCommitSpeech: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
     /// Something needs time to pass; `OverlayController` starts its timer.
     var onWake: (() -> Void)?

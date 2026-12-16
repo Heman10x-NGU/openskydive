@@ -5,7 +5,7 @@ import SwiftUI
 /// Three screens: permissions, a brain, a first try. Nothing here blocks:
 /// Continue always works and closing the window keeps the progress.
 struct OnboardingView: View {
-    static let size = CGSize(width: 520, height: 440)
+    static let size = CGSize(width: 520, height: 500)
     private static let steps = 3
 
     @ObservedObject var state: AppState
@@ -107,6 +107,12 @@ private struct PermissionsStep: View {
             .padding(.horizontal, Sky.Space.l)
             .padding(.vertical, Sky.Space.m)
             .skyCard()
+            if !permissions.granted.contains(.accessibility) || !permissions.granted.contains(.screen) {
+                PermissionRescueRow(permissions: permissions)
+                    .padding(.horizontal, Sky.Space.l)
+                    .padding(.vertical, Sky.Space.s)
+                    .skyCard()
+            }
             Text("OpenSkydive starts in Drive, which uses your pointer. Move the mouse at any time to take over.")
                 .font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
         }

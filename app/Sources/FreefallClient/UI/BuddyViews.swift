@@ -95,8 +95,20 @@ struct PillView: View {
             HStack(spacing: PillState.Layout.gap) {
                 microphone("mic.fill", Sky.live)
                 label(text, cut: .head).frame(maxWidth: .infinity, alignment: .leading)
+                Button { model.onCommitSpeech?() } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: PillState.Layout.stopButton, height: PillState.Layout.stopButton)
+                        .background { Circle().fill(Sky.live) }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Send now")
+                .help("Send now (Return) · Cancel (Esc)")
             }
-            .padding(.horizontal, PillState.Layout.padding)
+            .padding(.leading, PillState.Layout.padding)
+            .padding(.trailing, PillState.Layout.stopMargin)
             .asSwitch("OpenSkydive, listening", toggle: onToggle)  // the words change too fast to be read out
         case .heard(let text):
             label(text, cut: .head).padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkydive, heard \(text)", toggle: onToggle)

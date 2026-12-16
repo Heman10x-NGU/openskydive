@@ -154,6 +154,34 @@ import Testing
         e.turnOff()
     }
 
+    @Test func discardDropsUtteranceWithoutStoppingMic() async {
+        let e = await engine()
+        fakes.say([loud, loud, loud])
+        await fakes.wait("partial") { log.partials.count == 1 }
+        #expect(e.state == .hearing)
+        e.discardCurrentUtterance()
+        #expect(e.state == .listening && e.isOn)
+        await settle()
+        #expect(log.finals.isEmpty)
+        // Next sentence works normally without toggling mic.
+        fakes.say([loud, loud, quiet, quiet])
+        await fakes.wait("next final") { log.finals.count == 1 }
+        #expect(log.finals.count == 1)
+        e.turnOff()
+    }
+
+    @Test func commitSendsUtteranceImmediatelyWithoutWaitingForSilence() async {
+        let e = await engine()
+        fakes.say([loud, loud])
+        await fakes.wait("hearing") { e.state == .hearing }
+        #expect(log.finals.isEmpty)
+        e.commitCurrentUtterance()
+        await fakes.wait("committed final") { log.finals.count == 1 }
+        #expect(log.finals == [text(loud: 2, all: 2)])
+        #expect(e.isOn)
+        e.turnOff()
+    }
+
     @Test func longSentencesStopUpdatingButAreKeptWhole() async {
         let e = await engine(.holdToTalk)
         let whole = ParakeetVoiceEngine.maxPartialSamples

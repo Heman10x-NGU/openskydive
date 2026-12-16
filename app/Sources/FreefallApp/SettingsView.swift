@@ -414,6 +414,10 @@ private struct SystemPane: View {
                 PermissionRow(kind: kind, permissions: state.permissions)
                 if kind != PermissionsModel.Kind.allCases.last { Hairline() }
             }
+            if !state.permissions.granted.contains(.accessibility) || !state.permissions.granted.contains(.screen) {
+                Hairline()
+                PermissionRescueRow(permissions: state.permissions)
+            }
         }
         Card {
             SettingRow(title: "Brain address") {

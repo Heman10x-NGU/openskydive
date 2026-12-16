@@ -1,3 +1,4 @@
+import AppKit
 import FreefallClient
 import FreefallCore
 import Foundation
@@ -53,6 +54,67 @@ extension AppState {
         // For the eye only: what is sent, kept and acted on is the final transcript.
         voice.onPartial = { [weak self] in self?.overlay.model.partialTranscript($0) }
         voice.onTranscript = { [weak self] text, context, ax in self?.transcribed(text, context, ax) }
+        overlay.model.onCommitSpeech = { [weak self] in self?.commitSpeech() }
+    }
+
+    /// Esc while speaking: cancel the current utterance without turning off the mic.
+    func discardSpeech() {
+        guard voice.state == .hearing else { return }
+        voice.discardCurrentUtterance()
+        overlay.model.clearHearing()
+        syncPill()
+    }
+
+    /// Return or ↑ while speaking: transcribe and send immediately without waiting for silence.
+    func commitSpeech() {
+        guard voice.state == .hearing else { return }
+        voice.commitCurrentUtterance()
+        syncPill()
+    }
+
+    /// Installs Esc (discard) and Return (send early) listeners strictly while hearing speech.
+    private func syncVoiceKeyMonitors() {
+        let active = !isSample && voice.state == .hearing && !live && session?.busy != true
+        guard active else {
+            if !voiceKeyMonitors.isEmpty {
+                voiceKeyMonitors.forEach { NSEvent.removeMonitor($0) }
+                voiceKeyMonitors.removeAll()
+            }
+            return
+        }
+        guard voiceKeyMonitors.isEmpty else { return }
+        let mods: NSEvent.ModifierFlags = [.command, .control, .option]
+        let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard e.cgEvent?.getIntegerValueField(.eventSourceUserData) != Freefall.eventTag,
+                  e.modifierFlags.intersection(mods).isEmpty else { return e }
+            return MainActor.assumeIsolated {
+                guard let self, self.voice.state == .hearing else { return e }
+                if e.keyCode == 53 {  // Esc
+                    self.discardSpeech()
+                    return nil
+                }
+                if (e.keyCode == 36 || e.keyCode == 76), !(NSApp.keyWindow?.firstResponder is NSTextView) {  // Return / Enter
+                    self.commitSpeech()
+                    return nil
+                }
+                return e
+            }
+        }
+        let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard e.cgEvent?.getIntegerValueField(.eventSourceUserData) != Freefall.eventTag,
+                  e.modifierFlags.intersection(mods).isEmpty else { return }
+            let code = e.keyCode
+            guard code == 53 || code == 36 || code == 76 else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.voice.state == .hearing, self.session?.busy != true else { return }
+                if code == 53 {
+                    self.discardSpeech()
+                } else if self.overlay.model.hearing != nil {
+                    self.commitSpeech()
+                }
+            }
+        }
+        voiceKeyMonitors = [local, global].compactMap { $0 }
     }
 
     private func speechStarted(_ app: BoundApp?) {
@@ -157,6 +219,7 @@ extension AppState {
         if model.preparing != why { model.preparing = why }
         // A sentence can also end without a transcript: no words, an error, or an answer to a question.
         if voice.state != .hearing, voice.state != .transcribing { model.clearHearing() }
+        syncVoiceKeyMonitors()
     }
 
     private var waitingFor: String? {

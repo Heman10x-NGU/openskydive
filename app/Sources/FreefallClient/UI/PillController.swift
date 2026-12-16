@@ -6,7 +6,7 @@ import SwiftUI
 /// keyboard where it is.
 final class PillPanel: ControlPanel {
     /// What a press on the pill can hit.
-    enum Zone: Equatable { case surface, stop, buttons }
+    enum Zone: Equatable { case surface, stop, send, buttons }
 
     /// Movement past this many points is a drag.
     static let dragThreshold: CGFloat = 4
@@ -14,6 +14,7 @@ final class PillPanel: ControlPanel {
     var zone: (CGPoint) -> Zone = { _ in .surface }
     var onClick: (() -> Void)?
     var onStop: (() -> Void)?
+    var onSend: (() -> Void)?
     var onMoved: ((CGVector) -> Void)?
     var onDropped: (() -> Void)?
     var onMenu: ((NSEvent) -> Void)?
@@ -37,6 +38,11 @@ final class PillPanel: ControlPanel {
                 // At once: waiting for the button to come up would cost time.
                 press = nil
                 onStop?()
+                return
+            }
+            if zone == .send {
+                press = nil
+                onSend?()
                 return
             }
             press = (at, at, zone, false)
@@ -109,6 +115,7 @@ public final class PillController {
         panel.zone = { [weak self] in self?.zone(at: $0) ?? .surface }
         panel.onClick = { [weak self] in self?.onToggle?() }
         panel.onStop = { [weak model] in model?.onStop?() }
+        panel.onSend = { [weak model] in model?.onCommitSpeech?() }
         panel.onMoved = { [weak self] in self?.move(by: $0) }
         panel.onDropped = { [weak self] in self?.dropped() }
         panel.onMenu = { [weak self] e in
@@ -227,6 +234,7 @@ public final class PillController {
         switch model.pill {
         case .confirm: return .buttons
         case .acting where p.x > rect.maxX - PillState.Layout.stopButton - PillState.Layout.gap: return .stop
+        case .hearing where p.x > rect.maxX - PillState.Layout.stopButton - PillState.Layout.gap: return .send
         default: return .surface
         }
     }
