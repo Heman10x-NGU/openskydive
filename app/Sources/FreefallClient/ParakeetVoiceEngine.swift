@@ -168,7 +168,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     static let partialStep = 3 * VoiceAudio.chunk
     static let maxPartialSamples = 15 * VoiceAudio.sampleRate
 
-    private enum Input: Sendable { case samples([Float]), released, resetDetector }
+    private enum Input: Sendable { case samples([Float]), released, commit, resetDetector }
 
     private struct Utterance {
         let id: Int
@@ -305,13 +305,16 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// waiting out the silence pause.
     public func commitCurrentUtterance() {
         guard utterance != nil else { return }
-        if !pending.isEmpty {
-            utterance?.samples += pending
-            pending = []
-        }
+        // Queued behind the samples already captured, so the last word is kept.
+        input?.yield(.commit)
+    }
+
+    private func commit() {
+        guard utterance != nil else { return }
+        utterance?.samples += pending
+        pending = []
         preRoll = []
         finishUtterance()
-        input?.yield(.resetDetector)
     }
 
     /// The hotkey went down: toggles hands-free, or starts talking in hold mode.
@@ -354,6 +357,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 switch item {
                 case .samples(let s): await self.ingest(s, session: mine)
                 case .released: self.released()
+                case .commit:
+                    self.commit()
+                    await self.models?.detector.reset()
                 case .resetDetector: await self.models?.detector.reset()
                 }
             }
