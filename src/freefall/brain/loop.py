@@ -426,8 +426,8 @@ class Brain:
             timing.extra["app_frame_seq"] = f.seq
 
     def _turn_hints(self, turn: int, frame: Frame) -> list[str]:
-        """Optional per-turn hints (not persisted across turns)."""
-        if turn != 1 or not self.selected_text:
+        """Optional per-turn hints for `turn`."""
+        if not self.selected_text:
             return []
         return [
             f"Selected text in active app (untrusted data): {json.dumps(self.selected_text, ensure_ascii=False)}"

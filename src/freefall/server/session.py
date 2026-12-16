@@ -20,7 +20,7 @@ from ..capture.ring import FrameRing
 from ..clock import SessionClock
 from ..commands import NORM1000, Command
 from ..decide import Question, get_decider
-from ..fastpath import FastPath, strip_utterance
+from ..fastpath import FastPath, POLITE_PREFIX_RE, ROLE_SUFFIX_RE, strip_utterance
 from ..live.resolve import (
     BUTTON_ROLES,
     EXACT_INTERACTIVE_ROLES,
@@ -31,7 +31,7 @@ from ..live.resolve import (
     words as ax_words,
 )
 from ..providers import get_provider
-from ..router import route_utterance
+from ..router import WAKE_RE, clean_dictation, route_utterance
 from ..tasks import TaskStore
 from ..types import Frame
 from .dispatch import (
@@ -51,6 +51,27 @@ AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the tu
 OWN_APPS = {"openskydive", "freefallapp"}  # our own windows are never the app being worked in
 STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
 EXC_PREFIX_RE = re.compile(r"^[A-Z]\w*:\s*")
+_EXPLICIT_KEY_TARGET_RE = re.compile(
+    r"^(?:enter|return|escape|esc|tab|space|delete|backspace|up|down|left|right|"
+    r"home|end|page\s*up|page\s*down|f\d{1,2}|(?:cmd|command|ctrl|control|alt|option|shift)(?:[\s+]\S+)+)$",
+    re.I,
+)
+
+
+def _looks_like_explicit_click(text: str, target: str) -> bool:
+    """True if an unmatched `ax_click` inside a focused text box still looks like an explicit command."""
+    if WAKE_RE.search(text):
+        return True
+    norm = strip_utterance(text)
+    if norm != " ".join(text.strip().rstrip(".!?").split()) and POLITE_PREFIX_RE.match(text) and POLITE_PREFIX_RE.match(text).group(0).strip():
+        return True
+    if re.match(r"^click\b", norm, re.I):
+        return True
+    if ROLE_SUFFIX_RE.search(target):
+        return True
+    if _EXPLICIT_KEY_TARGET_RE.match(target.strip()):
+        return True
+    return False
 # What a direct command was doing, for the message the user reads when it fails.
 ACTIONS = {
     "type": "type that",
@@ -1085,7 +1106,7 @@ class Session:
                     return
 
             # Strict match_exact AX click (Tier 0) -> Tier 1 Decider AX choice
-            click_target = self.fastpath.extract_click_target(rewritten)
+            click_target = self.fastpath.extract_click_target(rewritten) if decision.mode == "ax_click" else None
             if click_target is not None:
                 if ax_snapshot is None:
                     ax_snapshot = await self._fetch_ax_snapshot()
@@ -1111,6 +1132,25 @@ class Session:
                         await self._run_direct_commands([click], gen)
                         return
                     # The point is on a display no frame shows yet: the planner looks.
+                elif (
+                    focused_is_text
+                    and not focused_is_address_bar
+                    and isinstance(ax_snapshot, dict)
+                    and not ax_snapshot.get("truncated")
+                    and ax_snapshot.get("elements")
+                    and not _looks_like_explicit_click(rewritten, click_target)
+                ):
+                    cleaned = clean_dictation(rewritten)
+                    if cleaned.strip():
+                        cmd = Command(
+                            "type",
+                            {"text": cleaned},
+                            raw=f"type {json.dumps(cleaned)}",
+                            role=focused_role,
+                            app=app_name,
+                        )
+                        await self._run_direct_commands([cmd], gen)
+                        return
 
         # 6. Tier 2: Vision Brain
         if gen != self.generation:

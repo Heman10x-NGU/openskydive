@@ -214,7 +214,6 @@ public final class BuddyModel: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         bubble = Bubble(text: trimmed, style: .say, start: Self.now)
-        calloutApp = frontApp()
         onWake?()
     }
 
@@ -327,9 +326,10 @@ public final class BuddyModel: ObservableObject {
 
     func removeInk(_ ids: Set<UUID>) { ink.removeAll { ids.contains($0.id) } }
 
-    /// Callouts point at one app; another one in front makes them wrong.
+    /// Screen callouts point at one app; another one in front makes them wrong.
+    /// The answer card hangs from the pill and stays visible for its own timer.
     func appActivated(_ pid: pid_t, own: pid_t = ProcessInfo.processInfo.processIdentifier) {
-        if pid != own, pid != calloutApp { clearCallouts() }
+        if pid != own, pid != calloutApp { ink = [] }
     }
 
     // MARK: - Time

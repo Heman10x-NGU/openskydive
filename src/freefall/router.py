@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from .decide import base as dq
 from .decide.base import Decider
-from .fastpath import FastPath
+from .fastpath import FastPath, strip_utterance
 
 # Explicit imperatives, commands, wake words, or direct computer actions.
 IMPERATIVE_RE = re.compile(
@@ -25,13 +25,18 @@ IMPERATIVE_RE = re.compile(
     r"resume|continue|whenever\s+i\s+say|more|a\s+little\s+more|a\s+bit\s+more|"
     r"less|a\s+little\s+less|a\s+bit\s+less|too\s+much|again|keep\s+going|"
     r"read|summarize|explain|check|look\s+at|play|pause|delete|remove|send|submit|save|select|"
-    r"comment\s+on|reply\s+to|box|label)\b",
+    r"(?:(?:write|leave|add|post)\s+(?:a\s+)?)?comment\s+on|reply\s+to|box|label)\b",
     re.I,
 )
 
 QUESTION_START_RE = re.compile(
     r"^\s*(?:what|where|who|why|how|which|when|is\s+this|is\s+there|are\s+there|"
     r"does\s+this|do\s+i|can\s+this|tell\s+me)\b",
+    re.I,
+)
+
+BYSTANDER_GREETING_RE = re.compile(
+    r"^\s*(?:hey\s+guys|hi\s+guys|what'?s\s+up\s+(?:guys|everyone|chat|y'?all))\b",
     re.I,
 )
 
@@ -86,7 +91,8 @@ FOCUSED_STRONG_COMMAND_RE = re.compile(
     r"search\s+(?:the\s+web|google|youtube|github|online)\s+for\s+\S|"
     r"(?:check|show|view|list)\s+(?:the\s+(?:state|status)\s+of\s+)?(?:my|the|this)\s+(?:open\s+source\s+|github\s+)?"
     r"(?:prs?|pull\s+requests?|repos?|repositories|issues?|github|notifications?|tabs?|windows?|bookmarks?|downloads?|history|browser)\b|"
-    r"(?:comment|reply)\s+on\s+(?:this|the)\s+(?:pr|pull\s+request|issue|post|video|thread|tweet|comment|doc|document)\b"
+    r"(?:comment|reply)\s+on\s+(?:this|the)\s+(?:pr|pull\s+request|issue|post|video|thread|tweet|comment|doc|document)\b|"
+    r"(?:write|leave|add|post)\s+(?:a\s+)?comment\s+on\s+(?:this|the|my)\s+(?:pr|pull\s+request|issue|post|thread)\b"
     r")",
     re.I,
 )
@@ -103,6 +109,27 @@ FOCUSED_COMMAND_RE = re.compile(
     r")",
     re.I,
 )
+
+
+_FOCUS_ON_RE = re.compile(r"^focus\s+on\b", re.I)
+_FOCUSED_CLICK_CLAUSE_RE = re.compile(
+    r"\b(?:are|is|was|were|because|when|that)\b",
+    re.I,
+)
+
+
+def _is_focused_click_command(raw: str, target: str) -> bool:
+    """Inside a focused text field, only route short, unambiguous UI clicks to `ax_click`."""
+    if WAKE_RE.search(raw):
+        return True
+    norm = strip_utterance(raw)
+    if _FOCUS_ON_RE.match(norm):
+        return False
+    if len(norm.split()) > 4:
+        return False
+    if _FOCUSED_CLICK_CLAUSE_RE.search(target):
+        return False
+    return True
 
 
 def _is_focused_rule_command(text: str) -> bool:
@@ -184,15 +211,17 @@ async def is_addressed_to_agent(
         return False
     if focused_is_text:
         return True
-    if BYSTANDER_RE.search(s):
-        return False
     if IMPERATIVE_RE.search(s):
         return True
     after_discourse = DISCOURSE_LEADIN_RE.sub("", s).strip()
     if after_discourse and after_discourse != s and IMPERATIVE_RE.search(after_discourse):
         return True
+    if BYSTANDER_GREETING_RE.search(s) or (after_discourse and BYSTANDER_GREETING_RE.search(after_discourse)):
+        return False
     if s.endswith("?") or QUESTION_START_RE.search(s):
         return True
+    if BYSTANDER_RE.search(s):
+        return False
 
     if decider is not None:
         # If FakeDecider has no explicit addressed_to_agent override, fall through to heuristic.
@@ -271,8 +300,10 @@ async def route_utterance(
         if not addressed:
             return RouteDecision(addressed=False, mode="ignore", text=raw, reason="bystander")
 
-    if fp.extract_click_target(raw) is not None:
-        return RouteDecision(addressed=True, mode="ax_click", text=raw, reason="ax_click_target")
+    click_target = fp.extract_click_target(raw)
+    if click_target is not None:
+        if not (focused_is_text and not focused_is_address_bar) or _is_focused_click_command(raw, click_target):
+            return RouteDecision(addressed=True, mode="ax_click", text=raw, reason="ax_click_target")
 
     if answering:
         return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="answer")

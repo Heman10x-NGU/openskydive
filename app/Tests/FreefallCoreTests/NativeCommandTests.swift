@@ -138,7 +138,7 @@ import Testing
     }
 
     @Test func browserAppsRecognizesKnownBrowsersWithoutFalsePositives() {
-        for browser in ["Google Chrome", "Chrome", "Dia", "Safari", "Arc", "Brave Browser", "Firefox", "Microsoft Edge", "Orion", "Dia (Beta)"] {
+        for browser in ["Google Chrome", "Chrome", "Dia", "Safari", "Arc", "Brave Browser", "Firefox", "Microsoft Edge", "Orion", "Zen", "Zen Browser", "Opera", "Vivaldi", "Comet", "Dia (Beta)"] {
             #expect(BrowserApps.isBrowser(browser), "\(browser)")
         }
         for other in ["Notes", "Diagram", "Archive Utility", "T3 Code (Beta)", "Visual Studio Code", "Terminal", ""] {

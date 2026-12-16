@@ -42,18 +42,22 @@ RISKY_LABEL = re.compile(
     r"submit|submitting|buy|buying|purchase|purchasing|pay|paying|payment|checkout|check\s+out|"
     r"order|transfer|transferring|wire|wiring|publish|publishing|post|posting|comment|tweet|tweeting|"
     r"confirm|unsubscribe|unsubscribing|uninstall|uninstalling|format|formatting|quit|reset|resetting|"
-    r"merging|merge\s+(?:pull\s+request|pr)|(?:squash|rebase)\s+and\s+merge|"
+    r"merging|merge\s+(?:pull\s+request|pr)|(?:squash|rebase|approve)\s+and\s+merge|"
+    r"merge\s+when\s+ready|auto[\s-]merge|(?:create|close)\s+pull\s+request|"
     r"drop\s+table|permanently|sign\s*out|log\s*out)\b",
     re.I,
 )
-# Focusing a comment input placeholder ("Add a comment", "Leave a comment", "Write a comment")
-# opens the editor without publishing anything; actual submit buttons ("Comment", "Add Comment",
-# "Post Comment", "Submit") still match RISKY_LABEL and ask confirmation.
+# Focusing a comment input placeholder ("Add a comment", "Add your comment here...", "Leave a comment",
+# "Write a comment...") opens the editor without publishing anything; actual submit buttons ("Comment",
+# "Add Comment", "Post Comment", "Submit") still match RISKY_LABEL and ask confirmation.
 SAFE_COMMENT_PROMPT_RE = re.compile(
-    r"^\s*(?:add|leave|write)\s+a\s+comment(?:\s+here)?\s*[.…]*\s*$",
+    r"^\s*(?:add|leave|write)\s+(?:a|your)\s+comment(?:\s+here)?\s*[.…]*\s*$",
     re.I,
 )
-_COMMENT_ONLY_RE = re.compile(r"^\s*(?:(?:add|leave|write)\s+a\s+)?comment(?:\s+(?:box|field|here))?\s*[.…]*\s*$", re.I)
+_COMMENT_ONLY_RE = re.compile(
+    r"^\s*(?:(?:add|leave|write)\s+(?:a|your)\s+)?comment(?:\s+(?:box|field|here))?\s*[.…]*\s*$",
+    re.I,
+)
 # A bare "Formatting" toolbar/menu button opens text styling controls (Notes, Docs, Mail);
 # destructive labels like "Formatting disk" or "Confirm formatting" still match RISKY_LABEL.
 _SAFE_FORMATTING_LABEL_RE = re.compile(r"^\s*formatting\s*$", re.I)

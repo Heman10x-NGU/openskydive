@@ -57,9 +57,18 @@ import Testing
     }
 
     @Test func addressBarDetectionDistinguishesOmniboxSearchAndEditors() {
-        // Chrome omnibox (description keyword + browser single-line text field)
+        // Chrome omnibox (specific omnibox phrase + browser single-line text field)
         let chromeOmnibox = FocusedElement(role: "AXTextField", subrole: "", names: ["", "Address and search bar", ""], appName: "Google Chrome")
         #expect(chromeOmnibox.isTextField && chromeOmnibox.isAddressBar)
+        // Safari omnibox phrases ("Smart Search Field", "Search or enter website name")
+        let safariSmart = FocusedElement(role: "AXTextField", subrole: "", names: ["", "Smart Search Field", ""], appName: "Safari")
+        #expect(safariSmart.isTextField && safariSmart.isAddressBar)
+        let safariPlaceholder = FocusedElement(role: "AXTextField", subrole: "", names: ["", "", "Search or enter website name"], appName: "Safari")
+        #expect(safariPlaceholder.isTextField && safariPlaceholder.isAddressBar)
+        // Exact browser omnibox labels ("URL", "Address Bar", "Web Address")
+        #expect(FocusedElement(role: "AXTextField", subrole: "", names: ["URL"], appName: "Arc").isAddressBar)
+        #expect(FocusedElement(role: "AXComboBox", subrole: "", names: ["Address Bar"], appName: "Firefox").isAddressBar)
+        #expect(FocusedElement(role: "AXTextField", subrole: "", names: ["Web Address"], appName: "Dia").isAddressBar)
         // Dia / Safari single-line address bar even without descriptive label
         let diaBar = FocusedElement(role: "AXComboBox", subrole: "", names: [], appName: "Dia")
         #expect(diaBar.isTextField && diaBar.isAddressBar)
@@ -68,8 +77,21 @@ import Testing
         // Generic AXSearchField role or subrole (even in a non-browser app)
         #expect(FocusedElement(role: "AXSearchField", subrole: "", names: ["Search"], appName: "Notes").isAddressBar)
         #expect(FocusedElement(role: "AXTextField", subrole: "AXSearchField", names: [], appName: "Finder").isAddressBar)
-        // Non-browser AXTextField with search/url identifier
-        #expect(FocusedElement(role: "AXTextField", subrole: "", names: [], identifier: "url-input", appName: "Slack").isAddressBar)
+        // Non-browser AXTextField (even with url/search identifier or empty label) MUST NOT be treated as an address bar
+        #expect(!FocusedElement(role: "AXTextField", subrole: "", names: [], identifier: "url-input", appName: "Slack").isAddressBar)
+        #expect(!FocusedElement(role: "AXTextField", subrole: "", names: ["Address and search bar"], appName: "Mail").isAddressBar)
+        #expect(!FocusedElement(role: "AXTextField", subrole: "", names: [], appName: "Notes").isAddressBar)
+        #expect(!FocusedElement(role: "AXComboBox", subrole: "", names: ["Omnibox"], appName: "T3 Code (Beta)").isAddressBar)
+        // Web form fields inside browsers MUST NOT be treated as address bars (prevents bare Return form submission)
+        for label in ["Email address", "Shipping address", "Billing address", "Location", "Street address", "Home address", "Mailing address", "Postal code", "ZIP code", "IP address", "MAC address"] {
+            for browser in ["Google Chrome", "Dia"] {
+                let field = FocusedElement(role: "AXTextField", subrole: "", names: ["", label, ""], appName: browser)
+                #expect(field.isTextField && !field.isAddressBar, "\(browser): \(label)")
+            }
+        }
+        // Form-field exclusion words override even if combined with an omnibox label
+        #expect(!FocusedElement(role: "AXTextField", subrole: "", names: ["Email", "URL"], appName: "Google Chrome").isAddressBar)
+        #expect(!FocusedElement(role: "AXTextField", subrole: "", names: ["Billing", "Web Address"], appName: "Dia").isAddressBar)
         // Notes AXTextArea must NOT be treated as an address bar
         let notesBody = FocusedElement(role: "AXTextArea", subrole: "", names: ["Body"], appName: "Notes")
         #expect(notesBody.isTextField && !notesBody.isAddressBar)

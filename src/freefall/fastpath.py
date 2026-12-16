@@ -135,10 +135,10 @@ OPEN_URL_VERB_RE = re.compile(
     r"^(?:open|go\s+to|navigate\s+to|visit|browse\s+to|launch)\s+(?P<target>.+)$",
     re.I,
 )
-_MID_BROWSER = r"(?:\s+(?:in|on|using)\s+(?P<mid_browser>[^,]+?))?"
+_MID_BROWSER = r"(?:\s+(?:in|on|using)\s+(?P<mid_browser>[^,.;]+?))?"
 YOUTUBE_SEARCH_RE = re.compile(
     r"^(?:"
-    rf"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?youtube(?:\.com)?{_MID_BROWSER}(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?youtube)?\s+(?:for\s+)?|"
+    rf"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?youtube(?:\.com)?{_MID_BROWSER}(?:\s*[,.;]?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?youtube)?\s+(?:for\s+)?|"
     r"search(?:\s+on)?\s+youtube(?:\.com)?\s+(?:for\s+)?|"
     r"youtube\s+search(?:\s+for)?\s+"
     r")(?P<query>.+)$",
@@ -146,7 +146,7 @@ YOUTUBE_SEARCH_RE = re.compile(
 )
 GOOGLE_SEARCH_RE = re.compile(
     r"^(?:"
-    rf"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?google(?:\.com)?{_MID_BROWSER}(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?google)?\s+(?:for\s+)?|"
+    rf"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?google(?:\.com)?{_MID_BROWSER}(?:\s*[,.;]?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?google)?\s+(?:for\s+)?|"
     r"search(?:\s+on)?\s+(?:google(?:\.com)?|the\s+web|online)\s+(?:for\s+)?|"
     r"google\s+search(?:\s+for)?\s+"
     r")(?P<query>.+)$",
@@ -154,7 +154,7 @@ GOOGLE_SEARCH_RE = re.compile(
 )
 GITHUB_SEARCH_RE = re.compile(
     r"^(?:"
-    rf"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?github(?:\.com)?{_MID_BROWSER}(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?github)?\s+(?:for\s+)?|"
+    rf"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?github(?:\.com)?{_MID_BROWSER}(?:\s*[,.;]?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?github)?\s+(?:for\s+)?|"
     r"search(?:\s+on)?\s+github(?:\.com)?\s+(?:for\s+)?"
     r")(?P<query>.+)$",
     re.I,
@@ -387,8 +387,11 @@ class FastPath:
                 return s
             s = nxt
 
+    def _norm_alias(self, text: str) -> str:
+        return " ".join(re.sub(r",+", " ", text.strip().strip("\"'“”")).lower().split())
+
     def _resolve_browser_alias(self, text: str) -> str | None:
-        raw = " ".join(text.strip().strip("\"'“”").lower().split())
+        raw = self._norm_alias(text)
         if not raw:
             return None
         if raw in BROWSER_ALIASES:
@@ -484,7 +487,7 @@ class FastPath:
         raw_candidate = m.group(1).strip().strip("\"'“”")
         if not raw_candidate:
             return None
-        low_raw = " ".join(raw_candidate.lower().split())
+        low_raw = self._norm_alias(raw_candidate)
         if low_raw in APP_ALIASES:
             return APP_ALIASES[low_raw]
 
@@ -492,7 +495,7 @@ class FastPath:
         candidate = APP_SUFFIX_RE.sub("", raw_candidate).strip()
         if not candidate:
             return None
-        low_cand = " ".join(candidate.lower().split())
+        low_cand = self._norm_alias(candidate)
         if low_cand in APP_ALIASES:
             return APP_ALIASES[low_cand]
 
@@ -500,7 +503,7 @@ class FastPath:
             candidate = re.sub(r"^the\s+", "", candidate, count=1, flags=re.I).strip()
             if not candidate:
                 return None
-            low_cand = " ".join(candidate.lower().split())
+            low_cand = self._norm_alias(candidate)
             if low_cand in APP_ALIASES:
                 return APP_ALIASES[low_cand]
             if APP_CONNECTOR_RE.search(candidate):

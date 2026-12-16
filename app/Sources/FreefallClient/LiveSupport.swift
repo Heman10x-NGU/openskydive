@@ -191,19 +191,51 @@ public struct FocusedElement: Equatable, Sendable {
         self.selectedText = selectedText
     }
 
-    private static let addressBarKeywords = ["address", "search", "url", "location", "omnibox", "website"]
+    private static let omniboxPhrases = [
+        "address and search",
+        "search or enter website",
+        "search or enter address",
+        "search or type a url",
+        "location bar",
+        "url bar",
+        "omnibox",
+        "smart search field",
+    ]
+
+    private static let exactOmniboxLabels: Set<String> = [
+        "url",
+        "address bar",
+        "web address",
+    ]
+
+    private static let formFieldExclusions = [
+        "email",
+        "shipping",
+        "billing",
+        "street",
+        "home",
+        "mailing",
+        "postal",
+        "zip",
+        "ip address",
+        "mac address",
+    ]
 
     static func detectAddressBar(role: String, subrole: String, names: [String], identifier: String, appName: String) -> Bool {
         if role == "AXSearchField" || subrole == "AXSearchField" { return true }
-        guard role == "AXTextField" || role == "AXComboBox" else { return false }
+        guard BrowserApps.isBrowser(appName), role == "AXTextField" || role == "AXComboBox" else { return false }
         let metadata = (names + [identifier]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        if metadata.contains(where: { field in addressBarKeywords.contains(where: { field.contains($0) }) }) {
-            return true
-        }
         // Unlabelled single-line toolbar fields in browsers (e.g. Safari/Dia omnibox)
         // count as address bars, whereas labelled web <input type="text"> fields
-        // (e.g. GitHub PR "Title" or "Add a title") remain normal text inputs.
-        return BrowserApps.isBrowser(appName) && metadata.allSatisfy(\.isEmpty)
+        // (e.g. GitHub PR "Title" or form "Email address") remain normal text inputs.
+        if metadata.allSatisfy(\.isEmpty) { return true }
+        let nonEmpty = metadata.filter { !$0.isEmpty }
+        if nonEmpty.contains(where: { field in formFieldExclusions.contains(where: { field.contains($0) }) }) {
+            return false
+        }
+        return nonEmpty.contains { field in
+            exactOmniboxLabels.contains(field) || omniboxPhrases.contains(where: { field.contains($0) })
+        }
     }
 
     /// `names` in order of preference; the first non-empty one is the title.

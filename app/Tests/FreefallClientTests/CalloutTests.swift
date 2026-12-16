@@ -108,7 +108,7 @@ import Testing
         m.appActivated(1, own: 1)  // our own window in front changes nothing
         #expect(m.ink.count == 1 && m.bubble != nil)
         m.appActivated(43, own: 1)
-        #expect(m.ink.isEmpty && m.bubble == nil)
+        #expect(m.ink.isEmpty && m.bubble?.text == "The answer")
         fill()
         m.stopAll()
         #expect(m.ink.isEmpty && m.bubble == nil)
@@ -121,6 +121,36 @@ import Testing
         m.advance(pointer: .zero, now: now + 7.5)
         #expect(m.ink.isEmpty && m.bubble == nil)
         #expect(m.pace == .rest)  // nothing left to time
+    }
+
+    @Test func answerCardSurvivesAppSwitchWhileScreenCalloutsClear() {
+        let m = BuddyModel()
+        let notesPID: pid_t = 42
+        let googleChromePID: pid_t = 99
+        m.frontApp = { notesPID }
+        m.draw(ink())
+        m.say("Opening YouTube")
+        #expect(m.ink.count == 1 && m.bubble?.text == "Opening YouTube")
+
+        // Activating Google Chrome clears screen callouts tied to the previous app,
+        // while keeping the AnswerCard visible for its word-scaled timer.
+        m.appActivated(googleChromePID, own: 1)
+        #expect(m.ink.isEmpty)
+        #expect(m.bubble?.text == "Opening YouTube")
+
+        // Still clears immediately on stopAll / speechStarted / transcript.
+        m.stopAll()
+        #expect(m.bubble == nil)
+        m.say("Opening YouTube")
+        m.appActivated(googleChromePID, own: 1)
+        #expect(m.bubble?.text == "Opening YouTube")
+        m.speechStarted()
+        #expect(m.bubble == nil)
+        m.say("Opening YouTube")
+        m.appActivated(googleChromePID, own: 1)
+        #expect(m.bubble?.text == "Opening YouTube")
+        m.transcript("next command")
+        #expect(m.bubble == nil)
     }
 
     @Test func answerCardDurationScalesWithWordCountAndCaps() {

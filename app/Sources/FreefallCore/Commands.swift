@@ -459,6 +459,11 @@ public enum BrowserApps {
         "Firefox",
         "Microsoft Edge",
         "Orion",
+        "Zen",
+        "Zen Browser",
+        "Opera",
+        "Vivaldi",
+        "Comet",
     ]
 
     private static let normalizedNames: Set<String> = [
@@ -470,6 +475,10 @@ public enum BrowserApps {
         "firefox", "firefox developer edition",
         "microsoft edge", "edge",
         "orion",
+        "zen", "zen browser",
+        "opera",
+        "vivaldi",
+        "comet",
     ]
 
     private static let channelSuffixes = [" beta", " canary", " dev", " nightly", " browser"]

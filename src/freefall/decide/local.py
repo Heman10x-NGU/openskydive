@@ -17,7 +17,8 @@ RISKY = re.compile(
     r"buy|buying|purchase|purchasing|pay|paying|payment|checkout|order|"
     r"transfer|transferring|wire|wiring|publish|publishing|post|posting|tweet|tweeting|"
     r"submit|submitting|confirm|unsubscribe|unsubscribing|uninstall|uninstalling|"
-    r"format|formatting|merging|merge\s+(?:pull\s+request|pr)|(?:squash|rebase)\s+and\s+merge|"
+    r"format|formatting|merging|merge\s+(?:pull\s+request|pr)|(?:squash|rebase|approve)\s+and\s+merge|"
+    r"merge\s+when\s+ready|auto[\s-]merge|(?:create|close)\s+pull\s+request|"
     r"sudo|rm\s+-rf|drop\s+table|reset|resetting|sign\s*out|log\s*out|empty\s+trash|permanently)\b",
     re.I,
 )

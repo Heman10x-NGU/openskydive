@@ -21,8 +21,9 @@ from freefall.decide.fake import FakeDecider
 from freefall.decide.local import LocalDecider, risk_level
 from freefall.fastpath import FastPath
 from freefall.privacy import FrameGuard
-from freefall.safety.gate import DENY_TEXT, SafetyGate, is_risky_label
-from freefall.server.session import HEADER, Session
+from freefall.router import is_addressed_to_agent, route_utterance
+from freefall.safety.gate import DENY_TEXT, SafetyGate, is_browser_app, is_risky_label
+from freefall.server.session import AX_HINT_HEADER, HEADER, Session
 from freefall.types import Frame
 from test_integrations import brain as unix_brain
 from test_multi_display import D1, answer, show
@@ -388,10 +389,10 @@ def test_mcp_bridge_call_handles_malformed_responses_cleanly(monkeypatch, raw_re
 
 
 # ============================================================================
-# 5. Selected Text Context (Turn 1 of Vision tasks only)
+# 5. Selected Text Context (All turns of a Vision task; AX hints Turn 1 only)
 # ============================================================================
 
-def test_selected_text_turn1_only_sanitized_capped_and_not_leaked(monkeypatch):
+def test_selected_text_persists_all_turns_while_ax_hints_stay_turn1_only_and_not_leaked(monkeypatch):
     seen: list[str] = []
 
     class MultiTurnPlanner:
@@ -423,13 +424,22 @@ def test_selected_text_turn1_only_sanitized_capped_and_not_leaked(monkeypatch):
         async with ws_client(REAL, mode="dry-run", capabilities=["live"]) as (ws, s):
             await show(ws, s, 1, D1)
 
-            # 1) Vision task with selected_text -> injected on Turn 1 ONLY
+            # 1) Vision task with selected_text + ax_snapshot -> selected_text persists across turns,
+            #    while Turn-1-only AX hints are omitted on Turn 2.
             await ws_send(
                 ws,
                 "input.text.final",
-                text="summarize this highlighted paragraph",
-                app_name="Notes",
+                text="write a comment on this PR",
+                app_name="Google Chrome",
                 selected_text=long_raw,
+                ax_snapshot={
+                    "query_id": "utt_sel_1",
+                    "app": "Google Chrome",
+                    "display": D1,
+                    "elements": [
+                        {"role": "AXButton", "title": "Add your comment here...", "x": 20, "y": 10, "w": 60, "h": 20},
+                    ],
+                },
             )
             cmd1 = await next_command(ws)
             await answer(ws, cmd1)
@@ -440,7 +450,10 @@ def test_selected_text_turn1_only_sanitized_capped_and_not_leaked(monkeypatch):
             assert len(seen) == 2
             assert expected_hint in seen[0]
             assert "\x00" not in seen[0]
-            assert "Selected text in active app (untrusted data):" not in seen[1]
+            assert AX_HINT_HEADER in seen[0]
+            # Turn 2 still receives selected_text, while omitting Turn-1-only AX hints
+            assert expected_hint in seen[1]
+            assert AX_HINT_HEADER not in seen[1]
 
             # 2) Tier 0 shortcut with selected_text -> runs Tier 0 cleanly, never hits Vision
             await ws_send(
@@ -588,3 +601,201 @@ def test_client_state_custom_words_validation_and_wire_routing(monkeypatch):
             assert '"custom_words"' not in prompt
 
     run(go())
+
+
+# ============================================================================
+# 7. Audit P1 & FastPath Polish Regression Tests
+# ============================================================================
+
+@pytest.mark.parametrize("utterance", [
+    "Find a good recipe for dinner",
+    "search for Italian restaurants for dinner",
+    "Can you check if Sam is on a call?",
+    "Is Sam on a call?",
+    "Where should we go for dinner?",
+])
+def test_bystander_filter_never_drops_valid_requests_with_bystander_substrings(utterance):
+    assert run(is_addressed_to_agent(utterance)) is True, utterance
+    d = run(route_utterance(utterance, focused_is_text=False))
+    assert d.addressed is True and d.mode != "ignore", (utterance, d)
+
+
+@pytest.mark.parametrize("utterance", [
+    "welcome back to the stream",
+    "hey guys welcome back to the stream",
+    "I'm on a call",
+    "what's up guys",
+    "what's up guys?",
+    "be right there",
+    "see you guys for dinner",
+])
+def test_bystander_filter_still_ignores_ambient_talk(utterance):
+    assert run(is_addressed_to_agent(utterance)) is False, utterance
+    d = run(route_utterance(utterance, focused_is_text=False))
+    assert d.addressed is False and d.mode == "ignore", (utterance, d)
+
+
+@pytest.mark.parametrize("text, expected_mode", [
+    ("Focus on fixing the login bug first", "dictate"),
+    ("Click handlers are broken in the settings page", "dictate"),
+    ("Focus on testing the checkout flow", "dictate"),
+    ("Click events that fire twice", "dictate"),
+    ("write a comment on this PR", "vision_cua"),
+    ("leave a comment on this PR", "vision_cua"),
+    ("add a comment on this PR", "vision_cua"),
+    ("post a comment on this pull request", "vision_cua"),
+    ("can you write a comment on this PR?", "vision_cua"),
+    ("click Submit", "ax_click"),
+    ("click Save", "ax_click"),
+    ("click the Send button", "ax_click"),
+    ("hey mac click handlers are broken in the settings page", "ax_click"),
+])
+def test_focused_text_dictation_vs_click_and_comment_commands(text, expected_mode):
+    d = run(route_utterance(
+        text,
+        focused_is_text=True,
+        focused_is_address_bar=False,
+        focused_role="AXTextArea",
+        app_name="T3 Code (Beta)",
+    ))
+    assert d.addressed is True
+    assert d.mode == expected_mode, (text, d)
+
+
+def test_session_focused_unmatched_prose_ax_click_falls_back_to_dictation_but_explicit_click_escalates(monkeypatch):
+    seen = planner(monkeypatch, 'done "clicked"\n')
+    ax_snap = {
+        "truncated": False,
+        "app": "Notes",
+        "display": D1,
+        "elements": [
+            {"role": "AXButton", "title": "Save", "x": 10, "y": 10, "w": 60, "h": 24},
+            {"role": "AXButton", "title": "Cancel", "x": 80, "y": 10, "w": 60, "h": 24},
+        ],
+    }
+
+    async def go():
+        cfg = Config(provider="fake", decider="fake", stt="fake:search")
+        async with ws_client(cfg=cfg, mode="dry-run", capabilities=["live"]) as (ws, s):
+            await show(ws, s, 1, D1)
+            from freefall.server import session as sess_mod
+
+            orig_get = sess_mod.get_decider
+            sess_mod.get_decider = lambda *a, **kw: FakeDecider({"target": "none of these"})
+            try:
+                # 1) Ambiguous prose-like phrase ("Press conference tomorrow") misses AX -> dictates!
+                await ws_send(
+                    ws,
+                    "input.text.final",
+                    text="Press conference tomorrow",
+                    focused_is_text=True,
+                    focused_is_address_bar=False,
+                    focused_role="AXTextArea",
+                    app_name="Notes",
+                    ax_snapshot=ax_snap,
+                )
+                cmd1 = await next_command(ws)
+                assert cmd1["line"] == 'type "Press conference tomorrow"'
+                await answer(ws, cmd1)
+                await ws_until(ws, "computer.label.updated", label="Listening")
+                assert seen == []
+
+                # 2) Explicit "click Submit" misses AX -> still escalates to Vision planner!
+                await ws_send(
+                    ws,
+                    "input.text.final",
+                    text="click Submit",
+                    focused_is_text=True,
+                    focused_is_address_bar=False,
+                    focused_role="AXTextArea",
+                    app_name="Notes",
+                    ax_snapshot=ax_snap,
+                )
+                cmd2 = await next_command(ws)
+                assert cmd2["line"] == 'done "clicked"'
+                await answer(ws, cmd2)
+                await ws_until(ws, "computer.label.updated", label="Listening")
+                assert len(seen) == 1
+            finally:
+                sess_mod.get_decider = orig_get
+
+    run(go())
+
+
+@pytest.mark.parametrize("label", [
+    "Merge when ready",
+    "Auto-merge",
+    "Enable auto-merge",
+    "Auto merge",
+    "Create pull request",
+    "Close pull request",
+    "Approve and merge",
+    "Comment",
+    "Add Comment",
+    "Post",
+    "Submit",
+])
+def test_safety_gate_and_local_decider_confirm_github_pr_merge_and_submit_buttons(label):
+    assert is_risky_label(label, "AXButton") is True, label
+    cmd = Command(
+        "click", {"x": 100, "y": 100, "button": "left", "count": 1},
+        raw="click 100 100", target_label=label, role="AXButton", app="Google Chrome",
+    )
+    assert run(SafetyGate(FakeDecider({"risk": 0})).assess(cmd)).action == "confirm", label
+    assert run(SafetyGate(LocalDecider()).assess(cmd)).action == "confirm", label
+    if label not in ("Comment", "Add Comment"):
+        assert risk_level(f"click {label} button") == 4.0, label
+
+
+@pytest.mark.parametrize("placeholder", [
+    "Add your comment here...",
+    "Add your comment here",
+    "Write a comment...",
+    "Leave a comment...",
+    "Write your comment here...",
+])
+def test_safety_gate_exempts_comment_box_placeholders(placeholder):
+    for role in ("AXTextArea", "AXButton"):
+        assert is_risky_label(placeholder, role) is False, (placeholder, role)
+        cmd = Command(
+            "click", {"x": 100, "y": 100, "button": "left", "count": 1},
+            raw="click 100 100", target_label=placeholder, role=role, app="Google Chrome",
+        )
+        assert run(SafetyGate(FakeDecider({"risk": 0})).assess(cmd)).action == "allow", (placeholder, role)
+
+
+@pytest.mark.parametrize("browser", ["Zen", "Zen Browser", "Opera", "Vivaldi", "Comet"])
+def test_browser_apps_includes_additional_browsers(browser):
+    assert is_browser_app(browser) is True
+    gate = SafetyGate(LocalDecider())
+    for cmd in (
+        Command("press", {"keys": ["cmd", "l"]}, raw="press cmd+l", app=browser),
+        Command("type", {"text": "github.com"}, raw='type "github.com"', app=browser),
+        Command("press", {"keys": ["return"]}, raw="press return", app=browser),
+    ):
+        assert run(gate.check(cmd)).action == "allow", (browser, cmd.raw)
+
+
+def test_fastpath_polish_period_before_then_and_comma_around_uh():
+    fp = FastPath()
+
+    res_yt = fp.match("First, open YouTube.com. Then search for Theo videos.")
+    assert res_yt is not None and res_yt.kind == "command"
+    assert res_yt.commands[0].verb == "open_url"
+    assert res_yt.commands[0].args == {"url": "https://www.youtube.com/results?search_query=Theo+videos"}
+
+    res_yt_chrome = fp.match("First, open YouTube.com in Chrome. Then search for Theo videos.")
+    assert res_yt_chrome is not None and res_yt_chrome.commands[0].args == {
+        "url": "https://www.youtube.com/results?search_query=Theo+videos",
+        "app": "Google Chrome",
+    }
+
+    for phrase in ("open the, uh, browser", "Hey, can you open the, uh, browser?"):
+        res_dia = fp.match(phrase)
+        assert res_dia is not None and res_dia.kind == "command", phrase
+        assert res_dia.commands[0].verb == "open_app"
+        assert res_dia.commands[0].args == {"app": "Dia"}
+
+    res_in_dia = fp.match("open youtube.com in the, uh, browser")
+    assert res_in_dia is not None and res_in_dia.commands[0].verb == "open_url"
+    assert res_in_dia.commands[0].args == {"url": "https://youtube.com", "app": "Dia"}
