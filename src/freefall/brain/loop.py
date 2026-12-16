@@ -421,6 +421,10 @@ class Brain:
             timing.app_response_t = f.t
             timing.extra["app_frame_seq"] = f.seq
 
+    def _turn_hints(self, turn: int, frame: Frame) -> list[str]:
+        """Optional per-turn hints (not persisted across turns)."""
+        return []
+
     # ------------------------------------------------------------------- turn
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
@@ -436,6 +440,7 @@ class Brain:
                 t.feedback_t = request_t
         cursor_px = self._cursor_px(frame)
         a = self.tasks.active()
+        hints = [*self.hints, *self._turn_hints(turn, frame)]
         context = build_context(
             task=self.task,
             frame=frame,
@@ -448,7 +453,7 @@ class Brain:
             notes=self.tasks.notes(a.id if a else None),
             transcript=self.transcript,
             cursor_px=cursor_px,
-            hints=self.hints,
+            hints=hints,
             dry_run=self.cfg.dry_run,
             space=self.space,
         )

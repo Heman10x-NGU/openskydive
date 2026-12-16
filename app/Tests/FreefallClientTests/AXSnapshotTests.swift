@@ -74,8 +74,18 @@ import Testing
         let notesBody = FocusedElement(role: "AXTextArea", subrole: "", names: ["Body"], appName: "Notes")
         #expect(notesBody.isTextField && !notesBody.isAddressBar)
         // Webpage textarea or contentEditable AXWebArea in a browser must NOT be treated as an address bar
-        let webTextArea = FocusedElement(role: "AXTextArea", subrole: "", names: ["Comment"], appName: "Google Chrome")
+        let webTextArea = FocusedElement(role: "AXTextArea", subrole: "", names: ["Add a comment"], appName: "Google Chrome")
         #expect(webTextArea.isTextField && !webTextArea.isAddressBar)
+        // Labelled web <input type="text"> (e.g. GitHub PR title) in Chrome/Dia must NOT be treated as an address bar
+        let prTitleInput = FocusedElement(role: "AXTextField", subrole: "", names: ["", "", "Title"], appName: "Google Chrome")
+        #expect(prTitleInput.isTextField && !prTitleInput.isAddressBar)
+        let diaWebInput = FocusedElement(role: "AXTextField", subrole: "", names: ["Add a title"], appName: "Dia")
+        #expect(diaWebInput.isTextField && !diaWebInput.isAddressBar)
+        // T3 Code (Beta) chat box (Electron AXTextArea or AXTextField) must NOT be treated as an address bar
+        let t3ChatArea = FocusedElement(role: "AXTextArea", subrole: "", names: ["", "", "Ask Claude..."], appName: "T3 Code (Beta)")
+        #expect(t3ChatArea.isTextField && !t3ChatArea.isAddressBar)
+        let t3ChatField = FocusedElement(role: "AXTextField", subrole: "", names: ["", "", "Message Claude"], appName: "T3 Code (Beta)")
+        #expect(t3ChatField.isTextField && !t3ChatField.isAddressBar)
         let webArea = FocusedElement(role: "AXWebArea", subrole: "", names: ["Google Docs"], appName: "Dia")
         #expect(!webArea.isAddressBar)
         // Non-browser plain text field must NOT be treated as an address bar

@@ -36,9 +36,29 @@ DENY_TEXT = re.compile(
 RISKY_LABEL = re.compile(
     r"\b(delete|remove|erase|trash|send|sent|submit|buy|purchase|pay|payment|checkout|check\s+out|"
     r"order|transfer|wire|publish|post|comment|tweet|confirm|unsubscribe|uninstall|format|quit|reset|"
+    r"merge\s+(?:pull\s+request|pr)|(?:squash|rebase)\s+and\s+merge|"
     r"drop\s+table|permanently|sign\s*out|log\s*out)\b",
     re.I,
 )
+# Focusing a comment input placeholder ("Add a comment", "Leave a comment", "Write a comment")
+# opens the editor without publishing anything; actual submit buttons ("Comment", "Add Comment",
+# "Post Comment", "Submit") still match RISKY_LABEL and ask confirmation.
+SAFE_COMMENT_PROMPT_RE = re.compile(
+    r"^\s*(?:add|leave|write)\s+a\s+comment(?:\s+here)?\s*[.…]*\s*$",
+    re.I,
+)
+_COMMENT_ONLY_RE = re.compile(r"^\s*(?:(?:add|leave|write)\s+a\s+)?comment(?:\s+(?:box|field|here))?\s*[.…]*\s*$", re.I)
+
+
+def is_risky_label(label: str, role: str = "") -> bool:
+    """True if clicking a control with `label` (and optional AX `role`) is risky."""
+    if not label:
+        return False
+    if SAFE_COMMENT_PROMPT_RE.match(label):
+        return False
+    if role in TEXT_FIELD_ROLES and _COMMENT_ONLY_RE.match(label):
+        return False
+    return bool(RISKY_LABEL.search(label))
 # Focused roles the client reports as text fields (AXNode.textRoles in AX.swift).
 # A password field reports AXSecureTextField, so it is not one of them.
 TEXT_FIELD_ROLES = frozenset({"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"})
@@ -308,9 +328,9 @@ class SafetyGate:
         if cmd.verb == "drag" or (cmd.verb == "hold" and cmd.args["key"] != "mouse"):
             return Verdict("confirm", "persistent input or drag")
         if cmd.verb in {"click", "double", "press"}:
-            if label and RISKY_LABEL.search(label):
+            if label and is_risky_label(label, cmd.role):
                 return Verdict("confirm", f"risky target label {label!r}")
-            if cmd.verb in {"click", "double"} and RISKY_LABEL.search(raw):
+            if cmd.verb in {"click", "double"} and is_risky_label(raw, cmd.role):
                 return Verdict("confirm", f"risky target in {raw!r}")
         if cmd.verb == "press":
             keys = _norm_keys(cmd.args["keys"])

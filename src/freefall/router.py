@@ -79,10 +79,12 @@ FOCUSED_STRONG_COMMAND_RE = re.compile(
     rf"(?:go\s+to|navigate\s+to|visit|browse\s+to|open|launch)\s+(?:https?://\S+|www\.\S+|\S+\.{_DOMAIN_TLD}\b)|"
     r"(?:open|launch)\s+(?:the\s+)?(?:\S+\s+){0,2}(?:browser|app|application|tab|window|page|website|site|link|url|"
     r"settings|preferences|terminal|repo|repos|repository|repositories|prs?|pull\s+requests?)\b|"
+    r"(?:open|launch)\s+(?:my\s+)?(?:github|youtube|gmail|chrome|google\s+chrome|dia|diya|safari|arc|firefox|"
+    r"brave(?:\s+browser)?|t3(?:\s+code)?|slack|notes|finder|vs\s*code|visual\s+studio\s+code)\b|"
     r"switch\s+to\s+\S|"
     r"quit\s+\S|"
     r"search\s+(?:the\s+web|google|youtube|github|online)\s+for\s+\S|"
-    r"(?:check|show|view|list)\s+(?:my|the|this)\s+(?:open\s+source\s+)?"
+    r"(?:check|show|view|list)\s+(?:the\s+(?:state|status)\s+of\s+)?(?:my|the|this)\s+(?:open\s+source\s+|github\s+)?"
     r"(?:prs?|pull\s+requests?|repos?|repositories|issues?|github|notifications?|tabs?|windows?|bookmarks?|downloads?|history|browser)\b|"
     r"(?:comment|reply)\s+on\s+(?:this|the)\s+(?:pr|pull\s+request|issue|post|video|thread|tweet|comment|doc|document)\b"
     r")",

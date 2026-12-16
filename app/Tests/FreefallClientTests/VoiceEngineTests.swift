@@ -289,7 +289,11 @@ import Testing
 
     @Test func pauseAccountsForTheFirstSilentChunk() {
         #expect(abs(SileroDetector.segmentation(pause: 0.38).minSilenceDuration - 0.124) < 0.001)
-        #expect(SileroDetector.segmentation(pause: 0.1).minSilenceDuration == 0)
+        #expect(abs(SileroDetector.segmentation(pause: AdaptivePause.instantPause).minSilenceDuration - 0.064) < 0.001)
+        // Strictly positive floor prevents FluidAudio from ending on a single silent chunk.
+        #expect(SileroDetector.segmentation(pause: 0.1).minSilenceDuration == SileroDetector.minSilenceFloor)
+        #expect(SileroDetector.segmentation(pause: 0.22).minSilenceDuration == SileroDetector.minSilenceFloor)
+        #expect(SileroDetector.segmentation(pause: 0.0).minSilenceDuration > 0)
     }
 
     @Test func microphoneBuffersBecome16kMono() throws {

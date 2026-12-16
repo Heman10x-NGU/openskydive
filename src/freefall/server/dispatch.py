@@ -350,6 +350,12 @@ class SessionBrain(Brain):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
+    def _turn_hints(self, turn, frame):
+        if turn != 1:
+            return []
+        hint = self.executor.s.format_ax_hints(frame, self.task, space=self.space)
+        return [hint] if hint else []
+
     async def _turn(self, turn):
         await self.executor.s.refresh_ax()
         result = await super()._turn(turn)

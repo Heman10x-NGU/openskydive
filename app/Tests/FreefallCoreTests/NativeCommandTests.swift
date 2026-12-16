@@ -90,6 +90,8 @@ import Testing
         #expect(AppName.match("Diya browser", in: ["Safari", "Notes"]) == nil)
         // Exact app beats parenthesized variant when both are installed.
         #expect(AppName.match("T3 Code", in: ["T3 Code", "T3 Code (Beta)"]) == "T3 Code")
+        // Channel-tagged alias still resolves when only the stable (non-Beta) bundle is installed.
+        #expect(AppName.match("T3 Code (Beta)", in: ["T3 Code"]) == "T3 Code")
         // Generic suffixes alone or with unknown prefixes must not false-positive.
         for bad in ["browser", "app", "application", "Unknown browser", "Fake app", "Note app"] {
             #expect(AppName.match(bad, in: installed) == nil, "\(bad)")

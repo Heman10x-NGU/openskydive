@@ -64,12 +64,15 @@ public struct VoiceContext: Equatable, Sendable {
 /// short instant command.
 public enum AdaptivePause {
     public static let danglingPause = 0.85
-    public static let instantPause = 0.22
+    /// Strictly above one 256 ms Silero chunk so even instant commands require
+    /// at least two silent chunks and never clip longer utterances like
+    /// "scroll down to the bottom of the page" on a single breath.
+    public static let instantPause = 0.32
 
     public static let danglingWords: Set<String> = [
         "for", "to", "and", "or", "but", "with", "about", "in", "on", "of",
         "at", "from", "into", "the", "a", "an", "my", "this", "that", "then",
-        "open", "click", "search",
+        "open", "click", "search", "type", "uh", "um",
     ]
 
     public static let instantCommands: Set<String> = [

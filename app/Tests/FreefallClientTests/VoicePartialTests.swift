@@ -201,14 +201,19 @@ import Testing
         #expect(AdaptivePause.seconds(for: nil, base: base) == base)
         #expect(AdaptivePause.seconds(for: "", base: base) == base)
         #expect(AdaptivePause.seconds(for: "Can you open Notes", base: base) == base)
-        // Dangling connectors/prepositions extend pause to 0.85 s
-        for dangling in ["Can you open youtube.com and search for...", "search for", "open", "click", "go to,", "with"] {
+        // Dangling connectors/prepositions/fillers extend pause to 0.85 s
+        for dangling in ["Can you open youtube.com and search for...", "search for", "open", "click", "go to,", "with", "open the uh", "type"] {
             #expect(AdaptivePause.seconds(for: dangling, base: base) == 0.85, "\(dangling)")
         }
-        // Complete short instant commands shorten pause to 0.22 s (including "zoom in" which ends with "in")
+        // Complete short instant commands use 0.32 s (> 1 chunk so Silero never ends on a single breath;
+        // also exempts "zoom in" from the dangling "in" extension and speeds up slower custom bases).
         for instant in ["scroll down", "Scroll down.", "a little more", "new tab", "left half", "zoom in", "stop!", "cancel"] {
-            #expect(AdaptivePause.seconds(for: instant, base: base) == 0.22, "\(instant)")
+            #expect(AdaptivePause.seconds(for: instant, base: base) == AdaptivePause.instantPause, "\(instant)")
+            #expect(AdaptivePause.instantPause > Double(VoiceAudio.chunk) / Double(VoiceAudio.sampleRate))
+            #expect(SileroDetector.segmentation(pause: AdaptivePause.seconds(for: instant, base: base)).minSilenceDuration > 0)
         }
+        // Speeds up slower custom bases to instantPause (0.32 s)
+        #expect(AdaptivePause.seconds(for: "scroll down", base: 0.65) == AdaptivePause.instantPause)
         // Respects custom base bounds
         #expect(AdaptivePause.seconds(for: "search for", base: 1.1) == 1.1)
         #expect(AdaptivePause.seconds(for: "scroll down", base: 0.15) == 0.15)
@@ -234,14 +239,50 @@ import Testing
             }
             func reset() { speaking = false; silent = 0 }
         }
+        actor SequentialTranscriber: SpeechTranscribing {
+            private let replies: [String]
+            private var index = 0
+            init(_ replies: [String]) { self.replies = replies }
+            func transcribe(_ samples: [Float]) async -> String {
+                let text = replies[min(index, replies.count - 1)]
+                index += 1
+                return text
+            }
+        }
         struct ScriptedTranscriber: SpeechTranscribing {
             let reply: String
             func transcribe(_ samples: [Float]) async -> String { reply }
         }
 
-        // 1) Instant command ("scroll down") ends after a single 256 ms silent chunk (pause = 0.22 s)
+        // 1) "scroll down" partial followed by a single 256 ms breath does NOT cut off
+        //    "scroll down to the bottom of the page" (instantPause = 0.32 s > 0.256 s).
+        let detCont = RecordingDetector()
+        let eCont = fakes.engine(loader: { _, _, _ in
+            VoiceModels(detector: detCont, transcriber: SequentialTranscriber([
+                "scroll down",
+                "scroll down to the bottom of the page",
+            ]))
+        })
+        var contPartials: [String] = [], contFinals: [String] = []
+        eCont.onPartial = { contPartials.append($0) }
+        eCont.onTranscript = { t, _, _ in contFinals.append(t) }
+        eCont.turnOn()
+        await fakes.wait("cont listening") { eCont.state == .listening }
+        fakes.say([loud, loud, loud])
+        await fakes.wait("cont partial") { contPartials == ["scroll down"] }
+        fakes.say([quiet])  // 1 silent chunk (256 ms < 0.32 s): MUST NOT cut off!
+        await settle()
+        #expect(contFinals.isEmpty && eCont.state == .hearing)
+        #expect(await detCont.pauses.last == AdaptivePause.instantPause)
+        // User resumes speaking the rest of the sentence, then stops for 2 silent chunks.
+        fakes.say([loud, loud, quiet, quiet])
+        await fakes.wait("cont final") { contFinals == ["scroll down to the bottom of the page"] }
+        eCont.turnOff()
+
+        // 2) Instant command speeds up a slower custom base (0.65 s -> 0.32 s, ending after 2 chunks instead of 3).
         let detFast = RecordingDetector()
         let eFast = fakes.engine(loader: { _, _, _ in VoiceModels(detector: detFast, transcriber: ScriptedTranscriber(reply: "scroll down")) })
+        eFast.endOfSpeechPause = 0.65
         var fastPartials: [String] = [], fastFinals: [String] = []
         eFast.onPartial = { fastPartials.append($0) }
         eFast.onTranscript = { t, _, _ in fastFinals.append(t) }
@@ -249,12 +290,12 @@ import Testing
         await fakes.wait("fast listening") { eFast.state == .listening }
         fakes.say([loud, loud, loud])
         await fakes.wait("fast partial") { fastPartials == ["scroll down"] }
-        fakes.say([quiet])  // 1 silent chunk (256 ms >= 0.22 s) triggers end!
+        fakes.say([quiet, quiet])  // 2 silent chunks (512 ms >= 0.32 s, < 0.65 s) ends!
         await fakes.wait("fast final") { fastFinals == ["scroll down"] }
-        #expect(await detFast.pauses.last == 0.22)
+        #expect(await detFast.pauses.last == AdaptivePause.instantPause)
         eFast.turnOff()
 
-        // 2) Dangling partial ("search for") waits past 2 silent chunks (0.512 s < 0.85 s) until 4 silent chunks (1.024 s >= 0.85 s)
+        // 3) Dangling partial ("search for") waits past 2 silent chunks (0.512 s < 0.85 s) until 4 silent chunks (1.024 s >= 0.85 s)
         let detSlow = RecordingDetector()
         let eSlow = fakes.engine(loader: { _, _, _ in VoiceModels(detector: detSlow, transcriber: ScriptedTranscriber(reply: "search for")) })
         var slowPartials: [String] = [], slowFinals: [String] = []

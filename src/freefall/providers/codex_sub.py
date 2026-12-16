@@ -106,6 +106,15 @@ def codex_home(config: Any = None) -> Path:
     return home
 
 
+def has_chatgpt_auth(config: Any = None) -> bool:
+    """True when OpenSkydive's isolated CODEX_HOME has a saved auth.json (no subprocess)."""
+    try:
+        home = codex_home(config)
+    except ProviderError:
+        return False
+    return (home / "auth.json").is_file()
+
+
 def _search_path() -> str:
     dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
     extra = [str(Path(d).expanduser()) for d in EXTRA_PATHS]
@@ -442,6 +451,11 @@ async def app_server(config: Any) -> AppServer:
 async def aclose_all() -> None:
     """Stop every Codex process started on this event loop."""
     loop = asyncio.get_running_loop()
+    bg = [t for t in list(_background) if t.get_loop() is loop and not t.done()]
+    for t in bg:
+        t.cancel()
+    if bg:
+        await asyncio.gather(*bg, return_exceptions=True)
     for home, (owner, task) in list(_servers.items()):
         del _servers[home]
         if owner is loop:

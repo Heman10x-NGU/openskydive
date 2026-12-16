@@ -36,11 +36,17 @@ actor SileroDetector: SpeechDetecting {
 
     func reset() { state = .initial() }
 
+    /// Strictly positive floor for `minSilenceDuration`. At 0, FluidAudio's
+    /// streaming state machine (`processedSamples - silenceStart >= 0`) ends
+    /// speech on the very first silent chunk or brief breath; keeping it > 0
+    /// guarantees at least two consecutive silent chunks before `.ended`.
+    static let minSilenceFloor = 0.05
+
     /// FluidAudio starts counting silence at the end of the first silent
     /// chunk, so that chunk is taken off the requested pause.
     static func segmentation(pause: Double) -> VadSegmentationConfig {
         let chunk = Double(VoiceAudio.chunk) / Double(VoiceAudio.sampleRate)
-        return VadSegmentationConfig(minSilenceDuration: max(0, pause - chunk))
+        return VadSegmentationConfig(minSilenceDuration: max(minSilenceFloor, pause - chunk))
     }
 }
 

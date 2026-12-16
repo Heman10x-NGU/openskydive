@@ -122,31 +122,38 @@ APP_ALIASES: dict[str, str] = {
     "vs code": "Visual Studio Code",
 }
 
+WELL_KNOWN_SITES: dict[str, str] = {
+    "github": "https://github.com",
+    "my github": "https://github.com",
+    "youtube": "https://www.youtube.com",
+}
+
 IN_BROWSER_RE = re.compile(r"^(?P<head>.+?)\s+(?:in|on|using)\s+(?P<browser>.+)$", re.I)
 OPEN_URL_VERB_RE = re.compile(
     r"^(?:open|go\s+to|navigate\s+to|visit|browse\s+to|launch)\s+(?P<target>.+)$",
     re.I,
 )
+_MID_BROWSER = r"(?:\s+(?:in|on|using)\s+(?P<mid_browser>[^,]+?))?"
 YOUTUBE_SEARCH_RE = re.compile(
     r"^(?:"
-    r"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?youtube(?:\.com)?(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?youtube)?\s+for\s+|"
-    r"search(?:\s+on)?\s+youtube(?:\.com)?\s+for\s+|"
+    rf"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?youtube(?:\.com)?{_MID_BROWSER}(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?youtube)?\s+(?:for\s+)?|"
+    r"search(?:\s+on)?\s+youtube(?:\.com)?\s+(?:for\s+)?|"
     r"youtube\s+search(?:\s+for)?\s+"
     r")(?P<query>.+)$",
     re.I,
 )
 GOOGLE_SEARCH_RE = re.compile(
     r"^(?:"
-    r"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?google(?:\.com)?(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?google)?\s+for\s+|"
-    r"search(?:\s+on)?\s+(?:google(?:\.com)?|the\s+web|online)\s+for\s+|"
+    rf"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?google(?:\.com)?{_MID_BROWSER}(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?google)?\s+(?:for\s+)?|"
+    r"search(?:\s+on)?\s+(?:google(?:\.com)?|the\s+web|online)\s+(?:for\s+)?|"
     r"google\s+search(?:\s+for)?\s+"
     r")(?P<query>.+)$",
     re.I,
 )
 GITHUB_SEARCH_RE = re.compile(
     r"^(?:"
-    r"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?github(?:\.com)?(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?github)?\s+for\s+|"
-    r"search(?:\s+on)?\s+github(?:\.com)?\s+for\s+"
+    rf"(?:open|go\s+to|navigate\s+to|visit|launch)\s+(?:https?://)?(?:www\.)?github(?:\.com)?{_MID_BROWSER}(?:\s*,?\s*(?:and|then))+\s+search(?:\s+(?:on\s+)?github)?\s+(?:for\s+)?|"
+    r"search(?:\s+on)?\s+github(?:\.com)?\s+(?:for\s+)?"
     r")(?P<query>.+)$",
     re.I,
 )
@@ -368,18 +375,30 @@ class FastPath:
         ):
             m = pattern.match(head)
             if m:
+                mid_browser = m.groupdict().get("mid_browser")
+                resolved_browser = browser
+                if mid_browser:
+                    resolved_mid = self._resolve_browser_alias(mid_browser)
+                    if resolved_mid is None:
+                        continue
+                    resolved_browser = resolved_browser or resolved_mid
                 query = m.group("query").strip().strip("\"'“”")
                 if not query or SEARCH_FOLLOWUP_RE.search(query):
                     return None
                 url = validate_url(template.format(quote_plus(query)))
-                return (url, browser) if url is not None else None
+                return (url, resolved_browser) if url is not None else None
 
-        # 2. Direct URL / domain navigation
+        # 2. Direct URL / domain navigation (and generic well-known sites)
         m = OPEN_URL_VERB_RE.match(head)
         if not m:
             return None
         target = m.group("target").strip().strip("\"'“”")
-        if not target or any(ch.isspace() for ch in target):
+        if not target:
+            return None
+        low_target = " ".join(target.lower().split())
+        if low_target in WELL_KNOWN_SITES:
+            return WELL_KNOWN_SITES[low_target], browser
+        if any(ch.isspace() for ch in target):
             return None
 
         m_scheme = EXPLICIT_SCHEME_RE.match(target)

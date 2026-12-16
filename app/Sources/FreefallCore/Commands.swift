@@ -570,6 +570,8 @@ public enum AppName {
         }
 
         if let hit = resolve(trimmed) { return hit }
+        let base = baseName(trimmed)
+        if base != trimmed, let hit = resolve(base) { return hit }
         if let stripped = stripGenericSuffix(trimmed), !stripped.isEmpty {
             return resolve(stripped)
         }

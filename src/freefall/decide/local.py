@@ -15,6 +15,7 @@ from .base import Answer, Question
 RISKY = re.compile(
     r"\b(send|sent|delete|remove|erase|trash|buy|purchase|pay|payment|checkout|order|"
     r"transfer|wire|publish|post|tweet|submit|confirm|unsubscribe|uninstall|format|"
+    r"merge\s+(?:pull\s+request|pr)|(?:squash|rebase)\s+and\s+merge|"
     r"sudo|rm\s+-rf|drop\s+table|reset|sign\s*out|log\s*out|empty\s+trash|permanently)\b",
     re.I,
 )
