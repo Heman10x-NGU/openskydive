@@ -1,0 +1,116 @@
+import AppKit
+import SkydriftClient
+import SwiftUI
+
+/// Tasks by day; each action with its six clocks (See, Send, Think, Act, App, Check).
+struct HistoryView: View {
+    @ObservedObject var state: AppState
+    @State private var selection: String?
+    @State private var query = ""
+
+    private var filtered: [TaskRecord] {
+        query.isEmpty ? state.tasks : state.tasks.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+
+    private static func day(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        return calendar.isDateInYesterday(date) ? "Yesterday" : "Earlier"
+    }
+
+    private var groups: [(String, [TaskRecord])] {
+        let byDay = Dictionary(grouping: filtered) { Self.day($0.started) }
+        return ["Today", "Yesterday", "Earlier"].compactMap { day in byDay[day].map { (day, $0) } }
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                ForEach(groups, id: \.0) { day, tasks in
+                    Section(day) { ForEach(tasks) { row($0).tag($0.id) } }
+                }
+            }
+            .searchable(text: $query, placement: .sidebar, prompt: "Search tasks")
+            .navigationSplitViewColumnWidth(230)
+        } detail: {
+            if let task = state.tasks.first(where: { $0.id == selection }) ?? state.tasks.first {
+                detail(task)
+            } else {
+                Text("No tasks yet").font(Sky.body).foregroundStyle(Sky.ink2)
+            }
+        }
+        .tint(Sky.live)
+        .frame(width: 780, height: 520)
+    }
+
+    private func row(_ t: TaskRecord) -> some View {
+        HStack(spacing: Sky.Space.s) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t.title).font(Sky.body).lineLimit(1)
+                Text("\(t.started.formatted(date: .omitted, time: .shortened)), \(t.state)").font(Sky.small).foregroundStyle(Sky.ink2)
+            }
+            Spacer()
+            if let s = t.duration { Text(Self.seconds(s)).font(Sky.data).foregroundStyle(Sky.ink2) }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func seconds(_ s: Double) -> String { String(format: s < 10 ? "%.1f s" : "%.0f s", s) }
+
+    private func detail(_ t: TaskRecord) -> some View {
+        let longest = max(1, t.steps.map(\.totalMs).max() ?? 1)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: Sky.Space.m) {
+                Text(t.title).font(Sky.title).foregroundStyle(Sky.ink)
+                Text("\(Self.day(t.started)) \(t.started.formatted(date: .omitted, time: .shortened)), \(t.mode), \(t.steps.count) actions\(t.duration.map { ", " + Self.seconds($0) } ?? "")")
+                    .font(Sky.small).foregroundStyle(Sky.ink2)
+                if !t.notes.isEmpty { Text(t.notes.joined(separator: " ")).font(Sky.body).foregroundStyle(Sky.ink).textSelection(.enabled) }
+                VStack(spacing: 0) {
+                    ForEach(t.steps) { step in
+                        Hairline()
+                        StepRow(step: step, longest: longest)
+                    }
+                }
+                if !t.steps.isEmpty {
+                    CopyButton(text: t.steps.map { "\($0.line)\t\(String(format: "%.0f ms", $0.totalMs))" }.joined(separator: "\n"), title: "Copy log").buttonStyle(SkyButton())
+                }
+            }
+            .padding(Sky.Space.xl)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Sky.panel)
+    }
+}
+
+private struct StepRow: View {
+    static let clocks = ["See", "Send", "Think", "Act", "App", "Check"]
+    private static let width: CGFloat = 180
+    let step: Step
+    let longest: Double
+
+    private var clockText: String { zip(Self.clocks, step.clocks).map { "\($0) \(Int($1)) ms" }.joined(separator: ", ") }
+
+    var body: some View {
+        HStack(spacing: Sky.Space.m) {
+            Image(systemName: step.ok ? "checkmark" : "xmark").font(Sky.small).foregroundStyle(step.ok ? Sky.live : Sky.ink).frame(width: Sky.Space.m)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(step.text).font(Sky.body).foregroundStyle(Sky.ink).lineLimit(1)
+                Text(step.line).font(Sky.small.monospaced()).foregroundStyle(Sky.ink2).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            // One Line per action, broken where one clock ends and the next begins.
+            HStack(spacing: 1.5) {
+                ForEach(Array(step.clocks.enumerated()), id: \.offset) { i, ms in
+                    if ms > 0 { Rectangle().fill(i == 2 ? Sky.live : Sky.ink2).frame(width: max(1, ms / longest * Self.width), height: Sky.lineWidth) }
+                }
+            }
+            .frame(width: Self.width, alignment: .leading)
+            Text("\(Int(step.totalMs)) ms").font(Sky.data).foregroundStyle(Sky.ink).frame(width: 60, alignment: .trailing)
+        }
+        .padding(.vertical, Sky.Space.s)
+        .help(clockText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(step.text), \(step.ok ? "done" : "failed"). \(clockText)")
+    }
+}

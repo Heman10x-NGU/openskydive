@@ -7,16 +7,16 @@ from io import BytesIO
 
 from PIL import Image
 
-from freefall.config import Config
-from freefall.live import make_backend, match_ax
-from freefall.live.agent import voiced
-from freefall.live.base import Usage, resample_pcm16
-from freefall.live.fake import FakeLiveBackend
-from freefall.live.gemini import GeminiLiveBackend, usage_from
-from freefall.live.openai import OpenAIRealtimeBackend
-from freefall.live.openai import usage_from as oa_usage
-from freefall.server.session import Session
-from freefall.types import Frame
+from skydrift.config import Config
+from skydrift.live import make_backend, match_ax
+from skydrift.live.agent import voiced
+from skydrift.live.base import Usage, resample_pcm16
+from skydrift.live.fake import FakeLiveBackend
+from skydrift.live.gemini import GeminiLiveBackend, usage_from
+from skydrift.live.openai import OpenAIRealtimeBackend
+from skydrift.live.openai import usage_from as oa_usage
+from skydrift.server.session import Session
+from skydrift.types import Frame
 
 FIXTURE = [
     dict(role="AXStaticText", value="Fixture", x=907, y=526, w=54, h=20),
@@ -76,7 +76,7 @@ class StubGeminiSession:
 
     async def recv_message(self):
         if not self.msgs:
-            from freefall.providers.base import ProviderError
+            from skydrift.providers.base import ProviderError
 
             raise ProviderError("closed")
         return self.msgs.pop(0)
@@ -107,7 +107,7 @@ def test_gemini_events_parsing():
 
 def test_openai_session_update_has_tools_and_vad():
     b = OpenAIRealtimeBackend(api_key="k")
-    from freefall.live import TOOLS
+    from skydrift.live import TOOLS
 
     s = b.session_update("sys", TOOLS)["session"]
     assert {t["name"] for t in s["tools"]} == {"act", "find", "check", "say", "task"}
@@ -239,7 +239,7 @@ def test_scripted_models_need_dry_run_or_a_declared_target_app():
 
 
 def test_grounder_follows_the_provider_coordinate_space():
-    from freefall.live.resolve import ProviderGrounder
+    from skydrift.live.resolve import ProviderGrounder
 
     class Stub:
         def __init__(self, space, reply):

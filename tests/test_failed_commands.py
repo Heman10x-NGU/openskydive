@@ -22,7 +22,7 @@ async def ended(ws):
 @pytest.mark.parametrize("error", [
     "ax_uncertain", "no_window", "open_failed", "no_target_app", "target_changed", "app_not_installed",
     "off_target_window: blocked by another app's window",
-    "own_control: OpenSkydive's own Stop or Confirm button covers that point", "bad_command: unknown key",
+    "own_control: Skydrift's own Stop or Confirm button covers that point", "bad_command: unknown key",
 ])
 def test_the_planner_tries_again_after_a_failed_command(monkeypatch, error):
     seen = planner(monkeypatch, "scroll 64 48 0 300\nwait 9\n", "wait 1\n", 'done "ok"\n')
@@ -116,7 +116,7 @@ FILES = {"app": "Dia", "elements": [{"role": "AXButton", "title": "Files changed
     ("stale_target", True), ("target_changed", True), ("off_target_window: blocked by another app's window", True),
     ("no_target_app", True),
     ("ax_uncertain", False),  # it may have worked, so a second click could undo it
-    ("own_control: OpenSkydive's own Stop or Confirm button covers that point", False),
+    ("own_control: Skydrift's own Stop or Confirm button covers that point", False),
 ])
 def test_a_spoken_click_that_fails_goes_to_the_planner(monkeypatch, error, looks_again):
     seen = planner(monkeypatch, 'done "ok"\n')

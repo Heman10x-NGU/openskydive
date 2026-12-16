@@ -17,25 +17,25 @@ import httpx
 import pytest
 from PIL import Image
 
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.bench_live import CountingDecider
-from freefall.brain import Brain, BrainConfig
-from freefall.capture.ring import FrameRing
-from freefall.cli import _vendor_has_key
-from freefall.clock import SessionClock
-from freefall.commands import NORM1000, PIXELS, coordinate_space
-from freefall.config import Config
-from freefall.decide import get_decider
-from freefall.decide.base import Question
-from freefall.decide.fake import FakeDecider
-from freefall.providers import codex_sub, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.providers.codex_sub import chatgpt_login, chatgpt_status
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.types import Frame
+from skydrift.act.executor import Executor
+from skydrift.act.quartz import DryRunBackend
+from skydrift.bench_live import CountingDecider
+from skydrift.brain import Brain, BrainConfig
+from skydrift.capture.ring import FrameRing
+from skydrift.cli import _vendor_has_key
+from skydrift.clock import SessionClock
+from skydrift.commands import NORM1000, PIXELS, coordinate_space
+from skydrift.config import Config
+from skydrift.decide import get_decider
+from skydrift.decide.base import Question
+from skydrift.decide.fake import FakeDecider
+from skydrift.providers import codex_sub, get_provider
+from skydrift.providers.base import Message, ProviderError
+from skydrift.providers.codex_sub import chatgpt_login, chatgpt_status
+from skydrift.providers.fake import FakeProvider
+from skydrift.safety.gate import SafetyGate
+from skydrift.safety.killswitch import KillSwitch
+from skydrift.types import Frame
 
 FAKE_CODEX = r'''
 import json, os, sys
@@ -172,7 +172,7 @@ def codex(tmp_path, monkeypatch):
     monkeypatch.setattr(codex_sub, "_UNSUPPORTED_LOCKDOWN_KEYS", set())
     monkeypatch.setattr(codex_sub.webbrowser, "open", lambda url: pytest.fail("opened a real browser"))
     home = tmp_path / "codex-home"
-    monkeypatch.setenv("OPENSKYDIVE_CODEX_HOME", str(home))
+    monkeypatch.setenv("SKYDRIFT_CODEX_HOME", str(home))
     fake = FakeCodex(home)
     fake.plan()
     return fake
@@ -217,7 +217,7 @@ def test_codex_streams_text_from_an_isolated_locked_down_process(codex, monkeypa
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CODEX_API_KEY", "DEEPSEEK_API_KEY"):
         monkeypatch.setenv(name, "sk-leak")
     provider = get_provider("codex", Config())
-    assert provider.name == "codex:gpt-6.3-astra"
+    assert provider.name == "codex:gpt-6.1-terra"
     assert run(collect(provider)) == 'click 406 345\ntype "hello"\ndone "ok"'
     assert provider.timing.first_token_at is not None and provider.timing.done_at is not None
 
@@ -250,15 +250,15 @@ def test_codex_streams_text_from_an_isolated_locked_down_process(codex, monkeypa
 
 
 def test_codex_refuses_the_users_own_codex_home(codex, monkeypatch):
-    monkeypatch.setenv("OPENSKYDIVE_CODEX_HOME", "~/.codex")
+    monkeypatch.setenv("SKYDRIFT_CODEX_HOME", "~/.codex")
     with pytest.raises(ProviderError, match="own Codex home"):
         run(collect(get_provider("codex", Config())))
 
 
 def test_codex_home_from_config(codex, monkeypatch, tmp_path):
-    monkeypatch.delenv("OPENSKYDIVE_CODEX_HOME")
+    monkeypatch.delenv("SKYDRIFT_CODEX_HOME")
     assert codex_sub.codex_home(Config(codex_home=str(tmp_path / "x"))) == (tmp_path / "x").resolve()
-    assert codex_sub.codex_home(Config()).parts[-2:] == (".openskydive", "codex-home")
+    assert codex_sub.codex_home(Config()).parts[-2:] == (".skydrift", "codex-home")
 
 
 def test_missing_codex_cli(codex, monkeypatch, tmp_path):
@@ -638,7 +638,7 @@ def ask(spec, cfg=None, **kw):
             return httpx.Response(200, json=REPLY)
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-            with patch("freefall.decide.systemone.client", side_effect=lambda base: http) as pool:
+            with patch("skydrift.decide.systemone.client", side_effect=lambda base: http) as pool:
                 decider = get_decider(spec, cfg or Config())
                 result = await decider.decide(QUESTIONS, text="hi", **kw)
                 pool.assert_called_once_with(decider.base_url)
@@ -651,7 +651,7 @@ def ask(spec, cfg=None, **kw):
 
 @pytest.fixture
 def no_keys(monkeypatch):
-    for name in ("SYSTEMONE_API_KEY", "TYPESAFE_API_KEY", "FREEFALL_SYSTEMONE_BASE_URL"):
+    for name in ("SYSTEMONE_API_KEY", "TYPESAFE_API_KEY", "SKYDRIFT_SYSTEMONE_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
 
 

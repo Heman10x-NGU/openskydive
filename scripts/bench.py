@@ -45,14 +45,14 @@ sys.path.insert(0, str(ROOT / "src"))
 from websockets.asyncio.client import connect  # noqa: E402
 from websockets.asyncio.server import serve as listen  # noqa: E402
 
-from freefall import bench_live  # noqa: E402
-from freefall.commands import MUTATING, Command  # noqa: E402
-from freefall.config import Config  # noqa: E402
-from freefall.fastpath import FastPath  # noqa: E402
-from freefall.router import route_utterance  # noqa: E402
-from freefall.safety.gate import SafetyGate  # noqa: E402
-from freefall.server import Hub  # noqa: E402
-from freefall.telemetry import Telemetry, read_run  # noqa: E402
+from skydrift import bench_live  # noqa: E402
+from skydrift.commands import MUTATING, Command  # noqa: E402
+from skydrift.config import Config  # noqa: E402
+from skydrift.fastpath import FastPath  # noqa: E402
+from skydrift.router import route_utterance  # noqa: E402
+from skydrift.safety.gate import SafetyGate  # noqa: E402
+from skydrift.server import Hub  # noqa: E402
+from skydrift.telemetry import Telemetry, read_run  # noqa: E402
 
 BENCH_DIR = ROOT / "docs" / "benchmarks"
 WARMUP = 5  # untimed runs before each offline route
@@ -218,7 +218,7 @@ def hub_process(pipe: Any, token: str) -> None:
     """The brain's WebSocket hub in its own process, as the app runs it."""
 
     async def main() -> None:
-        os.environ["OPENSKYDIVE_TOKEN"] = token
+        os.environ["SKYDRIFT_TOKEN"] = token
         hub = Hub(Config(provider="fake", decider="local"))
         async with listen(hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None]) as server:
             pipe.send(server.sockets[0].getsockname()[1])
@@ -496,12 +496,12 @@ def live_routes(args: argparse.Namespace) -> list[Route]:
 
 
 async def run_live(args: argparse.Namespace) -> list[Sample]:
-    logs = Path(tempfile.mkdtemp(prefix="openskydive-bench-"))
+    logs = Path(tempfile.mkdtemp(prefix="skydrift-bench-"))
     print(f"client logs: {logs}", file=sys.stderr)
-    os.environ.pop("OPENSKYDIVE_TOKEN", None)  # the headless client cannot send one
+    os.environ.pop("SKYDRIFT_TOKEN", None)  # the headless client cannot send one
     # The gate's checks stay on the local rules, so only the named model is timed.
     bench = bench_live.Bench(Config(provider="fake:demo", decider="local"),
-                             freefall=args.client, fixture=args.fixture, out_dir=logs)
+                             skydrift=args.client, fixture=args.fixture, out_dir=logs)
     await bench.start_brain()
     try:
         await bench.calibrate()
@@ -537,7 +537,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     live.add_argument("--gemini-live", action="append", default=[], metavar="SPEC", help="also time this live session (repeatable)")
     live.add_argument("--model-runs", type=positive, default=3, help="runs per model route (default 3)")
     live.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for a model route (default 60)")
-    live.add_argument("--client", type=Path, default=ROOT / "app/build/freefall-client")
+    live.add_argument("--client", type=Path, default=ROOT / "app/build/skydrift-client")
     live.add_argument("--fixture", type=Path, default=ROOT / "app/build/FixtureApp.app")
     args = p.parse_args(argv)
     if args.offline and (args.vision or args.gemini_live):

@@ -2,14 +2,14 @@ import asyncio
 
 from PIL import Image
 
-from freefall.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
-from freefall.capture.ring import FrameRing
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.tasks import TaskStore
-from freefall.types import Frame
+from skydrift.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
+from skydrift.capture.ring import FrameRing
+from skydrift.commands import parse_line
+from skydrift.decide.fake import FakeDecider
+from skydrift.safety.gate import SafetyGate
+from skydrift.safety.killswitch import KillSwitch
+from skydrift.tasks import TaskStore
+from skydrift.types import Frame
 
 
 def run(coro):

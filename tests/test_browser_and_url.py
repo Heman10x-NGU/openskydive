@@ -8,23 +8,23 @@ import types
 
 import pytest
 
-from freefall.brain.loop import Brain, BrainConfig
-from freefall.brain.prompt import SYSTEM_PROMPT, system_prompt
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.commands import MUTATING, Command, LineParser, Rejected, parse_line, validate_url
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.decide.local import LocalDecider
-from freefall.fastpath import FastPath
-from freefall.live.agent import LIVE_PROMPT, LiveAgent
-from freefall.providers.fake import FakeProvider
-from freefall.router import route_utterance
-from freefall.safety.gate import SafetyGate
-from freefall.server.session import ACTIONS, Session
-from freefall.types import Frame
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
+from skydrift.brain.loop import Brain, BrainConfig
+from skydrift.brain.prompt import SYSTEM_PROMPT, system_prompt
+from skydrift.capture.ring import FrameRing
+from skydrift.clock import SessionClock
+from skydrift.commands import MUTATING, Command, LineParser, Rejected, parse_line, validate_url
+from skydrift.config import Config
+from skydrift.decide.fake import FakeDecider
+from skydrift.decide.local import LocalDecider
+from skydrift.fastpath import FastPath
+from skydrift.live.agent import LIVE_PROMPT, LiveAgent
+from skydrift.providers.fake import FakeProvider
+from skydrift.router import route_utterance
+from skydrift.safety.gate import SafetyGate
+from skydrift.server.session import ACTIONS, Session
+from skydrift.types import Frame
+from skydrift.act.executor import Executor
+from skydrift.act.quartz import DryRunBackend
 from test_multi_display import D1, D2, D3, answer, show
 from test_review_fixes import REAL, jpeg, next_command, next_event, planner, push_frame
 from test_tier0_and_safety import run, ws_client, ws_send, ws_until

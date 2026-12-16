@@ -5,13 +5,13 @@ import json
 
 import pytest
 
-from freefall.commands import parse_line
-from freefall.decide.local import LocalDecider
-from freefall.decide.fake import FakeDecider
-from freefall.router import fix_at_sign, route_utterance
-from freefall.safety.gate import SafetyGate
-from freefall.safety.request import asked_to_draw, shows_canvas
-from freefall.server.session import HEADER
+from skydrift.commands import parse_line
+from skydrift.decide.local import LocalDecider
+from skydrift.decide.fake import FakeDecider
+from skydrift.router import fix_at_sign, route_utterance
+from skydrift.safety.gate import SafetyGate
+from skydrift.safety.request import asked_to_draw, shows_canvas
+from skydrift.server.session import HEADER
 
 from test_asked_for_it import T3
 from test_review_fixes import REAL, jpeg, next_command, next_event, planner, push_frame, reply
@@ -238,7 +238,7 @@ def test_at_the_rate_is_the_at_sign(heard, fixed):
 
 
 def test_the_planner_sees_the_whole_spelled_address():
-    from freefall.server.session import Exchange, format_exchanges
+    from skydrift.server.session import Exchange, format_exchanges
 
     said = "Now I want you to make some changes in the email address that you have written. The spelling should be M I R A S H A R M A I X at the regime.com"
     hint = format_exchanges([Exchange(1.0, said, DIA, said="Did you mean a or b?", status="asked")], 5.0)
@@ -293,7 +293,7 @@ def test_a_box_that_calls_itself_message_body_gets_no_more(monkeypatch, app, lin
 
 @pytest.mark.parametrize("text", ["That is great. Can you believe it?", "It was fine. Could you hear that?"])
 def test_a_question_to_a_friend_is_not_an_order(text):
-    from freefall.router import is_order
+    from skydrift.router import is_order
 
     assert not is_order(text)
 

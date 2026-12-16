@@ -3,10 +3,10 @@ import asyncio
 import json
 import math
 
-from freefall.audio import EnergyVAD, FakeSTT, VoicePipeline, read_wav, write_wav
-from freefall.audio.sources import resample, wav_chunks
-from freefall.cli import build_parser, main
-from freefall.decide.fake import FakeDecider
+from skydrift.audio import EnergyVAD, FakeSTT, VoicePipeline, read_wav, write_wav
+from skydrift.audio.sources import resample, wav_chunks
+from skydrift.cli import build_parser, main
+from skydrift.decide.fake import FakeDecider
 
 RATE = 16000
 

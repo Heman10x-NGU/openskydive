@@ -12,14 +12,14 @@ from websockets.asyncio.server import unix_serve
 
 import pytest
 
-from freefall.cli import build_parser, doctor_fixes, doctor_notes, main, serve_notes
-from freefall.commands import Command, parse_all, parse_line
-from freefall.config import Config
-from freefall.providers import get_provider
-from freefall.providers.fake import DEMO_SCRIPT
-from freefall.server import Hub
-from freefall.server.dispatch import DryRunOnly, WireSink
-from freefall.server.session import HEADER, Session
+from skydrift.cli import build_parser, doctor_fixes, doctor_notes, main, serve_notes
+from skydrift.commands import Command, parse_all, parse_line
+from skydrift.config import Config
+from skydrift.providers import get_provider
+from skydrift.providers.fake import DEMO_SCRIPT
+from skydrift.server import Hub
+from skydrift.server.dispatch import DryRunOnly, WireSink
+from skydrift.server.session import HEADER, Session
 
 ALL_OK = [("Screen Recording", "ok", ""), ("Input Monitoring", "ok", ""), ("Post events", "ok", ""),
           ("Accessibility", "ok", ""), ("Microphone", "ok", "")]
@@ -36,7 +36,7 @@ def test_doctor_all_good(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     assert doctor_fixes(ALL_OK, {"openrouter", "openai"}, set(), Config()) == []
-    monkeypatch.setattr("freefall.cli._port_open", lambda *_: True)
+    monkeypatch.setattr("skydrift.cli._port_open", lambda *_: True)
     assert doctor_notes(Config()) == []
 
 
@@ -52,7 +52,7 @@ def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     assert "No model is reachable" in text and "fake:demo" in text
     assert not any("MISSING" in f for f in fixes)
     assert "offline 'local' checker" in doctor_notes(Config(decider="openai:gpt-6-luna"))[0]
-    monkeypatch.setattr("freefall.cli._port_open", lambda *_: False)
+    monkeypatch.setattr("skydrift.cli._port_open", lambda *_: False)
     (note,) = doctor_notes(Config())
     assert "built-in rules answer" in note and "make decider" in note
 

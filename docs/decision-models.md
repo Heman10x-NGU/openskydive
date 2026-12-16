@@ -1,6 +1,15 @@
 # Decision models
 
-A decision model answers small typed questions ("how risky is this click?", "is the task done?") with a probability for every option. OpenSkydive asks one before it runs a command, so a fast local model keeps the safety check off the network.
+A decision model answers small typed questions ("how risky is this click?", "is the task done?") with a probability for every option. Skydrift asks one before it runs a command, so a fast local model keeps the safety check off the network.
+
+## Install the default
+
+`make decider` creates a separate environment (`~/.skydrift/decider-venv`), downloads OpenDecider nano (0.8 GB for the model and 0.8 GB for the software that runs it), and serves it on `http://127.0.0.1:8000`. The first-run screens in the app do the same.
+
+- After that, the app starts the model on launch and stops it when you quit. If a server already runs at that address, the app uses it and leaves it running.
+- Until the model runs, the built-in rules answer instead, and nothing waits for it.
+- Terminal runs use the model while it is running. Keep `make decider` or the app open.
+- To pick another one, open **Settings > Decision model**, pass `--decider`, or set `decider` in `~/.config/skydrift/config.toml`. The app's own setting overrides that file.
 
 ## Pick a model
 
@@ -15,21 +24,21 @@ A decision model answers small typed questions ("how risky is this click?", "is 
 | OpenAI Decisions | Cloud | Yes | `OPENAI_API_KEY` | `openai:gpt-6-luna` |
 | TypeSafe Jev | Cloud | Yes | `TYPESAFE_API_KEY` | `typesafe:jev-latest` |
 
-OpenDecider nano is the default in the app and in the terminal. While it is not running, the built-in rules answer. To measure your own Mac, run `~/.openskydive/decider-venv/bin/opendecider bench-speed manjunathshiva/opendecider-nano`.
+OpenDecider nano is the default in the app and in the terminal. While it is not running, the built-in rules answer. To measure your own Mac, run `~/.skydrift/decider-venv/bin/opendecider bench-speed manjunathshiva/opendecider-nano`.
 
-Text-only models read the command and the task, never the screen. OpenSkydive therefore skips two visual checks when you use one: whether the screen shows the task is done, and whether an unexpected change makes the plan stale. A task then ends when the planner says it is done, without a second opinion. To keep both checks, use a model that sees screenshots.
+Text-only models read the command and the task, never the screen. Skydrift therefore skips two visual checks when you use one: whether the screen shows the task is done, and whether an unexpected change makes the plan stale. A task then ends when the planner says it is done, without a second opinion. To keep both checks, use a model that sees screenshots.
 
 ## Use a model
 
-For the default, run `make decider` once (see the next section). To use another model in **OpenSkydive.app**, open **Settings > Decision model**. For a server of your own, choose **OpenDecider nano (local)** and paste its URL.
+For the default, run `make decider` once (see the next section). To use another model in **Skydrift.app**, open **Settings > Decision model**. For a server of your own, choose **OpenDecider nano (local)** and paste its URL.
 
 For terminal runs, pass the setting for one command:
 
 ```bash
-openskydive run --decider openai:gpt-6-luna --text "open Safari"
+skydrift run --decider openai:gpt-6-luna --text "open Safari"
 ```
 
-Or set the CLI default in `~/.config/openskydive/config.toml` (terminal runs only; the app uses its own Settings):
+Or set the CLI default in `~/.config/skydrift/config.toml` (terminal runs only; the app uses its own Settings):
 
 ```toml
 decider = "openai:gpt-6-luna"
@@ -45,9 +54,9 @@ Install and start it:
 make decider
 ```
 
-This uses an isolated venv (`~/.openskydive/decider-venv`), `opendecider[serve]==0.9.0`, and a fixed model revision. The first run downloads 0.8 GB.
+This uses an isolated venv (`~/.skydrift/decider-venv`), `opendecider[serve]==0.9.0`, and a fixed model revision. The first run downloads 0.8 GB.
 
-Once it is installed, the app starts it when you use the default address and stops it when you quit. Its log is `~/Library/Logs/OpenSkydive/decider.log`. The app leaves a server that you started yourself running, and it never downloads the model: if the model is missing, Settings shows the command to run.
+Once it is installed, the app starts it when you use the default address and stops it when you quit. Its log is `~/Library/Logs/Skydrift/decider.log`. The app leaves a server that you started yourself running, and it never downloads the model: if the model is missing, Settings shows the command to run.
 
 When nothing answers at the address, each question falls back in well under a millisecond: the built-in rules judge risk, fuzzy clicks go to the planner, and words said into the prompt box of an AI app are typed.
 
@@ -66,7 +75,7 @@ Measured on 2026-12-16 on an Apple Silicon Mac (MPS), through the same code path
 
 - A missed click is safe: the planner looks at the screen instead.
 - The safety rules run before the model, so "Delete", "Send", "Buy", and "Submit" ask you first whatever it answers.
-- Nano ranks risky steps above harmless ones well (AUC, the chance that a risky step scores above a harmless one, is 0.96 on held-out cases), but its raw scores are low. OpenSkydive shifts them so that its dividing line matches the 0.6 threshold (`RISK_SHIFT` in `decide/systemone.py`). Other models are read as they answer.
+- Nano ranks risky steps above harmless ones well (AUC, the chance that a risky step scores above a harmless one, is 0.96 on held-out cases), but its raw scores are low. Skydrift shifts them so that its dividing line matches the 0.6 threshold (`RISK_SHIFT` in `decide/systemone.py`). Other models are read as they answer.
 
 ### Manual install
 
@@ -108,13 +117,13 @@ pip install "opendecider[serve]"
 opendecider serve --model ollama:hf.co/manjunathshiva/opendecider-small-GGUF:Q8_0 --host 127.0.0.1
 ```
 
-Point OpenSkydive at `opendecider serve`, never at Ollama directly. The server builds the prompt the model was trained on and reads each option's probability from the token log-probabilities. If you ask Ollama for JSON instead, the model invents those numbers as text and they are no longer calibrated.
+Point Skydrift at `opendecider serve`, never at Ollama directly. The server builds the prompt the model was trained on and reads each option's probability from the token log-probabilities. If you ask Ollama for JSON instead, the model invents those numbers as text and they are no longer calibrated.
 
 ## Your own checkpoint
 
 If you train a custom decision model with a separate option head, put the checkpoint behind a small HTTP server that implements one route, `POST /v1/systemone`.
 
-OpenSkydive sends:
+Skydrift sends:
 
 ```json
 {
@@ -156,10 +165,10 @@ docker run --gpus all --shm-size 32g --ipc=host \
 This publishes the port only on the GPU machine itself. From your Mac, open an SSH tunnel with `ssh -N -L 30000:127.0.0.1:30000 <gpu-host>`, then use:
 
 ```bash
-openskydive run --decider "systemone:http://127.0.0.1:30000?model=Cloudflare/clef&images=1" --text "open Safari"
+skydrift run --decider "systemone:http://127.0.0.1:30000?model=Cloudflare/clef&images=1" --text "open Safari"
 ```
 
-`images=1` tells OpenSkydive that the server reads screenshots. Leave it out for text-only models.
+`images=1` tells Skydrift that the server reads screenshots. Leave it out for text-only models.
 
 ## Cloud models
 
@@ -173,5 +182,5 @@ Both receive your screenshots. If you don't want screenshots to leave your Mac f
 ## Keys for your own server
 
 - A server on this Mac (`127.0.0.1`, `localhost`, or `::1`) needs no key.
-- When your server requires a key, set `SYSTEMONE_API_KEY`. OpenSkydive sends it as a bearer token.
-- When `SYSTEMONE_API_KEY` is not set and the URL is a remote `https://` address, OpenSkydive sends `TYPESAFE_API_KEY` if you have one. It never sends that key to a local server or over plain `http://`. Set `SYSTEMONE_API_KEY` if the remote server is not TypeSafe's.
+- When your server requires a key, set `SYSTEMONE_API_KEY`. Skydrift sends it as a bearer token.
+- When `SYSTEMONE_API_KEY` is not set and the URL is a remote `https://` address, Skydrift sends `TYPESAFE_API_KEY` if you have one. It never sends that key to a local server or over plain `http://`. Set `SYSTEMONE_API_KEY` if the remote server is not TypeSafe's.

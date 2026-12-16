@@ -4,11 +4,11 @@ import json
 import httpx
 import pytest
 
-from freefall.config import Config, load_config, split_spec
-from freefall.decide import get_decider
-from freefall.providers import _http, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.types import Frame
+from skydrift.config import Config, load_config, split_spec
+from skydrift.decide import get_decider
+from skydrift.providers import _http, get_provider
+from skydrift.providers.base import Message, ProviderError
+from skydrift.types import Frame
 
 FRAME = Frame(b"jpg", 4, 2, 0.0)
 MSGS = [Message("system", "sys"), Message("user", "do it")]
@@ -50,7 +50,7 @@ def cfg_with(monkeypatch, **env):
 
 def test_anthropic_stream(mock, monkeypatch):
     seen = mock(lambda r: sse([
-        {"type": "message_start", "message": {"usage": {"input_tokens": 12}}},
+        {"type": "message_start", "message": {"usage": {"input_tokens": 2, "cache_read_input_tokens": 9, "cache_creation_input_tokens": 1}}},
         {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "click 1 "}},
         {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "2\n"}},
         {"type": "message_delta", "usage": {"output_tokens": 4}},
@@ -60,9 +60,38 @@ def test_anthropic_stream(mock, monkeypatch):
     assert "".join(collect(p)) == "click 1 2\n"
     body = json.loads(seen[0].content)
     assert seen[0].headers["x-api-key"] == "k"
-    assert body["system"] == "sys" and body["stream"] is True
+    assert body["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
+    assert body["stream"] is True
     assert body["messages"][0]["content"][0]["type"] == "image"
     assert p.timing.input_tokens == 12 and p.timing.first_token_at is not None
+
+
+@pytest.mark.parametrize("model", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
+def test_claude_5_5_works_at_medium_effort_with_room_to_think(mock, monkeypatch, model):
+    seen = mock(lambda r: sse([{"type": "message_stop"}]))
+    collect(get_provider(f"anthropic:{model}", cfg_with(monkeypatch, ANTHROPIC_API_KEY="k")))
+    body = json.loads(seen[0].content)
+    assert body["output_config"] == {"effort": "medium"}
+    assert body["max_tokens"] >= 4000  # thinking counts, and a short cap would cut the commands off
+    assert "thinking" not in body  # Opus 5.5 refuses to have it switched off
+
+
+def test_older_claude_models_get_no_effort(mock, monkeypatch):
+    seen = mock(lambda r: sse([{"type": "message_stop"}]))
+    collect(get_provider("anthropic:claude-haiku-4-5", cfg_with(monkeypatch, ANTHROPIC_API_KEY="k")))
+    body = json.loads(seen[0].content)
+    assert "output_config" not in body and body["max_tokens"] == 50
+
+
+def test_a_refusal_or_a_cut_off_answer_from_claude_is_an_error(mock, monkeypatch):
+    for reason, words in (("refusal", "declined"), ("max_tokens", "too long")):
+        mock(lambda r, reason=reason: sse([
+            {"type": "message_delta", "delta": {"stop_reason": reason}, "usage": {"output_tokens": 4}},
+            {"type": "message_stop"},
+        ]))
+        p = get_provider("anthropic:claude-opus-5-5", cfg_with(monkeypatch, ANTHROPIC_API_KEY="k"))
+        with pytest.raises(ProviderError, match=words):
+            collect(p)
 
 
 def test_gemini_stream(mock, monkeypatch):
@@ -130,12 +159,12 @@ def test_registry_and_config(monkeypatch, tmp_path):
     assert cfg.provider == "anthropic:m" and cfg.max_turns == 9
     assert cfg.api_key("anthropic") == "secret-value-123" and cfg.api_key_source("anthropic") == "MY_CLAUDE"
     assert "secret-value-123" not in json.dumps(cfg.public_dict())
-    monkeypatch.setenv("FREEFALL_MAX_TURNS", "4")
+    monkeypatch.setenv("SKYDRIFT_MAX_TURNS", "4")
     assert load_config(toml).max_turns == 4
 
 
 def test_gemini_thinking_defaults_and_400_retry(mock, monkeypatch):
-    from freefall.providers.gemini import default_thinking
+    from skydrift.providers.gemini import default_thinking
 
     assert default_thinking("gemini-2.5-flash") == {"thinkingBudget": 0}
     assert default_thinking("gemini-3.5-flash-lite") == {"thinkingLevel": "minimal"}

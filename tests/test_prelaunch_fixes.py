@@ -6,16 +6,16 @@ import json
 
 import pytest
 
-from freefall.commands import Command, parse_line
-from freefall.config import Config
-from freefall.decide.base import Answer, Question, risk
-from freefall.decide.fake import FakeDecider
-from freefall.decide.jev import wire_answers, wire_questions
-from freefall.decide.local import LocalDecider
-from freefall.decide.structured import answers, validate
-from freefall.safety.gate import SafetyGate
-from freefall.live.resolve import MAX_AX_CHOICES
-from freefall.server.session import Session
+from skydrift.commands import Command, parse_line
+from skydrift.config import Config
+from skydrift.decide.base import Answer, Question, risk
+from skydrift.decide.fake import FakeDecider
+from skydrift.decide.jev import wire_answers, wire_questions
+from skydrift.decide.local import LocalDecider
+from skydrift.decide.structured import answers, validate
+from skydrift.safety.gate import SafetyGate
+from skydrift.live.resolve import MAX_AX_CHOICES
+from skydrift.server.session import Session
 from test_tier0_and_safety import run, ws_client, ws_send, ws_until
 
 
@@ -171,7 +171,7 @@ class Picker:
 
 def choose(monkeypatch, target, elements, wanted):
     picker = Picker(wanted)
-    monkeypatch.setattr("freefall.server.session.get_decider", lambda *_: picker)
+    monkeypatch.setattr("skydrift.server.session.get_decider", lambda *_: picker)
 
     async def go():
         s = Session(Config(provider="fake", decider="fake"))

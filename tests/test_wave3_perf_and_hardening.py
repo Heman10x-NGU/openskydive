@@ -12,19 +12,19 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-import freefall.config as config_mod
-import freefall.mcp as mcp_mod
-from freefall.capture.ring import FrameRing
-from freefall.commands import Command
-from freefall.config import Config, load_config
-from freefall.decide.fake import FakeDecider
-from freefall.decide.local import LocalDecider, risk_level
-from freefall.fastpath import FastPath
-from freefall.privacy import FrameGuard
-from freefall.router import is_addressed_to_agent, route_utterance
-from freefall.safety.gate import DENY_TEXT, SafetyGate, is_browser_app, is_risky_label
-from freefall.server.session import AX_HINT_HEADER, HEADER, Session
-from freefall.types import Frame
+import skydrift.config as config_mod
+import skydrift.mcp as mcp_mod
+from skydrift.capture.ring import FrameRing
+from skydrift.commands import Command
+from skydrift.config import Config, load_config
+from skydrift.decide.fake import FakeDecider
+from skydrift.decide.local import LocalDecider, risk_level
+from skydrift.fastpath import FastPath
+from skydrift.privacy import FrameGuard
+from skydrift.router import is_addressed_to_agent, route_utterance
+from skydrift.safety.gate import DENY_TEXT, SafetyGate, is_browser_app, is_risky_label
+from skydrift.server.session import AX_HINT_HEADER, HEADER, Session
+from skydrift.types import Frame
 from test_integrations import brain as unix_brain
 from test_multi_display import D1, answer, show
 from test_privacy import app_only, jpeg as privacy_jpeg
@@ -126,7 +126,7 @@ def test_session_media_heartbeat_jpeg_cache_skips_pillow_decode_and_runs_guard(m
         open_calls += 1
         return real_open(*args, **kwargs)
 
-    monkeypatch.setattr("freefall.server.session.Image.open", counting_open)
+    monkeypatch.setattr("skydrift.server.session.Image.open", counting_open)
 
     frame_a = jpeg("white", size=(160, 120))
     frame_b = jpeg("black", size=(160, 120))
@@ -297,19 +297,19 @@ def test_safe_comment_prompt_re_and_bare_formatting_toolbar_remain_intact():
     assert is_risky_label("Formatting disk", "AXButton") is True
 
 
-def test_repo_local_freefall_toml_cannot_disable_risk_check(monkeypatch, tmp_path):
+def test_repo_local_skydrift_toml_cannot_disable_risk_check(monkeypatch, tmp_path):
     user_dir = tmp_path / "user_cfg"
     user_dir.mkdir()
     user_toml = user_dir / "config.toml"
     repo_dir = tmp_path / "repo"
     repo_dir.mkdir()
-    local_toml = repo_dir / "freefall.toml"
+    local_toml = repo_dir / "skydrift.toml"
 
     monkeypatch.chdir(repo_dir)
-    monkeypatch.delenv("FREEFALL_RISK_CHECK", raising=False)
-    monkeypatch.setattr(config_mod, "CONFIG_PATHS", [user_toml, config_mod.Path("freefall.toml")])
+    monkeypatch.delenv("SKYDRIFT_RISK_CHECK", raising=False)
+    monkeypatch.setattr(config_mod, "CONFIG_PATHS", [user_toml, config_mod.Path("skydrift.toml")])
 
-    # Repo-local ./freefall.toml tries to set risk_check = "off" -> IGNORED, other keys still load
+    # Repo-local ./skydrift.toml tries to set risk_check = "off" -> IGNORED, other keys still load
     local_toml.write_text('risk_check = "off"\nmax_turns = 9\n')
     cfg = load_config()
     assert cfg.risk_check == "mutating"
@@ -319,15 +319,15 @@ def test_repo_local_freefall_toml_cannot_disable_risk_check(monkeypatch, tmp_pat
     local_toml.write_text('risk-check = "OFF"\n')
     assert load_config().risk_check == "mutating"
 
-    # User's own ~/.config/freefall/config.toml CAN set risk_check = "off"
+    # User's own ~/.config/skydrift/config.toml CAN set risk_check = "off"
     user_toml.write_text('risk_check = "off"\n')
     assert load_config().risk_check == "off"
 
     # Reset user config -> env var CAN set risk_check = "off"
     user_toml.unlink()
-    monkeypatch.setenv("FREEFALL_RISK_CHECK", "off")
+    monkeypatch.setenv("SKYDRIFT_RISK_CHECK", "off")
     assert load_config().risk_check == "off"
-    monkeypatch.delenv("FREEFALL_RISK_CHECK")
+    monkeypatch.delenv("SKYDRIFT_RISK_CHECK")
 
     # CLI override CAN set risk_check = "off"
     assert load_config(overrides={"risk_check": "off"}).risk_check == "off"
@@ -368,7 +368,7 @@ def test_frame_guard_empty_windows_fails_closed():
     (b"{}\n", "invalid response"),
 ])
 def test_mcp_bridge_call_handles_malformed_responses_cleanly(monkeypatch, raw_reply, expected_msg):
-    monkeypatch.delenv("FREEFALL_PORT", raising=False)
+    monkeypatch.delenv("SKYDRIFT_PORT", raising=False)
     sock_dir = Path(tempfile.mkdtemp(prefix="ff-w3-", dir="/tmp"))
     sock = sock_dir / "control-active.sock"
     monkeypatch.setattr(mcp_mod, "control_sockets", lambda: [sock])
@@ -414,7 +414,7 @@ def test_selected_text_persists_all_turns_while_ax_hints_stay_turn1_only_and_not
                 yield 'done "ok"\n'
 
     p = MultiTurnPlanner()
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_a, **_k: p)
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *_a, **_k: p)
 
     long_raw = "  hello\x00\n\tworld  " + ("x" * 500)
     expected_sanitized = ("hello world " + ("x" * 500))[:400]
@@ -678,7 +678,7 @@ def test_session_focused_unmatched_prose_ax_click_falls_back_to_dictation_but_ex
         cfg = Config(provider="fake", decider="fake", stt="fake:search")
         async with ws_client(cfg=cfg, mode="dry-run", capabilities=["live"]) as (ws, s):
             await show(ws, s, 1, D1)
-            from freefall.server import session as sess_mod
+            from skydrift.server import session as sess_mod
 
             orig_get = sess_mod.get_decider
             sess_mod.get_decider = lambda *a, **kw: FakeDecider({"target": "none of these"})

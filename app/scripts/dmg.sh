@@ -1,25 +1,26 @@
 #!/bin/sh
-# Package app/build/OpenSkydive.app + /Applications symlink into app/build/OpenSkydive.dmg.
+# Build app/build/Skydrift.dmg: the app with its own Python inside, and a link to /Applications.
+#
+#   SKYDRIFT_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/dmg.sh
+#
+# Other Macs warn about an app that Apple has not notarized; that needs a Developer ID.
 set -eu
 cd "$(dirname "$0")/.."
 
 OUT="build"
-APP="$OUT/OpenSkydive.app"
-DMG="$OUT/OpenSkydive.dmg"
+APP="$OUT/Skydrift.app"
+DMG="$OUT/Skydrift.dmg"
 
-if [ ! -d "$APP" ]; then
-  echo "error: $APP not found. Build the app first (e.g. make app or app/scripts/bundle.sh)." >&2
-  exit 1
-fi
+SKYDRIFT_STANDALONE=1 scripts/bundle.sh
 
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/openskydive-dmg.XXXXXX")"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/skydrift-dmg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT INT TERM
 
-echo "==> Staging OpenSkydive.app + /Applications symlink"
-cp -R "$APP" "$STAGE/OpenSkydive.app"
+echo "==> Staging Skydrift.app + /Applications symlink"
+cp -R "$APP" "$STAGE/Skydrift.app"
 ln -s /Applications "$STAGE/Applications"
 
 rm -f "$DMG"
 echo "==> Creating $DMG"
-hdiutil create -volname "OpenSkydive" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+hdiutil create -volname "Skydrift" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
 echo "==> done: app/$DMG ($(du -h "$DMG" | awk '{print $1}'))"

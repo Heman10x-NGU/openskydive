@@ -9,12 +9,12 @@ import asyncio
 
 import pytest
 
-from freefall.brain import Brain, BrainConfig, system_prompt
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.commands import (
+from skydrift.brain import Brain, BrainConfig, system_prompt
+from skydrift.capture.ring import FrameRing
+from skydrift.clock import SessionClock
+from skydrift.act.executor import Executor
+from skydrift.act.quartz import DryRunBackend
+from skydrift.commands import (
     NORM1000,
     PIXELS,
     Command,
@@ -25,13 +25,13 @@ from freefall.commands import (
     parse_all,
     parse_line,
 )
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.providers import get_provider
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.types import Frame
+from skydrift.config import Config
+from skydrift.decide.fake import FakeDecider
+from skydrift.providers import get_provider
+from skydrift.providers.fake import FakeProvider
+from skydrift.safety.gate import SafetyGate
+from skydrift.safety.killswitch import KillSwitch
+from skydrift.types import Frame
 
 
 def one(text, w, h, space=NORM1000):
@@ -191,9 +191,9 @@ def test_a_copy_of_the_same_size_moves_nothing():
 
 
 def test_control_hints_use_the_size_the_planner_sees():
-    from freefall.config import Config
-    from freefall.server.session import Session
-    from freefall.types import Frame
+    from skydrift.config import Config
+    from skydrift.server.session import Session
+    from skydrift.types import Frame
 
     s = Session(Config())
     s.last_ax_display, s.last_ax_t = 1, s.clock.now()

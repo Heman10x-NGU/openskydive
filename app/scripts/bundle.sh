@@ -1,14 +1,15 @@
 #!/bin/sh
-# Build OpenSkydive.app and FixtureApp.app into app/build/.
+# Build Skydrift.app and FixtureApp.app into app/build/.
 #
-#   scripts/bundle.sh                          release build (auto-uses "OpenSkydive Dev" cert if present, else ad-hoc)
-#   OPENSKYDIVE_CONFIG=debug scripts/bundle.sh debug build (faster, smaller disk use)
-#   OPENSKYDIVE_SIGN_ID="OpenSkydive Dev" scripts/bundle.sh
+#   scripts/bundle.sh                          release build (auto-uses "Skydrift Dev" cert if present, else ad-hoc)
+#   SKYDRIFT_CONFIG=debug scripts/bundle.sh debug build (faster, smaller disk use)
+#   SKYDRIFT_SIGN_ID="Skydrift Dev" scripts/bundle.sh
 #                                              sign with persistent self-signed cert (no --timestamp)
-#   OPENSKYDIVE_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
+#   SKYDRIFT_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
 #                                              Developer ID signature with hardened runtime
 #                                              and a secure timestamp (ready to notarize)
-#   OPENSKYDIVE_SIGN_ID="-" scripts/bundle.sh  force ad-hoc signature
+#   SKYDRIFT_SIGN_ID="-" scripts/bundle.sh  force ad-hoc signature
+#   SKYDRIFT_STANDALONE=1 scripts/bundle.sh put Python and the brain inside the app (dmg.sh does this)
 #
 # Notarization is a separate, manual step (xcrun notarytool); this script never
 # uploads anything.
@@ -31,19 +32,19 @@ if [ -z "${SDKROOT:-}" ]; then
   fi
 fi
 
-CONFIG="${OPENSKYDIVE_CONFIG:-${FREEFALL_CONFIG:-release}}"
-SIGN_ID="${OPENSKYDIVE_SIGN_ID:-${FREEFALL_SIGN_ID:-}}"
+CONFIG="${SKYDRIFT_CONFIG:-release}"
+SIGN_ID="${SKYDRIFT_SIGN_ID:-}"
 OUT="build"
 
 # Auto-pick persistent local dev cert when present so TCC permissions survive rebuilds.
 if [ -z "$SIGN_ID" ]; then
-  if security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"OpenSkydive Dev"'; then
-    SIGN_ID="OpenSkydive Dev"
+  if security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"Skydrift Dev"'; then
+    SIGN_ID="Skydrift Dev"
   fi
 fi
 
 use_timestamp() {
-  if [ "${OPENSKYDIVE_TIMESTAMP:-}" = "1" ]; then
+  if [ "${SKYDRIFT_TIMESTAMP:-}" = "1" ]; then
     return 0
   fi
   case "$1" in
@@ -78,10 +79,10 @@ sign_item() {
   fi
 }
 
-echo "==> swift build -c $CONFIG (FreefallApp, FixtureApp, freefall-client)"
-swift build -c "$CONFIG" --product FreefallApp
+echo "==> swift build -c $CONFIG (SkydriftApp, FixtureApp, skydrift-client)"
+swift build -c "$CONFIG" --product SkydriftApp
 swift build -c "$CONFIG" --product FixtureApp
-swift build -c "$CONFIG" --product freefall-client
+swift build -c "$CONFIG" --product skydrift-client
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
 make_app() {
@@ -90,23 +91,31 @@ make_app() {
   rm -rf "$app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
+  if [ "$CONFIG" = release ]; then strip -S "$app/Contents/MacOS/$name"; fi  # debug info names the folders on this Mac
   cp "$plist" "$app/Contents/Info.plist"
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$icon" ]; then cp "$icon" "$app/Contents/Resources/AppIcon.icns"; fi
+  if [ "$name" = Skydrift ] && [ "${SKYDRIFT_STANDALONE:-}" = 1 ]; then
+    scripts/embed-python.sh "$app"
+    # Everything inside is signed before the app around it.
+    python="$app/Contents/Resources/python"
+    find "$python" -type f \( -name '*.so' -o -name '*.dylib' \) | while IFS= read -r file; do sign_item "$file" 2>/dev/null; done
+    for file in "$python"/bin/python3.*; do sign_item "$file" Resources/Python.entitlements; done
+  fi
   sign_item "$app" "$ents"
-  codesign --verify --strict "$app"
+  codesign --verify --strict --deep "$app"
   echo "    built $app ($(codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature|Authority)' | tr '\n' ' '))"
 }
 
 mkdir -p "$OUT"
-make_app "OpenSkydive" FreefallApp Resources/OpenSkydive-Info.plist Resources/OpenSkydive.entitlements Resources/AppIcon.icns
+make_app "Skydrift" SkydriftApp Resources/Skydrift-Info.plist Resources/Skydrift.entitlements Resources/AppIcon.icns
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
-cp "$BIN/freefall-client" "$OUT/freefall-client"
-sign_item "$OUT/freefall-client"
+cp "$BIN/skydrift-client" "$OUT/skydrift-client"
+sign_item "$OUT/skydrift-client"
 
-plutil -lint "$OUT/OpenSkydive.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
-echo "==> done: $OUT/OpenSkydive.app $OUT/FixtureApp.app $OUT/freefall-client"
+plutil -lint "$OUT/Skydrift.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
+echo "==> done: $OUT/Skydrift.app $OUT/FixtureApp.app $OUT/skydrift-client"
 if [ -z "$SIGN_ID" ] || [ "$SIGN_ID" = "-" ]; then
-  echo "    ad-hoc signed; run 'make sign-cert' for a persistent local cert or set OPENSKYDIVE_SIGN_ID"
+  echo "    ad-hoc signed; run 'make sign-cert' for a persistent local cert or set SKYDRIFT_SIGN_ID"
 fi

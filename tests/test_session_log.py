@@ -5,12 +5,12 @@ import stat
 
 import pytest
 
-from freefall import cli
-from freefall.config import Config
-from freefall.report import format_report
-from freefall.server import session as session_module
-from freefall.telemetry import Telemetry, read_run
-from freefall.clock import SessionClock
+from skydrift import cli
+from skydrift.config import Config
+from skydrift.report import format_report
+from skydrift.server import session as session_module
+from skydrift.telemetry import Telemetry, read_run
+from skydrift.clock import SessionClock
 from test_review_fixes import next_event, push_frame, reply
 from test_task_interrupts import Judge
 from test_tier0_and_safety import run, ws_client, ws_send, ws_until

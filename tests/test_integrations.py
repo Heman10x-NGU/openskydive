@@ -17,24 +17,24 @@ from tempfile import TemporaryDirectory
 import httpx
 import pytest
 
-from freefall import cli, mcp, server
-from freefall.commands import NORM1000, PIXELS, coordinate_space
-from freefall.config import DEFAULT_MODELS, Config
-from freefall.providers import VENDORS, ProviderError, get_provider
-from freefall.providers.base import Message
-from freefall.safety.gate import SENSITIVE_TYPE_APPS
-from freefall.server.dispatch import DryRunOnly
-from freefall.server.session import Session
+from skydrift import cli, mcp, server
+from skydrift.commands import NORM1000, PIXELS, coordinate_space
+from skydrift.config import DEFAULT_MODELS, Config
+from skydrift.providers import VENDORS, ProviderError, get_provider
+from skydrift.providers.base import Message
+from skydrift.safety.gate import SENSITIVE_TYPE_APPS
+from skydrift.server.dispatch import DryRunOnly
+from skydrift.server.session import Session
 from test_tier0_and_safety import run
 
 
 @pytest.fixture
 def control_dir(monkeypatch):
-    """A private ~/.openskydive with a path short enough for a Unix socket."""
+    """A private ~/.skydrift with a path short enough for a Unix socket."""
     with TemporaryDirectory(dir="/tmp", prefix="osd-") as name:
         directory = Path(name)
-        monkeypatch.delenv("OPENSKYDIVE_PORT", raising=False)
-        monkeypatch.delenv("FREEFALL_PORT", raising=False)
+        monkeypatch.delenv("SKYDRIFT_PORT", raising=False)
+        monkeypatch.delenv("SKYDRIFT_PORT", raising=False)
         for module in (server, mcp):
             monkeypatch.setattr(module, "socket_path", lambda port: directory / f"control-{port}.sock")
             monkeypatch.setattr(module, "active_socket_path", lambda: directory / "control-active.sock")
@@ -123,9 +123,9 @@ def test_only_dead_sockets_are_removed(control_dir):
 
 @pytest.mark.parametrize("mode, starts", [(0o755, True), (0o700, True), (0o775, False), (0o777, False)])
 def test_the_data_folder_is_made_private(monkeypatch, tmp_path, mode, starts):
-    """`make decider` makes ~/.openskydive with the usual 755, and the brain then refused to start."""
+    """`make decider` makes ~/.skydrift with the usual 755, and the brain then refused to start."""
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    folder = tmp_path / ".openskydive"
+    folder = tmp_path / ".skydrift"
     folder.mkdir()
     folder.chmod(mode)
     if starts:
@@ -138,16 +138,16 @@ def test_the_data_folder_is_made_private(monkeypatch, tmp_path, mode, starts):
 
 def test_sigterm_leaves_no_sockets():
     with TemporaryDirectory(dir="/tmp", prefix="osd-") as home:
-        env = {**os.environ, "HOME": home, "FREEFALL_DECIDER": "local", "PYTHONUNBUFFERED": "1"}
+        env = {**os.environ, "HOME": home, "SKYDRIFT_DECIDER": "local", "PYTHONUNBUFFERED": "1"}
         child = subprocess.Popen(
-            [sys.executable, "-m", "freefall.cli", "serve", "--port", "0", "--provider", "fake:demo"],
+            [sys.executable, "-m", "skydrift.cli", "serve", "--port", "0", "--provider", "fake:demo"],
             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=home)
         try:
-            assert any("OPENSKYDIVE_READY" in line for line in child.stdout)
-            assert len(list(Path(home, ".openskydive").glob("control-*.sock"))) == 2
+            assert any("SKYDRIFT_READY" in line for line in child.stdout)
+            assert len(list(Path(home, ".skydrift").glob("control-*.sock"))) == 2
             child.terminate()
             assert child.wait(5) == -signal.SIGTERM
-            assert not list(Path(home, ".openskydive").glob("*.sock"))
+            assert not list(Path(home, ".skydrift").glob("*.sock"))
         finally:
             child.kill()
             child.communicate()
@@ -198,8 +198,8 @@ def test_every_vendor_with_a_key_can_be_pinged():
 
 def test_the_app_and_the_brain_agree_on_every_provider():
     app = Path(__file__).parents[1] / "app" / "Sources"
-    launch = (app / "FreefallCore" / "BrainLaunch.swift").read_text()
-    catalog = (app / "FreefallClient" / "UI" / "BrainCatalog.swift").read_text()
+    launch = (app / "SkydriftCore" / "BrainLaunch.swift").read_text()
+    catalog = (app / "SkydriftClient" / "UI" / "BrainCatalog.swift").read_text()
     offered = re.findall(r'vendor: "([^"]+)", keyAccount: (?:"(\w+)"|nil),\s*defaultModel: "([^"]+)"', launch)
     offered += re.findall(r'BrainChoice\(id: "([^"]+)", name: "[^"]+", keyAccount: (?:"(\w+)"|nil), defaultModel: "([^"]+)"', catalog)
     assert {v for v, *_ in offered} == {"openrouter", "openai", "anthropic", "gemini", "ollama", "fake", "codex", "deepseek"}

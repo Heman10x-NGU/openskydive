@@ -7,21 +7,21 @@ from collections import deque
 
 import pytest
 
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig
-from freefall.brain.loop import is_question
-from freefall.brain.prompt import SYSTEM_PROMPT
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.fastpath import FastPath
-from freefall.providers.fake import FakeProvider
-from freefall.router import route_utterance
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.server.session import (
+from skydrift.act.executor import Executor
+from skydrift.act.quartz import DryRunBackend
+from skydrift.brain import Brain, BrainConfig
+from skydrift.brain.loop import is_question
+from skydrift.brain.prompt import SYSTEM_PROMPT
+from skydrift.capture.ring import FrameRing
+from skydrift.clock import SessionClock
+from skydrift.config import Config
+from skydrift.decide.fake import FakeDecider
+from skydrift.fastpath import FastPath
+from skydrift.providers.fake import FakeProvider
+from skydrift.router import route_utterance
+from skydrift.safety.gate import SafetyGate
+from skydrift.safety.killswitch import KillSwitch
+from skydrift.server.session import (
     EXCHANGE_BLOCK_MAX,
     EXCHANGE_HEADER,
     EXCHANGE_MAX,
@@ -29,7 +29,7 @@ from freefall.server.session import (
     Session,
     format_exchanges,
 )
-from freefall.types import DisplayGeometry, Frame
+from skydrift.types import DisplayGeometry, Frame
 from test_review_fixes import next_command, next_event, push_frame, reply
 from test_tier0_and_safety import run, ws_client, ws_send, ws_until
 
@@ -85,7 +85,7 @@ def script_planner(monkeypatch, scripts):
             idx[0] += 1
             yield text
 
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *a, **kw: Scripted())
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *a, **kw: Scripted())
     return contexts
 
 
@@ -196,7 +196,7 @@ def test_session_question_skips_open_app_and_emits_no_error(monkeypatch):
 
 def test_cli_treats_asked_status_as_success():
     import inspect
-    from freefall import cli
+    from skydrift import cli
 
     src = inspect.getsource(cli._run_async)
     assert '"asked"' in src
@@ -347,7 +347,7 @@ def test_cancelled_task_shows_as_interrupted(monkeypatch):
             else:
                 yield 'done "second"\n'
 
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *a, **kw: BlockingThenDone())
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *a, **kw: BlockingThenDone())
 
     async def go():
         async with ws_client(Config(provider="fake", decider="local")) as (ws, s):

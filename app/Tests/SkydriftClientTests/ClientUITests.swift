@@ -1,0 +1,245 @@
+import Foundation
+import Testing
+@testable import SkydriftApp
+@testable import SkydriftClient
+@testable import SkydriftCore
+
+/// What the session tells the UI and the brain, the ChatGPT allowance, and the list of brains.
+@MainActor @Suite struct ClientUITests {
+    // MARK: Takeover
+
+    @Test func onlyInputOutsideOurControlsIsATakeover() {
+        func takeover(_ k: ObservedInput.Kind, typing: Bool = false, over: Bool = false) -> Bool {
+            ClientSession.isTakeover(k, typingInOwnWindow: typing, overOwnControls: over)
+        }
+        #expect(takeover(.keyDown) && takeover(.mouseDown) && takeover(.mouseMove) && takeover(.scroll))
+        #expect(!takeover(.keyDown, typing: true) && !takeover(.flagsChanged, typing: true))  // a correction in the popover
+        #expect(!takeover(.mouseDown, over: true) && !takeover(.mouseMove, over: true))  // reaching for Stop
+        #expect(takeover(.mouseDown, typing: true) && takeover(.keyDown, over: true))
+    }
+
+    @Test func stopAndTakeoverReachTheOverlay() {
+        let s = ClientSession(config: SessionConfig(), overlay: OverlayController())
+        var stops = 0
+        s.events.stopped = { stops += 1 }
+        s.userInput(.interrupt)
+        #expect(s.overlay?.model.pill == .control && stops == 0 && !s.stopped)
+        s.userInput(.killAll)
+        #expect(s.overlay?.model.pill == .stopped("Stopped") && stops == 1 && s.stopped)
+    }
+
+    @Test func customInstructionsTravelWithTheClientState() {
+        let s = ClientSession(config: SessionConfig())
+        let state = ClientState(held: [], frontmostApp: "Notes", pointerX: 1, pointerY: 2)
+        #expect(s.statePayload(state)["custom_instructions"] == nil && s.statePayload(state)["drive_consent"] == false)
+        s.lastState = state
+        s.customInstructions = "Answer in German"
+        #expect(s.lastState == nil)  // so the next tick sends it even when nothing moved
+        #expect(s.statePayload(state)["custom_instructions"] == "Answer in German")
+        #expect(s.statePayload(state)["frontmost_app"] == "Notes")
+    }
+
+    @Test func customWordsTravelWithClientStateAndAreNotTruncated() {
+        let s = ClientSession(config: SessionConfig())
+        let state = ClientState(held: [], frontmostApp: "Notes", pointerX: 1, pointerY: 2)
+        // Omitted when never set
+        #expect(s.statePayload(state)["custom_words"] == nil)
+
+        s.lastState = state
+        let full50 = Dictionary(uniqueKeysWithValues: (1...50).map { i in
+            ("misheard_term_\(String(format: "%02d", i))", "CorrectedTerm_\(String(format: "%02d", i))")
+        })
+        s.customWords = full50
+        #expect(s.lastState == nil)
+        let payload = s.statePayload(state)
+        #expect(payload["custom_words"]?.object?.count == 50)
+        #expect(payload["custom_words"]?["misheard_term_50"]?.string == "CorrectedTerm_50")
+
+        // Clearing previously set words resets lastState and emits {} to clear brain state
+        s.lastState = state
+        s.customWords = [:]
+        #expect(s.lastState == nil)
+        #expect(s.statePayload(state)["custom_words"] == .object([:]))
+
+        // AppState persists customWords under UserDefaults key "customWords" (default "")
+        let domain = "dev.skydrift.test.customwords.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let appState = AppState(defaults: defaults, history: nil)
+        #expect(appState.customWords == "")
+        appState.customWords = "Diya -> Dia\nkivi = Kivi"
+        #expect(defaults.string(forKey: "customWords") == "Diya -> Dia\nkivi = Kivi")
+        let reloaded = AppState(defaults: defaults, history: nil)
+        #expect(reloaded.customWords == "Diya -> Dia\nkivi = Kivi")
+    }
+
+    // MARK: Callouts from the brain
+
+    @Test func aBoxFromTheBrainLooksLikeOneFromACommand() {
+        let sent = InkDraw(shape: "rect", params: ["x": 10, "y": 20, "w": 30, "h": 40], color: "#4285ff", ttlMs: 2500, text: "Here")
+        let box = ClientSession.taught(sent, kind: "box")
+        #expect(box.shape == "box" && box.ttl_ms == 7000 && box.color == nil && box.text == "Here" && box.params == sent.params)
+        #expect(ClientSession.taught(InkDraw(shape: "label", params: [:], ttlMs: 1), kind: nil).ttl_ms == 7000)
+        let circle = InkDraw(shape: "circle", params: [:], ttlMs: 900)
+        #expect(ClientSession.taught(circle, kind: nil) == circle)
+    }
+
+    @Test func inkLandsOnTheScreenAndClearRemovesIt() {
+        let s = ClientSession(config: SessionConfig(), overlay: OverlayController())
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 200, heightPt: 200, scale: 2))
+        s.ink(InkDraw(shape: "box", params: ["x": 10, "y": 10, "w": 20, "h": 10], ttlMs: 7000), mapping: m)
+        s.ink(InkDraw(shape: "label", params: ["x": 10, "y": 10, "text": "Hi"], ttlMs: 7000), mapping: m)
+        let ink = s.overlay!.model.ink
+        #expect(ink.count == 2 && abs(ink[0].rect.width - 40) < 1 && abs(ink[0].rect.height - 20) < 1)
+        #expect(ink[1].rect.size == .zero && ink[1].text == "Hi")  // a label points at one point
+        s.ink(InkDraw(shape: "clear", params: [:]), mapping: m)
+        #expect(s.overlay!.model.ink.isEmpty)
+    }
+
+    // MARK: ChatGPT
+
+    private func status(_ json: String) throws -> ChatGPTAccount {
+        ChatGPTAccount(status: try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+    }
+
+    @Test func theTightestWindowIsShown() throws {
+        let a = try status("""
+        {"installed": true, "signed_in": true, "plan": "plus", "models": ["m1", "m2"], "error": null,
+         "rate_limits": {"primary": {"usedPercent": 36, "windowDurationMins": 300, "resetsAt": 1000},
+                         "secondary": {"usedPercent": 81, "windowDurationMins": 10080, "resetsAt": 2000}, "ordinaryUsageAllowed": true}}
+        """)
+        #expect(a.installed && a.signedIn && a.name == "ChatGPT Plus" && a.models == ["m1", "m2"])
+        #expect(a.quota?.percent == "19%" || a.quota?.percent == "18%")
+        #expect(a.quota?.resets == Date(timeIntervalSince1970: 2000) && a.quota?.level == .low)
+    }
+
+    @Test func withoutDataThereIsNoQuota() throws {
+        #expect(try status(#"{"installed": true, "signed_in": true, "rate_limits": null}"#).quota == nil)
+        #expect(try status(#"{"installed": true, "signed_in": true, "rate_limits": {"primary": {}, "secondary": null}}"#).quota == nil)
+        let none = try status("{}")
+        #expect(!none.installed && !none.signedIn && none.name == "ChatGPT" && none.models.isEmpty)
+    }
+
+    @Test func quotaTicksAndLevels() {
+        func quota(_ left: Double) -> ChatGPTAccount.Quota { .init(left: left, resets: nil) }
+        #expect(quota(1).filled == 20 && quota(0.64).filled == 12 && quota(0.01).filled == 1 && quota(0).filled == 0 && quota(-3).filled == 0)
+        #expect(quota(0.2).level == .plenty && quota(0.19).level == .low && quota(0.05).level == .low && quota(0.049).level == .critical)
+    }
+
+    @Test func theResetTimeIsLeftOutOnceItPassed() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func text(_ seconds: Double) -> String? { ChatGPTAccount.Quota(left: 0.5, resets: now.addingTimeInterval(seconds)).resetText(now: now) }
+        #expect(text(-1) == nil)
+        #expect(text(60 * 60 * 48)?.contains(",") == true)  // another day names the day
+        #expect(text(1)?.hasPrefix("Resets ") == true)
+    }
+
+    // MARK: Brains
+
+    @Test func brainsHaveWorkingSpecs() {
+        #expect(BrainCatalog.choice(id: nil) == BrainCatalog.chatGPT && BrainCatalog.choice(id: "gone") == BrainCatalog.chatGPT)
+        #expect(BrainCatalog.chatGPT.spec(model: "") == "codex:gpt-6.1-terra")
+        #expect(BrainCatalog.choice(id: "deepseek").spec(model: " ") == "deepseek:deepseek-flash")
+        #expect(BrainCatalog.choice(id: "ollama").spec(model: "gemma:4b") == "ollama:gemma:4b")
+        #expect(Set(BrainCatalog.all.map(\.id)).count == 8)
+        #expect(BrainCatalog.keyAccounts.contains("TYPESAFE_API_KEY") && BrainCatalog.keyAccounts.contains("DEEPSEEK_API_KEY"))
+        #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.choice(id: "fake")) == .dryRun)
+        #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.chatGPT) == .drive)
+        #expect(BrainCatalog.ollamaModels(Data(#"{"models":[{"name":"a:1"},{"name":"b"}]}"#.utf8)).map(\.name) == ["a:1", "b"])
+        #expect(BrainCatalog.ollamaModels(Data("<html>".utf8)).isEmpty)
+    }
+
+    @Test func onlyOllamaModelsThatReadImagesArePicked() {
+        for m in ["qwen3-vl:2b", "qwen2.5vl:7b", "LLaVA:13b", "llama3.2-vision", "minicpm-v:8b", "pixtral", "moondream", "gemma3:4b", "hf.co/org/Qwen3-VL-GGUF"] {
+            #expect(BrainCatalog.readsImages(m), "\(m)")
+        }
+        for m in ["llama3.2", "llama3.2:3b", "qwen2.5:7b", "gemma3:1b", "vlad/mistral", ""] { #expect(!BrainCatalog.readsImages(m), "\(m)") }
+        // What Ollama itself says about a model wins over its name.
+        let tags = #"""
+        {"models": [{"name": "embeddinggemma-2", "capabilities": ["vision", "embedding"]}, {"name": "qwen2.5vl-text", "capabilities": ["completion"]},
+                    {"name": "qwen3.5:9b", "capabilities": ["completion", "vision"]}, {"name": "gemma4", "capabilities": ["vision", "completion"]},
+                    {"name": "llava:7b"}, {"name": "llama3.2"}]}
+        """#
+        #expect(BrainCatalog.ollamaModels(Data(tags.utf8)).map(\.readsImages) == [false, false, true, true, true, false])
+        let missing = BrainCatalog.choice(id: "ollama").defaultModel
+        func installed(_ names: String...) -> [OllamaModel] { names.map { OllamaModel(name: $0) } }
+        #expect(missing == "qwen3-vl:2b")
+        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llama3.2", "llava:7b")) == "llava:7b")
+        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llama3.2", "qwen2.5:7b")) == nil)
+        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llava:7b", missing)) == nil)
+    }
+
+    // MARK: Overlay color by voice
+
+    @Test(arguments: [("Make the overlay emerald.", OverlayColor.emerald), ("set overlay color to amber", .amber), ("Overlay color rose", .rose),
+                      ("change overlay to high contrast", .highContrast), ("Overlay, cyan", .cyan), ("Overlay, sky", .cyan), ("Set my overlay colour to high-contrast, please!", .highContrast)])
+    func shortRequestsSetTheOverlayColor(_ said: String, _ color: OverlayColor) {
+        #expect(OverlayColor.requested(in: said) == color)
+    }
+
+    @Test(arguments: ["", "emerald", "overlay", "make the overlay purple", "make the button emerald", "search for overlay color rose gold",
+                      "make the overlay emerald and open Notes", "write an email about the overlay amber", "make the overlay rosewood"])
+    func otherWordsGoToTheBrain(_ said: String) {
+        #expect(OverlayColor.requested(in: said) == nil)
+    }
+
+    @Test func decisionModelsHaveTheDocumentedSpecs() {
+        #expect(DecisionModel.allCases.map { $0.spec(server: "http://127.0.0.1:8000") }
+            == ["systemone:http://127.0.0.1:8000", "local", "openai:gpt-6-luna", "typesafe:jev-latest"])
+        #expect(DecisionModel.standard == .server && DecisionModel.standard.name == "OpenDecider nano (local)")
+        #expect(DecisionModel.server.spec(server: "nonsense") == "systemone:http://127.0.0.1:8000")
+        #expect(DecisionModel.serverURL(" https://decide.example/ ") == "https://decide.example/")
+        #expect(DecisionModel.serverURL("file:///etc/passwd") == nil && DecisionModel.serverURL("http://") == nil)
+    }
+}
+
+@MainActor @Suite struct ApprovalTests {
+    @Test func approvalsOffAnswersYesAndOtherwiseThePillAsks() {
+        #expect(ClientSession.answer(policy: true, canAsk: true) == true)
+        #expect(ClientSession.answer(policy: nil, canAsk: true) == nil)
+        #expect(ClientSession.answer(policy: false, canAsk: true) == nil)
+        #expect(ClientSession.answer(policy: nil, canAsk: false) == false)  // nobody to ask means no
+        #expect(ClientSession.answer(policy: true, canAsk: false) == true)
+    }
+
+    @Test func aNewInstallAsksAndTheChoiceIsKept() {
+        let name = "approval-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let state = AppState(defaults: defaults, history: nil)
+        #expect(state.asksFirst)
+        state.asksFirst = false
+        #expect(!AppState(defaults: defaults, history: nil).asksFirst)
+    }
+}
+
+@MainActor @Suite struct FirstRunTests {
+    private func withState(_ body: (AppState) -> Void) {
+        let name = "first-run-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        body(AppState(defaults: defaults, history: nil))
+    }
+
+    @Test func aFreshInstallUsesTerraAndOffersTheDownloads() {
+        withState { s in
+            #expect(s.providerSpec == "codex:gpt-6.1-terra")
+            #expect(s.modelsToDownload)
+        }
+    }
+
+    @Test func claudeStartsWithOpusAndNeedsAKey() {
+        withState { s in
+            s.brainID = BrainCatalog.claude.id
+            #expect(s.providerSpec == "anthropic:claude-opus-5-5")
+            #expect(s.missingKey == "Claude needs an API key.")
+        }
+    }
+
+    @Test func theVoiceModelIsFoundWhereItIsKept() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("voice-test-\(UUID().uuidString)")
+        #expect(!ParakeetVoiceEngine.onDisk(.v2, in: folder))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("parakeet-tdt-0.6b-v2"), withIntermediateDirectories: true)
+        #expect(ParakeetVoiceEngine.onDisk(.v2, in: folder) && !ParakeetVoiceEngine.onDisk(.v3, in: folder))
+    }
+}

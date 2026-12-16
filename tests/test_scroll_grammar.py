@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from freefall.config import Config
-from freefall.fastpath import FastPath
-from freefall.router import route_utterance
-from freefall.server.session import Session
+from skydrift.config import Config
+from skydrift.fastpath import FastPath
+from skydrift.router import route_utterance
+from skydrift.server.session import Session
 from test_review_fixes import next_event, reply
 from test_tier0_and_safety import run, ws_client, ws_send, ws_until
 
@@ -166,7 +166,7 @@ def test_repeated_scrolling_in_a_session_never_calls_the_planner(monkeypatch):
         return outcomes
 
     monkeypatch.setattr(Session, "_run_direct_commands", recorded)
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *a, **kw: planned.append(a))
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *a, **kw: planned.append(a))
 
     async def go():
         async with ws_client(Config(provider="fake", decider="local")) as (ws, s):

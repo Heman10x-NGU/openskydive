@@ -17,7 +17,7 @@ There is no single end-to-end measurement from the end of live microphone speech
 
 ## On-device voice (Parakeet v2)
 
-Measured with `app/build/freefall-client bench-voice --runs 5 --version v2 --out docs/benchmarks/voice-v2.jsonl` using macOS `say` (`Samantha`) clips padded with 1.5 s of silence and varied start offsets across the 256 ms Silero chunk boundary.
+Measured with `app/build/skydrift-client bench-voice --runs 5 --version v2 --out docs/benchmarks/voice-v2.jsonl` using macOS `say` (`Samantha`) clips padded with 1.5 s of silence and varied start offsets across the 256 ms Silero chunk boundary.
 
 Even though the pause setting is `0.38 s` in 256 ms Silero steps, the real measured wait from the last audible sound to Silero's `.ended` event is **~657–669 ms median** (`554–771 ms` range, depending on chunk alignment and speech tail). Parakeet TDT 0.6B v2 itself transcribes on the Neural Engine in **39–52 ms**.
 
@@ -61,7 +61,7 @@ Raw samples: [benchmarks/offline-tier0.jsonl](benchmarks/offline-tier0.jsonl).
 
 ## Live routes
 
-Measured against the release build of `FixtureApp.app` and `freefall-client` in background mode at commit `f72478e`. For clicks and vision turns, the harness reads FixtureApp's label afterwards and counts a run only when the right item opened.
+Measured against the release build of `FixtureApp.app` and `skydrift-client` in background mode at commit `f72478e`. For clicks and vision turns, the harness reads FixtureApp's label afterwards and counts a run only when the right item opened.
 
 | Route | Median (ms) | p95 (ms) | Min (ms) | Max (ms) | n | Clock |
 |---|---:|---:|---:|---:|---:|---|
@@ -93,7 +93,7 @@ The live and voice routes need the release build (`make app`), plus Accessibilit
 ```bash
 make app
 .venv/bin/python scripts/bench.py --live --runs 20 --out docs/benchmarks/live.jsonl
-app/build/freefall-client bench-voice --runs 5 --version v2 --out docs/benchmarks/voice-v2.jsonl
+app/build/skydrift-client bench-voice --runs 5 --version v2 --out docs/benchmarks/voice-v2.jsonl
 ```
 
 Model routes spend quota or API credit, so each one runs only when named (default 3 model runs; pass `--runs 1` so Tier 0 isn't repeated 20 times):

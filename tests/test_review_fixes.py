@@ -11,19 +11,19 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from freefall.brain.prompt import SYSTEM_PROMPT, system_prompt
-from freefall.commands import Command, parse_line
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.decide.local import LocalDecider
-from freefall.live.agent import LIVE_PROMPT, LiveAgent
-from freefall.mcp import build
-from freefall.providers.base import ProviderError
-from freefall.providers.fake import FakeProvider
-from freefall.router import route_utterance
-from freefall.server.dispatch import WireGate
-from freefall.server.session import HEADER, Session, is_stop_phrase
-from freefall.types import Frame
+from skydrift.brain.prompt import SYSTEM_PROMPT, system_prompt
+from skydrift.commands import Command, parse_line
+from skydrift.config import Config
+from skydrift.decide.fake import FakeDecider
+from skydrift.decide.local import LocalDecider
+from skydrift.live.agent import LIVE_PROMPT, LiveAgent
+from skydrift.mcp import build
+from skydrift.providers.base import ProviderError
+from skydrift.providers.fake import FakeProvider
+from skydrift.router import route_utterance
+from skydrift.server.dispatch import WireGate
+from skydrift.server.session import HEADER, Session, is_stop_phrase
+from skydrift.types import Frame
 from test_tier0_and_safety import run, ws_client, ws_send, ws_until
 
 BUTTON = {"role": "AXButton", "x": 10, "y": 10, "w": 60, "h": 20}
@@ -71,7 +71,7 @@ def planner(monkeypatch, *turns):
             seen.append(messages[-1].content)
             yield turns[min(len(seen), len(turns)) - 1]
 
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Planner())
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *_: Planner())
     return seen
 
 
@@ -143,7 +143,7 @@ def test_declined_confirmation_is_not_an_error_but_a_blocked_command_is():
 # ------------------------------------------------------------------ P0-2
 
 @pytest.mark.parametrize("text", [
-    "hey mac, reply to this email", "Hey OpenSkydive what does this mean", "skydive book a table", "openskydive fix this",
+    "hey mac, reply to this email", "Hey Skydrift what does this mean", "skydive book a table", "skydrift fix this",
     "hey skydive make it shorter", "summarize this page", "please summarize this screen", "explain this", "Explain this.",
     "close this window", "quit Spotify", "search for flights to Tokyo", "search the web for jev", "open the latest invoice",
     "play some jazz", "pause", "pause the music", "take a screenshot", "copy region", "copy this region",
@@ -195,7 +195,7 @@ def test_spoken_stop_ends_the_task_and_starts_none(monkeypatch):
             await hold.wait()
             yield 'done "x"'
 
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Slow())
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *_: Slow())
 
     async def go():
         async with ws_client() as (ws, s):
@@ -289,7 +289,7 @@ def test_gate_fills_the_app_for_every_verb_in_order():
         assert app_for(line, ax="Mail", target="Safari") == "Mail"
         assert app_for(line, target="Safari") == "Safari"
     # Our own popover in front says nothing about where the input goes.
-    assert app_for('type "hi"', state={"frontmost_app": "OpenSkydive"}, ax="Terminal") == "Terminal"
+    assert app_for('type "hi"', state={"frontmost_app": "Skydrift"}, ax="Terminal") == "Terminal"
     # An app the caller named stays.
     s = Session(Config())
     s.state["frontmost_app"] = "Notes"
@@ -331,7 +331,7 @@ def test_a_silent_client_neither_stalls_a_turn_nor_keeps_old_labels():
         assert s.last_ax_elements == []
 
         s.last_ax_elements = [dict(BUTTON, title="Next")]
-        await s.receive(json.dumps(dict(type="client.state", data=dict(frontmost_app="OpenSkydive"))))
+        await s.receive(json.dumps(dict(type="client.state", data=dict(frontmost_app="Skydrift"))))
         assert s.last_ax_elements
         await s.receive(json.dumps(dict(type="client.state", data=dict(frontmost_app="Safari"))))
         assert s.last_ax_elements == []
@@ -350,7 +350,7 @@ def test_prompts_teach_every_command():
     for word in ("box", "label", "copy_region", "tile", "open_app"):
         assert word in LIVE_PROMPT
     for prompt in (SYSTEM_PROMPT, LIVE_PROMPT):
-        assert "You are OpenSkydive" in prompt and "Freefall" not in prompt
+        assert "You are Skydrift" in prompt and "OpenSkydive" not in prompt
     assert "cmd+space" not in SYSTEM_PROMPT
 
 
@@ -376,7 +376,7 @@ def test_planner_error_reaches_the_user(monkeypatch):
             raise ProviderError("OpenRouter: no credits left")
             yield
 
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Broken())
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *_: Broken())
 
     async def go():
         async with ws_client(capabilities=["live"]) as (ws, s):
@@ -402,8 +402,8 @@ def test_mcp_task_runs_in_the_apps_mode_by_default():
 
     async def go():
         m = build(Bridge())
-        await m.call_tool("openskydive_run_task", {"text": "hello"})
-        await m.call_tool("openskydive_run_task", {"text": "hello", "mode": "dry-run"})
+        await m.call_tool("skydrift_run_task", {"text": "hello"})
+        await m.call_tool("skydrift_run_task", {"text": "hello", "mode": "dry-run"})
 
     run(go())
     assert [a["mode"] for _, a in calls] == [None, "dry-run"]
@@ -485,7 +485,7 @@ def test_takeover_drops_an_utterance_still_being_routed(monkeypatch):
             return await super().decide(*a, **kw)
 
     decider = SlowRouter({"addressed_to_agent": 0.9})
-    monkeypatch.setattr("freefall.server.session.get_decider", lambda *_: decider)
+    monkeypatch.setattr("skydrift.server.session.get_decider", lambda *_: decider)
 
     async def go():
         async with ws_client() as (ws, s):

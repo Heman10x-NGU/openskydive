@@ -1,10 +1,10 @@
 #!/bin/sh
 # Create a persistent local self-signed code-signing certificate named
-# "OpenSkydive Dev" in the user's Login Keychain so macOS preserves
+# "Skydrift Dev" in the user's Login Keychain so macOS preserves
 # Accessibility, Screen Recording, and Microphone TCC grants across rebuilds.
 set -eu
 
-CERT_NAME="${OPENSKYDIVE_CERT_NAME:-OpenSkydive Dev}"
+CERT_NAME="${SKYDRIFT_CERT_NAME:-Skydrift Dev}"
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
 if security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | grep -Fq "\"$CERT_NAME\""; then
@@ -18,7 +18,7 @@ command -v openssl >/dev/null 2>&1 || {
   exit 1
 }
 
-TMPDIR_CERT="$(mktemp -d "${TMPDIR:-/tmp}/openskydive-cert.XXXXXX")"
+TMPDIR_CERT="$(mktemp -d "${TMPDIR:-/tmp}/skydrift-cert.XXXXXX")"
 trap 'rm -rf "$TMPDIR_CERT"' EXIT INT TERM
 
 CFG="$TMPDIR_CERT/cert.cnf"
@@ -69,7 +69,7 @@ if ! security add-trusted-cert -p codeSign -k "$KEYCHAIN" "$CRT" >/dev/null 2>&1
   echo "  1. Open Keychain Access -> login -> Certificates -> \"$CERT_NAME\"" >&2
   echo "  2. Double-click -> Trust -> Code Signing -> Always Trust" >&2
   echo "  Or run in an interactive Terminal:" >&2
-  echo "  security find-certificate -c \"$CERT_NAME\" -p \"$KEYCHAIN\" > /tmp/openskydive-dev.pem && security add-trusted-cert -p codeSign -k \"$KEYCHAIN\" /tmp/openskydive-dev.pem && rm -f /tmp/openskydive-dev.pem" >&2
+  echo "  security find-certificate -c \"$CERT_NAME\" -p \"$KEYCHAIN\" > /tmp/skydrift-dev.pem && security add-trusted-cert -p codeSign -k \"$KEYCHAIN\" /tmp/skydrift-dev.pem && rm -f /tmp/skydrift-dev.pem" >&2
   exit 0
 fi
 
