@@ -19,7 +19,7 @@ public enum EventType {
     public static let axResult = "ax.result"
     /// One finished utterance, transcribed on this Mac (`InputTextFinal`).
     public static let inputTextFinal = "input.text.final"
-    /// The user started speaking: stop what is running. Empty payload.
+    /// The user interrupts with a new request: stop what is running. Empty payload.
     public static let inputBargeIn = "input.barge_in"
     // Both ways: the client asks with an empty payload, the brain answers with the same type.
     public static let authChatGPTStatus = "auth.chatgpt.status"
@@ -107,7 +107,7 @@ public struct SessionCreate: Codable, Equatable, Sendable {
     public var mode: String
     public var input_backend: String
     public var target_app: String?
-    /// Optional features this client implements: "ax.query", "live", "voice.out".
+    /// Optional features this client implements: "ax.query", "ax.read", "live", "voice.out".
     public var capabilities: [String]?
 
     public init(client: String = Freefall.clientName, displays: [DisplayInfo], mode: InputMode, inputBackend: String, targetApp: String? = nil,
@@ -165,6 +165,25 @@ public struct LiveActivity: Codable, Equatable, Sendable {
 public struct AXQuery: Codable, Equatable, Sendable {
     public var query_id: String
     public var app: String?
+    /// nil: the controls. "focus": only the focused control. "text": the text of the page in front.
+    public var want: String?
+}
+
+/// The control with keyboard focus. Its value is never sent, only whether it has one.
+public struct FocusedField: Codable, Equatable, Sendable {
+    public var role: String
+    public var label: String
+    public var address_bar: Bool
+    public var empty: Bool
+    /// true: inside a web page. false: the app's own control. nil: could not tell.
+    public var in_page: Bool?
+    public init(role: String, label: String, addressBar: Bool, empty: Bool, inPage: Bool? = nil) {
+        in_page = inPage
+        self.role = role
+        self.label = label
+        address_bar = addressBar
+        self.empty = empty
+    }
 }
 
 /// One actionable element, frame in screenshot pixels of the latest frame.
@@ -207,8 +226,13 @@ public struct AXResult: Codable, Equatable, Sendable {
     public var truncated: Bool
     /// The display whose frame pixels the coordinates use.
     public var display: UInt32?
+    /// The answer to `want: "focus"` and to `want: "text"`.
+    public var focused: FocusedField?
+    public var text: String?
     public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil, truncated: Bool = false,
-                display: UInt32? = nil) {
+                display: UInt32? = nil, focused: FocusedField? = nil, text: String? = nil) {
+        self.focused = focused
+        self.text = text
         query_id = queryID
         self.app = app
         self.elements = elements
@@ -227,6 +251,27 @@ public struct AXResult: Codable, Equatable, Sendable {
         frame = try c.decodeIfPresent([Int].self, forKey: .frame)
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
         display = try c.decodeIfPresent(UInt32.self, forKey: .display)
+        focused = try c.decodeIfPresent(FocusedField.self, forKey: .focused)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+    }
+}
+
+/// How long hearing one utterance took, in milliseconds. For the log only.
+public struct HeardTiming: Codable, Equatable, Sendable {
+    /// Sound recorded, the silence at its end included.
+    public var speech_ms: Int
+    /// The silence that ended it; nil when a key did.
+    public var pause_ms: Int?
+    /// From that end until the words were ready to send.
+    public var wait_ms: Int
+    /// The part of `wait_ms` the speech model took.
+    public var stt_ms: Int
+
+    public init(speechMS: Int, pauseMS: Int?, waitMS: Int, sttMS: Int) {
+        speech_ms = speechMS
+        pause_ms = pauseMS
+        wait_ms = waitMS
+        stt_ms = sttMS
     }
 }
 
@@ -247,8 +292,9 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
     public var focused_is_address_bar: Bool?
     /// Text currently highlighted in the focused element (capped to 400 chars; nil when empty or secure).
     public var selected_text: String?
+    public var heard: HeardTiming?
     public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil,
-                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil) {
+                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil) {
         self.text = text
         focused_is_text = focusedIsText
         focused_role = focusedRole
@@ -258,6 +304,7 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
         self.display = display
         focused_is_address_bar = focusedIsAddressBar
         selected_text = selectedText
+        self.heard = heard
     }
 }
 
@@ -532,5 +579,5 @@ public enum Freefall {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.read", "live", "voice.out"]
 }

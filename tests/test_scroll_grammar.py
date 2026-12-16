@@ -147,7 +147,7 @@ def test_scroll_fillers_do_not_widen_other_shortcuts():
     """Dictated prose such as "just copy that" must be typed, not become cmd+c."""
     for text in ("just copy that", "okay undo", "now reload", "so go back"):
         fp, _ = fast_path("scroll down")
-        assert mode(fp, text, focused_is_text=True) == "dictate"
+        assert mode(fp, text, focused_is_text=True, app_name="Claude") == "dictate"
         assert fp.match(text) is None
 
 
@@ -161,8 +161,8 @@ def test_repeated_scrolling_in_a_session_never_calls_the_planner(monkeypatch):
     planned, outcomes = [], []
     direct = Session._run_direct_commands
 
-    async def recorded(self, commands, gen):
-        outcomes.extend(await direct(self, commands, gen))
+    async def recorded(self, commands, gen, **kw):
+        outcomes.extend(await direct(self, commands, gen, **kw))
         return outcomes
 
     monkeypatch.setattr(Session, "_run_direct_commands", recorded)

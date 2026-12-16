@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from .decide import base as dq
 from .decide.base import Decider
 from .fastpath import FastPath, strip_utterance
+from .safety.request import ABOUT_THE_BOX_RE, is_ai_chat_app, message_for_here
 
 # Explicit imperatives, commands, wake words, or direct computer actions.
 IMPERATIVE_RE = re.compile(
@@ -25,7 +26,9 @@ IMPERATIVE_RE = re.compile(
     r"resume|continue|whenever\s+i\s+say|more|a\s+little\s+more|a\s+bit\s+more|"
     r"less|a\s+little\s+less|a\s+bit\s+less|too\s+much|again|keep\s+going|"
     r"read|summarize|explain|check|look\s+at|play|pause|delete|remove|send|submit|save|select|"
-    r"(?:(?:write|leave|add|post)\s+(?:a\s+)?)?comment\s+on|reply\s+to|box|label)\b",
+    r"(?:(?:write|leave|add|post)\s+(?:a\s+)?)?comment|reply|highlight|merge|approve|box|label|"
+    r"add|change|insert|attach|create|replace|rename|draw|sketch|make\s+(?:it|this|that|them|the|my)|"
+    r"(?:give|tell)\s+me|i\s+(?:want|need)\s+you\s+to)\b",
     re.I,
 )
 
@@ -64,11 +67,30 @@ ALL_LEADIN_RE = re.compile(
     r"^\s*(?:(?:first|now|then|okay|ok|hey|so|please|can\s+you|could\s+you|would\s+you)\b\s*,?\s*)+",
     re.I,
 )
+# "It is empty again. Can you write it once more?": the order comes last.
+LATER_ORDER_RE = re.compile(r"[.!?]\s+(?:(?:now|then|so|and|okay|ok)\b\s*,?\s*)*(?:please|(?:can|could|would)\s+you|i\s+(?:want|need)\s+you\s+to)\b\s*", re.I)
 EXPLICIT_TYPE_RE = re.compile(
     r"^\s*(?:(?:first|now|then|okay|ok|hey|so|please|can\s+you|could\s+you|would\s+you)\b\s*,?\s*)*"
-    r"type\s+(.+)$",
+    r"(?:type|dictate)\b(?!\s+(?:of|is|was|in)\b)[\s,:]*(.+)$",
     re.I,
 )
+# "type hello and press enter", "type hi in the search bar": more than typing, so the planner does it.
+TYPE_AND_MORE_RE = re.compile(
+    r"\b(?:and|then)\s+(?:then\s+)?(?:press|hit|send|submit|search|click|enter|go)\b|"
+    r"\b(?:in|into|inside)\s+(?:the|this|that|my)\s+(?:\w+\s+){0,2}?(?:box|field|bar|chat|thread|document|doc|editor)\b", re.I
+)
+# Many people read "@" as "at the rate". The speech model then writes "at the redgmail.com".
+_MAIL_HOST = r"(?:gmail|yahoo|outlook|hotmail|icloud|proton(?:mail)?)\.[a-z]"
+AT_SIGN_RE = re.compile(
+    rf"\s*\bat\s+the\s*(?:rate\s+(?=(?:[\w-]+\.)+[a-z]{{2,}}\b)|(?:rate|red|reg|read|ready|right|re)\s*(?={_MAIL_HOST}))", re.I
+)
+
+
+def fix_at_sign(text: str) -> str:
+    text = re.sub(r"\bat\s+the\s+regime\.com\b", "at the rate gmail.com", text, flags=re.I)
+    return AT_SIGN_RE.sub("@", text)
+
+
 _SCREEN_THING = r"(?:page|screen|window|tab|article|document|app|dialog|website|site)"
 _DOMAIN_TLD = r"(?:com|org|net|io|ai|dev|app|co|edu|gov|gg|tv|xyz|me)"
 # Unambiguous screen / browser / app / GitHub commands: valid even after polite prefixes
@@ -133,7 +155,7 @@ def _is_focused_click_command(raw: str, target: str) -> bool:
 
 
 def _is_focused_rule_command(text: str) -> bool:
-    if WAKE_RE.search(text):
+    if WAKE_RE.search(text) or ABOUT_THE_BOX_RE.match(text):
         return True
     after_all = ALL_LEADIN_RE.sub("", text).strip()
     if after_all and FOCUSED_STRONG_COMMAND_RE.search(after_all):
@@ -198,20 +220,57 @@ def clean_dictation(text: str) -> str:
     return s
 
 
+async def _judged_addressed(text: str, decider: Decider | None, timeout_s: float) -> bool | None:
+    """What the decision model says; None when there is none or it does not answer."""
+    # If FakeDecider has no explicit addressed_to_agent override, fall through to heuristic.
+    if decider is None or (
+        getattr(decider, "name", "") == "fake"
+        and isinstance(getattr(decider, "answers", None), dict)
+        and "addressed_to_agent" not in decider.answers
+    ):
+        return None
+    try:
+        answers = await asyncio.wait_for(decider.decide([dq.addressed_to_agent()], text=text), timeout=timeout_s)
+    except Exception:
+        return None
+    if not answers or answers[0].probability is None:
+        return None
+    return float(answers[0].probability) >= 0.5
+
+
+def is_order(text: str) -> bool:
+    """"Open it" or "It is empty. Can you write it again?", but not "Great. Can you believe it?"."""
+    return bool(IMPERATIVE_RE.search(text) or any(IMPERATIVE_RE.search(text[m.end():]) for m in LATER_ORDER_RE.finditer(text)))
+
+
 async def is_addressed_to_agent(
     text: str,
     *,
     focused_is_text: bool = False,
     decider: Decider | None = None,
     timeout_s: float = 1.5,
+    task_running: bool = False,
 ) -> bool:
-    """Return True if `text` is addressed to the Mac assistant, False for ambient bystander talk."""
+    """Return True if `text` is addressed to the Mac assistant, False for ambient bystander talk.
+
+    While a task runs, a wrong yes stops it. Then the decision model judges
+    questions and requests too ("can you pass me the salt?"), and a focused
+    field, often the task's own, proves nothing. Without a model the word
+    rules below decide, as always.
+    """
     s = (text or "").strip()
     if not s:
         return False
-    if focused_is_text:
+    if task_running:
+        if WAKE_RE.search(s):
+            return True
+        # The built-in rules know only a few words: no better than those below.
+        judged = None if getattr(decider, "name", "") == "local" else await _judged_addressed(s, decider, timeout_s)
+        if judged is not None:
+            return judged
+    elif focused_is_text:
         return True
-    if IMPERATIVE_RE.search(s):
+    if is_order(s) or _is_focused_rule_command(s):
         return True
     after_discourse = DISCOURSE_LEADIN_RE.sub("", s).strip()
     if after_discourse and after_discourse != s and IMPERATIVE_RE.search(after_discourse):
@@ -223,27 +282,9 @@ async def is_addressed_to_agent(
     if BYSTANDER_RE.search(s):
         return False
 
-    if decider is not None:
-        # If FakeDecider has no explicit addressed_to_agent override, fall through to heuristic.
-        is_unconfigured_fake = (
-            getattr(decider, "name", "") == "fake"
-            and isinstance(getattr(decider, "answers", None), dict)
-            and "addressed_to_agent" not in decider.answers
-        )
-        if not is_unconfigured_fake:
-            try:
-                answers = await asyncio.wait_for(
-                    decider.decide([dq.addressed_to_agent()], text=s),
-                    timeout=timeout_s,
-                )
-                if answers and answers[0].probability is not None:
-                    return float(answers[0].probability) >= 0.5
-            except Exception:
-                pass
-
     # Built-in fallback heuristic: ambient statements with no imperative/question
     # and not inside a focused text box are treated as bystander commentary.
-    return False
+    return bool(await _judged_addressed(s, decider, timeout_s))
 
 
 MIN_COMMAND_P = 0.6  # typed prose is easy to undo; a sentence run as a command is not
@@ -278,8 +319,16 @@ async def route_utterance(
     fastpath: FastPath | None = None,
     has_paused_task: bool = False,
     timeout_s: float = 1.5,
+    task_running: bool = False,
+    dictating: bool = False,
 ) -> RouteDecision:
-    """Bystander filter + 4-way intent router (`dictate | shortcut | ax_click | vision_cua`)."""
+    """Bystander filter + 4-way intent router (`dictate | shortcut | ax_click | vision_cua`).
+
+    Words said into a text box are an order or talk, like everywhere else. They are typed
+    after "type ...", while that typing goes on (`dictating`), and in the prompt box of an
+    AI app, where the words are the prompt. The decision model cannot tell prose from
+    talk: it gives "Dear team, I am on leave" and "They cry." the same score.
+    """
     raw = (text or "").strip()
     if not raw:
         return RouteDecision(addressed=False, mode="ignore", text="", reason="empty")
@@ -287,15 +336,22 @@ async def route_utterance(
     # Before the bystander filter, which would drop "keep scrolling" or "one more".
     # It matches whole phrases only and refuses negations, so talk does not pass.
     fp = fastpath or FastPath()
-    if fp.is_shortcut_like(raw, has_paused_task=has_paused_task):
+    if fp.is_shortcut_like(raw, has_paused_task=has_paused_task, app=app_name):
         return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="tier0_shortcut")
+
+    takes_words = focused_is_text and (dictating or is_ai_chat_app(app_name))
+    if focused_is_text and not focused_is_address_bar and not is_ai_chat_app(app_name) and not ABOUT_THE_BOX_RE.match(raw):
+        m_type = EXPLICIT_TYPE_RE.match(raw)
+        if m_type and not TYPE_AND_MORE_RE.search(raw):
+            return RouteDecision(addressed=True, mode="dictate", text=clean_dictation(m_type.group(1)), reason="explicit_type")
 
     if not explicit and not answering:
         addressed = await is_addressed_to_agent(
             raw,
-            focused_is_text=focused_is_text,
+            focused_is_text=takes_words or focused_is_address_bar,
             decider=decider,
             timeout_s=timeout_s,
+            task_running=task_running,
         )
         if not addressed:
             return RouteDecision(addressed=False, mode="ignore", text=raw, reason="bystander")
@@ -328,8 +384,8 @@ async def route_utterance(
         )
 
     # Explicit command verbs inside a focused text box shouldn't be dictated as literal prose.
-    if focused_is_text:
-        if _is_focused_rule_command(raw):
+    if takes_words:
+        if _is_focused_rule_command(raw) or is_ai_chat_app(app_name) and message_for_here(raw):
             return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="focused_text_command")
         if await _is_focused_command(raw, decider, timeout_s):
             return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="focused_text_decider")

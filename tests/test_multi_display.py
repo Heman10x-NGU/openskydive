@@ -439,7 +439,7 @@ def test_a_point_on_another_display_is_stale_at_once(line):
     assert stale(cmd, old, new, 1.1)
     assert not stale(cmd, old, same, 1.1)  # same display: 1.5 s of grace as before
     assert not stale(cmd, old, old, 99)
-    assert stale(cmd, old, same, 3.0)
+    assert stale(cmd, old, same, 3.0) is (cmd.verb != "inspect")  # inspect only looks, so a changed picture is fine
     assert not stale(parse_line("press tab"), old, new, 1.1)
 
 
@@ -481,7 +481,7 @@ def test_an_anchored_scroll_survives_a_slow_gate_and_a_moving_screen(monkeypatch
 
 
 @pytest.mark.parametrize("text, extra", [
-    ("scroll down", {}), ("copy that", {}), ("see you at five", dict(focused_is_text=True, app_name="Notes")),
+    ("scroll down", {}), ("copy that", {}), ("type see you at five", dict(focused_is_text=True, app_name="Notes")),
 ])
 def test_scrolls_shortcuts_and_dictation_never_wait_for_a_display(monkeypatch, text, extra):
     async def never(self, *a, **kw):

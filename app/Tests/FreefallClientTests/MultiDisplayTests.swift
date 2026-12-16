@@ -73,6 +73,53 @@ import Testing
         #expect(s.captureDisplay == nil)
     }
 
+    @Test func speechWhileATaskRunsMovesNothingUntilItCounts() {
+        let s = session([70: onD2, 71: leftHalfOfD3])
+        let c = capturer(for: s)
+        func label(_ l: String) { s.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": .string(l)])) }
+        let code = BoundApp(pid: 70, name: "T3 Code"), dia = BoundApp(pid: 71, name: "Dia")
+        let context = VoiceContext(app: dia, focused: .none)
+        s.speechStarted(app: code, deliberate: false)  // idle: ready before the words are
+        #expect(c.captured == d2 && s.executor.targetPID(at: nil) == 70)
+
+        label("Thinking")
+        #expect(s.working)
+        s.speechStarted(app: dia, deliberate: false)
+        // The brain hears which display to wait for; elements of another one are no use.
+        let ax = AXResult(queryID: "q", app: "Dia", elements: [], display: 9002)
+        s.prefetched["q"] = Displays.mapping(for: d2)
+        s.latest = Displays.mapping(for: d2)
+        let p = s.payloadWhileWorking("scroll down", context: context, ax: ax)
+        #expect(p.display == 9003 && p.ax_snapshot == nil && p.app_pid == 71)
+        label("Working")  // said to someone else: the task goes on
+        #expect(c.captured == d2 && s.executor.targetPID(at: nil) == 70)
+
+        label("Paused")  // it was a request
+        #expect(!s.working && c.captured == d3 && s.executor.targetPID(at: nil) == 71)
+
+        // Talk the brain ignored does not move a pause with another cause.
+        label("Thinking")
+        _ = s.payloadWhileWorking("hm", context: VoiceContext(app: code, focused: .none), ax: nil)
+        s.nextApp?.until = s.clock.now() - 1
+        label("Paused")
+        #expect(c.captured == d3 && s.executor.targetPID(at: nil) == 71)
+
+        // Taking over by hand forgets it.
+        label("Thinking")
+        _ = s.payloadWhileWorking("hm", context: VoiceContext(app: code, focused: .none), ax: nil)
+        s.userInput(.interrupt)
+        label("Paused")
+        #expect(c.captured == d3)
+    }
+
+    @Test func theTalkKeyInterruptsATask() {
+        let s = session([70: onD2])
+        let c = capturer(for: s)
+        s.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": "Thinking"]))
+        s.speechStarted(app: BoundApp(pid: 70, name: "T3 Code"), deliberate: true)
+        #expect(c.captured == d2)
+    }
+
     @Test func elementsReadDuringASwitchUseTheNewDisplay() async {
         let s = session([70: onD2])
         let c = capturer(for: s)

@@ -44,7 +44,7 @@ import Testing
 
     @Test func sessionCreateAdvertisesLiveCapabilities() throws {
         let c = SessionCreate(displays: [], mode: .background, inputBackend: "pid-events")
-        #expect(c.capabilities == ["ax.query", "live", "voice.out"])
+        #expect(c.capabilities == ["ax.query", "ax.read", "live", "voice.out"])
     }
 
     @Test func voiceFramesRoundTrip() throws {
@@ -53,5 +53,22 @@ import Testing
         let back = try MediaFrame.decode(m.encoded())
         #expect(back.kind == .voice && back.payload == pcm && back.seq == 7)
         #expect(m.encoded().first == 0x03)
+    }
+}
+
+@Suite struct FocusAndPageTests {
+    @Test func aQueryNamesWhatItWants() throws {
+        let q = try JSONDecoder().decode(AXQuery.self, from: Data(#"{"query_id":"ax_1","want":"focus"}"#.utf8))
+        #expect(q.want == "focus")
+        #expect(try JSONDecoder().decode(AXQuery.self, from: Data(#"{"query_id":"ax_1"}"#.utf8)).want == nil)
+    }
+
+    @Test func theFocusedFieldNeverCarriesItsValue() throws {
+        let r = AXResult(queryID: "ax_1", app: "Dia", elements: [], focused: FocusedField(role: "AXTextField", label: "Search", addressBar: false, empty: false, inPage: true))
+        let data = try JSONEncoder().encode(r)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let focused = try #require(object["focused"] as? [String: Any])
+        #expect(Set(focused.keys) == ["role", "label", "address_bar", "empty", "in_page"])
+        #expect(try JSONDecoder().decode(AXResult.self, from: data) == r)
     }
 }

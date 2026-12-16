@@ -21,6 +21,7 @@ from freefall.commands import (
     LineParser,
     Rejected,
     coordinate_space,
+    grid_to_px,
     parse_all,
     parse_line,
 )
@@ -165,3 +166,37 @@ def test_brain_executes_grid_lines_in_frame_pixels(w, h, line, expected):
     ctx2 = provider.calls[1]["messages"][1].content
     assert f"{line} (ok, simulated)" in ctx2 and expected not in ctx2
     assert "0-1000 grid" in provider.calls[0]["messages"][0].content
+
+
+# ------------------------------------------------------------ a smaller copy
+SEEN = (1024, 576)  # of a 1280x720 frame
+
+
+def test_points_of_the_smaller_copy_land_on_the_frame():
+    """Both halves of a smile: the planner wrote 565 348, the frame has that corner at 706 435."""
+    out = []
+    for line in ("drag 565 348 609 323", "click 1023 575", "box 512 288 100 50", "scroll 512 288 0 400"):
+        out += [c.raw for c in LineParser(width=1280, height=720, seen=SEEN).feed(line + "\n")]
+    assert out == ["drag 706 435 761 403", "click 1278 718 left", "box 640 360 125 62", "scroll 640 360 0 400"]
+
+
+def test_a_point_outside_the_smaller_copy_is_refused():
+    assert isinstance(LineParser(width=1280, height=720, seen=SEEN).feed("click 1100 300\n")[0], Rejected)
+
+
+def test_a_copy_of_the_same_size_moves_nothing():
+    for x in range(0, 1280, 7):
+        assert LineParser(width=1280, height=720, seen=(1280, 720)).feed(f"move {x} 5\n")[0].args["x"] == x
+        assert grid_to_px(x, 1280, 1280) == x
+
+
+def test_control_hints_use_the_size_the_planner_sees():
+    from freefall.config import Config
+    from freefall.server.session import Session
+    from freefall.types import Frame
+
+    s = Session(Config())
+    s.last_ax_display, s.last_ax_t = 1, s.clock.now()
+    s.last_ax_elements = [{"role": "AXButton", "title": "Share", "x": 1200, "y": 60, "w": 40, "h": 40}]
+    f = Frame(b"", 1280, 720, s.clock.now(), meta={"display": 1})
+    assert "(976 64)" in s.format_ax_hints(f, "share", size=SEEN)

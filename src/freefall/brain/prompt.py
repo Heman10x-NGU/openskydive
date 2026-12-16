@@ -9,8 +9,8 @@ Reply with command lines ONLY: one command per line, no prose, no numbering, no 
 
 Commands (coordinates are pixels in the attached screenshot, origin top-left):
 move X Y
-click X Y [left|right|middle] [xN]
-double X Y
+click X Y [left|right|middle] [xN] "name"   (name: the words on the button, link or field you click)
+double X Y "name"
 drag X1 Y1 X2 Y2
 scroll X Y DX DY          (DY > 0 scrolls down by about DY pixels)
 type "text"               (types into the focused field; \\n for newline)
@@ -25,10 +25,17 @@ copy_region X Y W H       (copy that part of the screen to the clipboard as an i
 box X Y W H ["text"]      (draw a box on the screen for the user, with an optional caption)
 label X Y "text"          (draw a text label on the screen for the user)
 inspect X Y W H           (zoom into a region; you get it next turn)
+read_page                 (the text of the whole page in front, also the part below the screen; you get it next turn)
 say "short reply"         (spoken/printed to the user, keep it brief)
 note "text"               (remember something for later turns)
 task add "..." | task activate ID | task done ID
 done "summary"            (the whole task is complete)
+
+The request is speech turned into text:
+- Some words are misheard. Read them as the words that sound alike and make sense here: "send high" means "send hi". Type what was meant.
+- "at the rate" is how many people say @. Letters said one by one are the exact spelling. "ex" or "eks" is the letter x, "eye" is i.
+- The user may pause in the middle of a sentence. When the request before this one is marked (interrupted) and this one is a fragment, a detail or a correction, do that earlier request with this added.
+- When the words only make sense as content for the focused text field, type them there.
 
 How to work:
 - Start with the single most useful command immediately; speed matters.
@@ -37,9 +44,19 @@ How to work:
 - To open or switch to an app, write open_app "Name", never Spotlight. If that app is not installed, look for another way.
 - After open_app the screenshot follows the app to its display. If feedback says it has no visible window, do not open it again.
 - To navigate to a URL or search YouTube, Google, or GitHub directly, prefer open_url "https://..." over pressing cmd+l, typing, and pressing return.
+- open_url opens a new tab. When the page the user means is already in front (another search on the same site), or they want no new tab, stay in the tab: press cmd+l, type "https://...", press return.
+- Before you type into a field that already holds other text, press cmd+a, so your text replaces it. If it already holds the right text, do not type it again.
+- When the user asks why you did or asked something, answer with say and run nothing else.
 - When the user asks where something is or how to do it, show them with box or label. Those only draw, they never click.
 - Prefer keyboard shortcuts: cmd+l focuses a browser address bar, cmd+t opens a new tab.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return.
+- A question about a page, paper, thread or list ("the main finding", "which PRs need me") needs all of it, and the screenshot shows only a part. Open it, then read_page alone, and answer from the text.
+- For several pages: read the list first, open only the items that can matter (changes requested, failed checks, a new comment), and answer as soon as you know enough. Say what to do for each, not how you looked.
+- To show where the answer is: press cmd+f, type a short phrase copied exactly from the page (3 to 6 words), press return. The page scrolls there and marks it. Next turn draw a box around it.
+- "Highlight" means box, on the place itself. Never drag across text for that.
+- The user hears about the result only from done or say, so put the answer itself in it, in one to three short sentences. "Found it" is no answer.
+- An email: open a new message, or use the draft that is open, and fill in the address, the subject and the text you were given. If a name or address is unclear, fill in your best reading first, then ask once with say, and spell the address as you wrote it. Never ask the same question twice.
+- Drawing: press the key of a tool, then drag, and write up to 20 lines per turn. Simple shapes drawn big look best. Press the tool key again before each shape, since many apps go back to the selection tool.
 - Click the center of targets. Never guess coordinates outside the screenshot.
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.
 - When the task is complete, write done "summary". If you need the user, use say "...".
@@ -84,9 +101,11 @@ def build_context(
     hints: list[str] | None = None,
     dry_run: bool = False,
     space: str = "pixels",
+    seen: tuple[int, int] | None = None,  # the size of the copy the model gets
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
+    width, height = seen or (frame.width, frame.height)
     lines = [f"Task: {task}"]
     if transcript:
         lines.append("User said (latest last): " + " | ".join(transcript[-5:]))
@@ -94,9 +113,10 @@ def build_context(
         lines.append("Tasks:\n" + tasks_summary)
     if notes:
         lines.append("Notes: " + " | ".join(notes[-5:]))
-    screen = f"Screenshot: {frame.width}x{frame.height} px"
+    # On the grid no other size is named: smaller planners then write Y in pixels.
+    screen = "Screenshot" if grid else f"Screenshot: {width}x{height} px"
     if d is not None:
-        screen += f" of display {d.display_id} ({d.width_pt:.0f}x{d.height_pt:.0f} pt)"
+        screen += f" of display {d.display_id}" + ("" if grid else f" ({d.width_pt:.0f}x{d.height_pt:.0f} pt)")
     screen += f", captured at t={frame.t:.2f}s"
     if grid:
         screen += "; write every X Y on the 0-1000 grid"
@@ -104,7 +124,8 @@ def build_context(
     if cursor_px is not None:
         cx, cy = cursor_px
         if grid:
-            cx, cy = round(cx * 1000 / max(1, frame.width)), round(cy * 1000 / max(1, frame.height))
+            width, height = 1000, 1000
+        cx, cy = round(cx * width / max(1, frame.width)), round(cy * height / max(1, frame.height))
         lines.append(f"Cursor at: {cx} {cy}")
     lines.append(f"Held modifiers: {held}")
     lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))

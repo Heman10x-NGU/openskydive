@@ -19,7 +19,6 @@ open class ControlPanel: NSPanel {
         hidesOnDeactivate = false
         animationBehavior = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        sharingType = .none
         allowsToolTipsWhenApplicationIsInactive = true
     }
 

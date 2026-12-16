@@ -53,9 +53,11 @@ public typealias VoiceModelLoader = @Sendable (VoiceModelVersion, URL, @escaping
 public struct VoiceContext: Equatable, Sendable {
     public var app: BoundApp?
     public var focused: FocusedElement
-    public init(app: BoundApp?, focused: FocusedElement) {
+    public var heard: HeardTiming?
+    public init(app: BoundApp?, focused: FocusedElement, heard: HeardTiming? = nil) {
         self.app = app
         self.focused = focused
+        self.heard = heard
     }
 }
 
@@ -155,6 +157,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// Loudness 0...1, for the waveform.
     public var onLevel: ((Double) -> Void)?
     public var onError: ((String) -> Void)?
+    /// Why an utterance came to nothing, for the log.
+    public var onNote: ((String) -> Void)?
     public var boundApp: () -> BoundApp? = { Apps.lastNonSelfFrontmostApp }
     /// Runs off the main thread; may block on the app for a moment.
     public var focusedElement: @Sendable (pid_t) -> FocusedElement = { AXSearch.focusedTextFieldSnapshot(for: $0) }
@@ -180,6 +184,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
         var partialSamples = 0
         /// Most recent partial transcript for this utterance, for adaptive endpointing.
         var latestPartial: String?
+        /// The silence that ended it, seconds; nil when a key did.
+        var pause: Double?
+        var ended: ContinuousClock.Instant?
     }
 
     private let source: any VoiceAudioSource
@@ -418,7 +425,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 continue
             }
             guard session == mine else { return }  // turned off meanwhile
-            handle(event, chunk: chunk)
+            handle(event, chunk: chunk, pause: currentPause)
             transcribePartial()
             if let u = utterance, u.samples.count >= Self.maxSamples {
                 finishUtterance()
@@ -428,10 +435,13 @@ public final class ParakeetVoiceEngine: ObservableObject {
         }
     }
 
-    private func handle(_ event: SpeechEvent?, chunk: [Float]) {
+    private func handle(_ event: SpeechEvent?, chunk: [Float], pause: Double) {
         if event == .started, utterance == nil { beginUtterance() }
         utterance?.samples += chunk
-        if event == .ended { finishUtterance() }
+        if event == .ended {
+            utterance?.pause = pause
+            finishUtterance()
+        }
         preRoll = chunk
     }
 
@@ -472,13 +482,17 @@ public final class ParakeetVoiceEngine: ObservableObject {
     }
 
     private func finishUtterance() {
-        guard let u = utterance else { return }
+        guard var u = utterance else { return }
         utterance = nil
+        u.ended = .now
         defer { refreshState() }
-        guard u.samples.count >= Self.minSamples, let transcriber = models?.transcriber else { return u.ax.cancel() }
+        guard u.samples.count >= Self.minSamples, let transcriber = models?.transcriber else {
+            onNote?("dropped a sound of \(Self.milliseconds(u.samples)) ms: too short")
+            return u.ax.cancel()
+        }
         let (previous, partial, epoch) = (lastTranscription, partial, cancelEpoch)
         transcribing += 1
-        lastTranscription = Task { [weak self] in
+        lastTranscription = Task { [weak self, u] in
             await previous?.value
             await partial?.value  // no new one starts while `transcribing`
             await self?.transcribe(u, with: transcriber, epoch: epoch)
@@ -488,18 +502,29 @@ public final class ParakeetVoiceEngine: ObservableObject {
     }
 
     private func transcribe(_ u: Utterance, with transcriber: any SpeechTranscribing, epoch: Int) async {
-        guard epoch == cancelEpoch else { return }
+        guard epoch == cancelEpoch else { return note(u, "cancelled before it was transcribed") }
         let text: String
+        let asked = ContinuousClock.now
         do {
             text = try await transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
             if epoch == cancelEpoch { onError?("Transcription failed: \(error.localizedDescription)") }
             return
         }
-        guard !text.isEmpty else { return }
-        let context = VoiceContext(app: u.app, focused: await u.focused.value)
+        let stt = ContinuousClock.now - asked
+        guard !text.isEmpty else { return note(u, "no words recognized") }
+        var context = VoiceContext(app: u.app, focused: await u.focused.value)
         let ax = await u.ax.value
-        guard epoch == cancelEpoch else { return }
+        guard epoch == cancelEpoch else { return note(u, "cancelled after it was transcribed") }
+        context.heard = HeardTiming(speechMS: Self.milliseconds(u.samples), pauseMS: u.pause.map { Int(($0 * 1000).rounded()) },
+                                    waitMS: Self.milliseconds(u.ended.map { .now - $0 } ?? stt), sttMS: Self.milliseconds(stt))
         onTranscript?(text, context, ax)
     }
+
+    private func note(_ u: Utterance, _ what: String) {
+        onNote?("speech of \(Self.milliseconds(u.samples)) ms: \(what)")
+    }
+
+    private static func milliseconds(_ samples: [Float]) -> Int { samples.count * 1000 / VoiceAudio.sampleRate }
+    private static func milliseconds(_ d: Duration) -> Int { Int((d / .milliseconds(1)).rounded()) }
 }

@@ -165,6 +165,82 @@ public enum AXSearch {
                                readSelectedText: { f.string(kAXSelectedTextAttribute) })
     }
 
+    /// Where keys go right now in app `pid`. Off the main thread, as above.
+    static func focusedField(pid: pid_t) -> FocusedField? {
+        wakeAccessibility(pid: pid)
+        guard let f = AXNode.application(pid: pid).focused else { return nil }
+        let e = focusedTextFieldSnapshot(for: pid)
+        guard !e.role.isEmpty else { return nil }
+        let secure = isSecure(role: e.role, subrole: f.subrole)
+        let value = secure ? "" : f.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let inPage = isInPage(f)
+        // A field inside a page is never the browser's address bar, whatever its name says.
+        // An empty box may report its placeholder as its value.
+        let empty = !secure && (value.map { $0.isEmpty || $0 == f.string(kAXPlaceholderValueAttribute) } ?? false)
+        return FocusedField(role: e.role, label: String(e.title.prefix(120)), addressBar: e.isAddressBar && inPage == false, empty: empty, inPage: inPage)
+    }
+
+    static let pageTextLimit = 400_000
+
+    /// The text of the web page in front of app `pid`, the part below the screen included.
+    static func pageText(pid: pid_t) -> String? {
+        wakeAccessibility(pid: pid)
+        let app = AXNode.application(pid: pid)
+        guard let page = webArea(above: app.focused) ?? largestWebArea(in: app) else { return nil }
+        let text = page.allText ?? walkedText(page, until: Date().addingTimeInterval(3))
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : String(trimmed.prefix(pageTextLimit))
+    }
+
+    /// false only when the whole way up to the window was readable and held no page.
+    private static func isInPage(_ node: AXNode) -> Bool? {
+        var n = node.parent
+        for _ in 0..<200 {
+            guard let role = n?.role, !role.isEmpty else { return nil }
+            if role == "AXWebArea" { return true }
+            if role == kAXWindowRole || role == kAXApplicationRole { return false }
+            n = n?.parent
+        }
+        return nil
+    }
+
+    private static func webArea(above node: AXNode?) -> AXNode? {
+        var n = node
+        var found: AXNode?
+        for _ in 0..<200 {
+            guard let here = n else { break }
+            if here.role == "AXWebArea" { found = here }  // the outermost: a frame inside is part of the page
+            n = here.parent
+        }
+        return found
+    }
+
+    private static func largestWebArea(in app: AXNode) -> AXNode? {
+        guard let window = app.node(kAXFocusedWindowAttribute) ?? app.allWindows.first else { return nil }
+        var stack = [window], seen = 0
+        var best: (node: AXNode, area: CGFloat)?
+        while let n = stack.popLast(), seen < 3000 {
+            seen += 1
+            if n.role == "AXWebArea" {
+                let area = n.frame.map { $0.width * $0.height } ?? 0
+                if area > (best?.area ?? -1) { best = (n, area) }
+            } else {
+                stack.append(contentsOf: n.children)
+            }
+        }
+        return best?.node
+    }
+
+    private static func walkedText(_ root: AXNode, until deadline: Date) -> String {
+        var out: [String] = [], stack = [root]
+        while let n = stack.popLast(), Date() < deadline {
+            guard let r = read(n), !isSecure(role: r.role, subrole: r.subrole) else { continue }
+            if r.role == "AXStaticText", let v = n.value, !v.isEmpty { out.append(v) }
+            stack.append(contentsOf: r.children.reversed())
+        }
+        return out.joined(separator: "\n")
+    }
+
     /// The app's on-screen window rectangles in frame pixels (the same
     /// rectangles the capture mask keeps), so the brain can check that a
     /// frame shows nothing outside them.

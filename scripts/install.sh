@@ -10,6 +10,8 @@
 # which fetches Python for you). Installs pinned dependencies only, into
 # .venv inside this folder. Writes one small file that tells the app where
 # its brain lives: ~/Library/Application Support/OpenSkydive/brain.json.
+# The first app build also makes a signing certificate in your login keychain, so
+# macOS keeps the app's permissions after a rebuild; it may ask for your password.
 # Nothing is installed system-wide and no key is asked for here.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,7 +39,7 @@ for arg in "$@"; do
     --debug) OPENSKYDIVE_CONFIG=debug; FREEFALL_CONFIG=debug; export OPENSKYDIVE_CONFIG FREEFALL_CONFIG ;;
     --brain) APP_BUILD=0 ;;
     --open) OPEN=1 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (see --help)"; exit 2 ;;
   esac
 done
@@ -95,6 +97,11 @@ if [ "$APP_BUILD" = 1 ]; then
   command -v swift >/dev/null 2>&1 || fail "Swift is missing. Install the Command Line Tools: xcode-select --install"
   SWIFT_VERSION=$(swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9]*\)\..*/\1/p' | head -1)
   [ "${SWIFT_VERSION:-0}" -ge 6 ] || fail "Swift 6 or newer is needed (found: $(swift --version 2>&1 | head -1)). Update the Command Line Tools."
+  # macOS ties Accessibility, Screen Recording and Microphone to the signature.
+  # One certificate, made once on this Mac, keeps them across rebuilds.
+  if [ -z "${OPENSKYDIVE_SIGN_ID:-${FREEFALL_SIGN_ID:-}}" ]; then
+    "$ROOT/app/scripts/sign-cert.sh" || echo "    no signing certificate: macOS will ask for the permissions again after each rebuild (fix: make sign-cert)"
+  fi
   "$ROOT/app/scripts/bundle.sh"
 fi
 

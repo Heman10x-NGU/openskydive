@@ -292,7 +292,7 @@ def test_tier0_12_shortcuts_tiling_open_app_and_micro_repeat():
     assert fp.match("more").commands[0].args["keys"] == ["cmd", "="]
     assert fp.match("less").commands[0].args["keys"] == ["cmd", "-"]
 
-    # close tab goes through SafetyGate -> confirm!
+    # close tab goes through SafetyGate: with no known app it asks
     close_cmd = fp.match("close tab").commands[0]
     assert run(SafetyGate(FakeDecider({"risk": 0})).assess(close_cmd)).action == "confirm"
 
@@ -413,7 +413,7 @@ def test_bystander_filter_and_4way_router():
     assert clean_dictation("uh send it Monday, scratch that, Tuesday") == "Tuesday"
 
     # 4-way modes
-    d_dict = run(route_utterance("um hello team, see you at 3", focused_is_text=True, focused_role="AXTextArea", app_name="Notes"))
+    d_dict = run(route_utterance("type um hello team, see you at 3", focused_is_text=True, focused_role="AXTextArea", app_name="Notes"))
     assert d_dict.addressed and d_dict.mode == "dictate" and d_dict.text == "hello team, see you at 3"
 
     # Commands inside a focused text box still route as shortcut / ax_click, not dictate
@@ -471,7 +471,7 @@ def test_dictation_zero_screenshots_and_safety_gate():
             await ws_send(
                 ws,
                 "input.text.final",
-                text="um pick up milk at 5, wait no, 6",
+                text="type um pick up milk at 5, wait no, 6",
                 focused_is_text=True,
                 focused_role="AXTextArea",
                 app_name="Notes",
@@ -485,7 +485,7 @@ def test_dictation_zero_screenshots_and_safety_gate():
             await ws_send(
                 ws,
                 "input.text.final",
-                text="ls -la",
+                text="type ls -la",
                 focused_is_text=True,
                 focused_role="AXTextArea",
                 app_name="Terminal",

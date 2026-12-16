@@ -27,7 +27,7 @@ from typing import Any, AsyncIterator, Callable, Coroutine, Sequence
 
 from PIL import Image
 
-from ..commands import NORM1000
+from ..commands import PIXELS
 from ..config import DEFAULT_MODELS
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
@@ -542,13 +542,18 @@ class _Turn:
             self._events.put_nowait(None)  # end the stream without waiting for Codex
 
 
+def image_size(width: int, height: int) -> tuple[int, int]:
+    """The size of the copy that the model gets: at most 1024 px."""
+    k = min(1.0, MAX_EDGE / max(1, width, height))
+    return max(1, round(width * k)), max(1, round(height * k))
+
+
 def encode_frame(frame: Frame) -> str:
-    """A data URI of at most 1024 px. The model answers on a 0-1000 grid, so
-    the smaller copy does not shift any point."""
+    """A data URI of the smaller copy."""
     try:
         with Image.open(BytesIO(frame.jpeg)) as image:
             small = image.convert("RGB")
-        small.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
+        small = small.resize(image_size(*small.size), Image.Resampling.LANCZOS)
         out = BytesIO()
         small.save(out, "JPEG", quality=JPEG_QUALITY)
     except (OSError, ValueError):
@@ -563,8 +568,10 @@ def _instructions(system: str) -> str:
 class CodexProvider:
     supports_images = True
     supports_audio_in = False
-    coordinate_space = NORM1000
-    rescales_images = True  # the model never sees frame pixels: the grid is the only valid space
+    # Asked for a 0-1000 grid, this model often wrote pixels of its copy anyway, and every stroke
+    # landed elsewhere (4 of 5 tries on a drawing). Asked for those pixels, it hit in 38 of 38.
+    coordinate_space = PIXELS
+    image_size = staticmethod(image_size)
 
     def __init__(self, model: str = "", config: Any = None):
         self.model = model or DEFAULT_MODELS["codex"]

@@ -20,7 +20,7 @@ from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
-from ..commands import MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, parse_line
+from ..commands import GRID, MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, parse_line, seen_size
 from ..decide import base as dq
 from ..decide.base import Decider
 from ..live.resolve import _sanitize_text
@@ -132,10 +132,6 @@ class Brain:
         self.decider = decider
         self.ring = ring
         self.space = coordinate_space(provider, (config or BrainConfig()).coordinate_space)
-        if getattr(provider, "rescales_images", False):
-            # Codex sends the model a smaller copy of the frame, so "pixels"
-            # would be pixels of an image nobody else has. Only the grid holds.
-            self.space = NORM1000
         self.executor = executor
         self.gate = gate
         self.clock = clock
@@ -155,6 +151,7 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
+        self._command_rejected = False  # the last interrupt was our own failed command, not the user
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._asked: str | None = None
@@ -243,8 +240,9 @@ class Brain:
         el = dict(labels)[answers[0].choice]
         m = Mapping.for_frame(frame)
         center = m.to_shot(el.x + el.w / 2, el.y + el.h / 2) if el.w else None
-        if center and self.space == NORM1000:
-            center = (round(center[0] * 1000 / frame.width), round(center[1] * 1000 / frame.height))
+        if center:
+            w, h = (GRID, GRID) if self.space == NORM1000 else seen_size(self.provider, frame.width, frame.height)
+            center = (round(center[0] * w / frame.width), round(center[1] * h / frame.height))
         where = f" at {center[0]} {center[1]}" if center else ""
         self.hints.append(f"User most likely means: {answers[0].choice}{where}")
         self.print(f"target -> {answers[0].choice}{where}")
@@ -289,7 +287,7 @@ class Brain:
             return
         res = await self.executor.execute(cmd, frame)
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
-        if cmd.verb in MUTATING:
+        if cmd.verb in MUTATING and res.error in (None, "ax_uncertain"):  # any other error changed nothing to wait for
             self._last_dispatch_t = timing.dispatched_t
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
@@ -448,6 +446,7 @@ class Brain:
         cursor_px = self._cursor_px(frame)
         a = self.tasks.active()
         hints = [*self.hints, *self._turn_hints(turn, frame)]
+        seen = seen_size(self.provider, frame.width, frame.height)
         context = build_context(
             task=self.task,
             frame=frame,
@@ -463,6 +462,7 @@ class Brain:
             hints=hints,
             dry_run=self.cfg.dry_run,
             space=self.space,
+            seen=seen,
         )
         self.feedback = []
         images = list(frames) + self.extra_images
@@ -475,7 +475,7 @@ class Brain:
         )
         self._log("turn", turn=turn, frame_seq=frame.seq, frame_t=frame.t, request_t=request_t, context=context)
 
-        parser = LineParser(width=frame.width, height=frame.height, space=self.space)
+        parser = LineParser(width=frame.width, height=frame.height, space=self.space, seen=seen)
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
         watchers: list[asyncio.Task] = []
@@ -509,9 +509,10 @@ class Brain:
         text_parts: list[str] = []
         timing_obj = None
         turn_nav_stage = 0
+        turn_typed: str | None = None  # typed by the line before; None until the turn has one
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, turn_nav_stage
+            nonlocal n_cmds, turn_nav_stage, turn_typed
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -542,6 +543,9 @@ class Brain:
                     turn_nav_stage = 2
                 else:
                     turn_nav_stage = 0
+                if p.verb != "wait":
+                    p.typed_before = turn_typed
+                    turn_typed = p.args.get("text", "") if p.verb == "type" else ""
                 n_cmds += 1
                 t = ActionTiming(
                     turn=turn,
@@ -745,7 +749,11 @@ class Brain:
                 while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
                     await asyncio.sleep(0.1)
                 self.interrupted.clear()
-                self.feedback.append("The user interrupted; re-check the screen before acting.")
+                if self._command_rejected:
+                    self._command_rejected = False
+                    self.feedback.append("The rest of that turn was skipped. Look at the new screenshot, then try another way.")
+                else:
+                    self.feedback.append("The user interrupted; re-check the screen before acting.")
             turn += 1
             early = None
             if (

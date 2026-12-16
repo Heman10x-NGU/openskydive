@@ -22,12 +22,15 @@ You need macOS 14 or later, the Command Line Tools (`xcode-select --install`, no
 
 ```bash
 git clone https://github.com/Heman10x-NGU/openskydive.git && cd openskydive
-make sign-cert                    # optional: keeps macOS permissions across rebuilds
-make app                          # Python brain + app/build/OpenSkydive.app
+make app                          # signing certificate (once), Python brain, app/build/OpenSkydive.app
 open app/build/OpenSkydive.app
 ```
 
+The first `make app` creates a signing certificate in your login keychain and may ask for your Mac password. It keeps the macOS permissions valid after you rebuild.
+
 Then pick a model in the app, allow the permissions it asks for, and press <kbd>⌃</kbd><kbd>Space</kbd>. Press <kbd>Esc</kbd> twice to stop everything.
+
+What you say is an order, also when the cursor is in a text box. To type your exact words, start with "type": "type I will be late today". In the prompt box of an AI app (Claude, ChatGPT, T3 Code, Codex) your words are typed as the prompt.
 
 For Tier 1 fuzzy clicks, speech filtering, and local risk checks, run `make decider` once. It installs the default [local decision model](#local-decision-model) (~0.8 GB), and the app starts and stops it automatically after that.
 
@@ -128,7 +131,9 @@ This creates an isolated venv (`~/.openskydive/decider-venv`, separate from the 
 
 - When a click comes from Tier 0, Tier 1, or a vision planner over a cached Accessibility snapshot, the safety gate knows the control's name and role. Controls matching `RISKY_LABEL` (such as "Delete", "Send", "Buy", or "Submit") ask you to confirm first.
 - If a planner clicks an app with no Accessibility snapshot available, the decision model judges its risk instead. A vision-capable decider sees the screenshot; built-in rules and text-only models see only the task and command, so watch planner tasks and use dry run when unsure.
-- The gate asks before <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>Q</kbd>, a paste, a drag, typing a line break, typing into a terminal, and Return outside a search field. It refuses piped scripts (`curl`/`wget … | sh`/`bash`/`zsh`/`python`), `sudo`, `rm -rf`, `diskutil erase`, and `csrutil disable`.
+- Controls that only show, sort, play or close something (such as "Files changed" or "Order by date"), and shortcuts such as <kbd>⌘</kbd><kbd>1</kbd>, <kbd>⌘</kbd><kbd>B</kbd> and <kbd>⌘</kbd><kbd>W</kbd>, run without a question. The list is in `safety/gate.py`. In a terminal, <kbd>⌘</kbd><kbd>W</kbd> still asks.
+- The gate asks before <kbd>⌘</kbd><kbd>Q</kbd>, a paste (except of a picture it just took), typing a line break outside an email body, typing into a terminal, a drag you did not ask for, and Return where it could send or submit something. Other typing runs without a question, because text alone submits nothing. Before it asks about Return, OpenSkydive checks which field has the focus: an address bar or a search field needs no question. Return runs without a question when you asked for it yourself: you said to search for the words just typed, or to send them in an AI app such as T3 Code, Claude, or ChatGPT. Saying "press enter" also counts as your yes. Otherwise chat apps, mail apps, and terminals always ask. It refuses piped scripts (`curl`/`wget … | sh`/`bash`/`zsh`/`python`), `sudo`, `rm -rf`, `diskutil erase`, and `csrutil disable`.
+- Drawing runs without a question. When you ask for a drawing, or the app in front shows the tools of a drawing app (Excalidraw, tldraw, Figma), tool keys, drags and clicks on the canvas just run. Named controls such as "Share", shortcuts with <kbd>⌘</kbd>, and Finder, terminal, mail and chat apps keep the usual checks.
 - A decision model can only make a verdict stricter. It can't approve something a rule stopped.
 - <kbd>Esc</kbd> twice within one second stops everything and releases held keys. In Drive mode, moving the mouse or typing also stops the current action.
 
@@ -136,8 +141,10 @@ This creates an isolated venv (`~/.openskydive/decider-venv`, separate from the 
 
 - With on-device voice, audio stays on your Mac and silence costs nothing. A Gemini Live session is different: it streams your voice and screen to the provider while it is active.
 - Screenshots go to the planner you pick. A cloud decision model receives them too if you pick one; the default `opendecider-nano` runs locally on your Mac. With a local planner (e.g., Ollama) and local decider, nothing leaves your machine.
+- When your question needs a whole page, the planner can read the text of the web page in front, including the part below the screen. That text goes to the same planner as the screenshots and is never written to the log.
 - Password fields are excluded from Accessibility snapshots.
 - There is no telemetry.
+- A log of each request stays on your Mac, in `~/Library/Logs/OpenSkydive/sessions`: what you said, the text it typed, each step, and how long it took. Only your macOS user can read it, the newest 50 sessions are kept, and words spoken into a password field are left out. To read it, run `.venv/bin/openskydive log`. Delete the folder at any time.
 
 **How it is isolated**
 

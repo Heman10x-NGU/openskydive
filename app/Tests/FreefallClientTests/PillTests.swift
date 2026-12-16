@@ -260,14 +260,14 @@ import Testing
         #expect(log.events == ["menu", "menu"])
     }
 
-    @Test func ourPanelsNeverTakeFocusOrShowUpInCapture() {
+    @Test func ourPanelsNeverTakeFocusAndShowUpInScreenshots() {
         let overlay = OverlayController()
         let pill = overlay.pill.panel
-        #expect(!pill.canBecomeKey && !pill.canBecomeMain && pill.level == .statusBar && pill.sharingType == .none)
+        #expect(!pill.canBecomeKey && !pill.canBecomeMain && pill.level == .statusBar && pill.sharingType != .none)
         #expect(pill.styleMask.contains(.nonactivatingPanel) && pill.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]))
         if let screen = NSScreen.screens.first {
             let o = OverlayPanel(screen: screen)
-            #expect(!o.canBecomeKey && o.ignoresMouseEvents && o.sharingType == .none && o.styleMask.contains(.nonactivatingPanel))
+            #expect(!o.canBecomeKey && o.ignoresMouseEvents && o.sharingType != .none && o.styleMask.contains(.nonactivatingPanel))
         }
     }
 }

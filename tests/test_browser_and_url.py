@@ -414,9 +414,9 @@ def test_commands_with_leadins_in_focused_text_field_never_dictate(text, expecte
     "could you open the door for them",
     "can you explain this to the team",
 ])
-def test_real_prose_still_dictates_in_normal_text_field(prose):
+def test_real_prose_still_dictates_in_the_prompt_box_of_an_ai_app(prose):
     d = run(route_utterance(prose, focused_is_text=True, focused_is_address_bar=False,
-                            focused_role="AXTextArea", app_name="Notes"))
+                            focused_role="AXTextArea", app_name="Claude"))
     assert d.addressed is True
     assert d.mode == "dictate", (prose, d)
 

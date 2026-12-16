@@ -21,26 +21,26 @@ extension NSColor {
 /// OpenSkydive's design tokens. Every color, font, radius, spring and timing
 /// in the app and its overlays comes from here.
 ///
-/// Neutrals carry the interface and powder blue, anchored on #DCE9F3 and
-/// #749DBD, is the only accent. State is told by the Line's shape and by words.
+/// Neutrals carry the interface and a light sky blue, anchored on #D6ECFB and
+/// #6DB3E3, is the only accent. State is told by the Line's shape and by words.
 /// Red appears in one place: the button that approves a deletion. Green does
 /// too: the dot of a local server that answers.
 public enum Sky {
-    public static let panel = Color(light: 0xF2F7FB, dark: 0x10171E)
+    public static let panel = Color(light: 0xEDF7FE, dark: 0x0F1A24)
     public static let ink = Color(light: 0x15232F, dark: 0xE9F1F7)
-    public static let ink2 = Color(light: 0x4A6073, dark: 0x9FB2C2)
-    public static let live = Color(light: 0x2C597F, dark: 0x8DBCE0)
+    public static let ink2 = Color(light: 0x435B6E, dark: 0x9FB2C2)
+    public static let live = Color(light: 0x17598A, dark: 0x8CCBF2)
     public static let delete = Color(light: 0xA32A24, dark: 0xF58A7E)
     /// A dot next to words that say the same, never text.
     public static let running = Color(light: 0x2A855C, dark: 0x3FCF8E)
     /// Text on a `live` or `delete` fill.
     public static let onFill = Color(light: 0xFFFFFF, dark: 0x0B1620)
     /// Cards and fields that sit on `panel`.
-    public static let raised = Color(light: 0xFFFFFF, dark: 0x18222C)
+    public static let raised = Color(light: 0xFFFFFF, dark: 0x172532)
 
     /// The Line's own tones, never used for text: its body, and its peak.
-    public static let wave = Color(light: 0x749DBD, dark: 0x749DBD)
-    public static let crest = Color(light: 0x2C597F, dark: 0xDCE9F3)
+    public static let wave = Color(light: 0x6DB3E3, dark: 0x6DB3E3)
+    public static let crest = Color(light: 0x17598A, dark: 0xD6ECFB)
 
     /// Borders and dividers: `ink` at 12%, or 45% with Increase Contrast.
     public static func hairline(increasedContrast: Bool) -> Color {
@@ -49,9 +49,9 @@ public enum Sky {
     }
 
     /// The resting fill of round buttons and segmented tracks.
-    public static let quiet = Color(light: 0x2C597F, dark: 0xDCE9F3, lightAlpha: 0.08, darkAlpha: 0.08)
+    public static let quiet = Color(light: 0x17598A, dark: 0xD6ECFB, lightAlpha: 0.08, darkAlpha: 0.08)
     /// The fill of a selected segment, a sidebar row or a lit button, under `ink` or `live`.
-    public static let selected = Color(light: 0x749DBD, dark: 0x749DBD, lightAlpha: 0.26, darkAlpha: 0.26)
+    public static let selected = Color(light: 0x6DB3E3, dark: 0x6DB3E3, lightAlpha: 0.26, darkAlpha: 0.26)
 
     /// Callouts and answer cards sit on other apps, so their colors ignore the appearance.
     public static let captionPanel = Color(nsColor: NSColor(hex: 0x10171E))
@@ -126,7 +126,7 @@ public enum OverlayColor: String, CaseIterable, Identifiable, Sendable {
 
     public var hex: UInt32 {
         switch self {
-        case .cyan: return 0x8DBCE0
+        case .cyan: return 0x8CCBF2
         case .emerald: return 0x3FCF8E
         case .amber: return 0xF0B83A
         case .rose: return 0xFF7C93
