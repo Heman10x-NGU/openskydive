@@ -25,6 +25,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
     "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
+    "subq": ["SUBQ_API_KEY"],
     "systemone": ["SYSTEMONE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
 }
@@ -39,6 +40,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "lmstudio": "http://localhost:1234/v1",
     "vllm": "http://localhost:8000/v1",
     "openai-compatible": "http://localhost:8000/v1",
+    "subq": "https://api.subq.ai/v1",
     "systemone": "http://127.0.0.1:8000",
 }
 

@@ -357,7 +357,7 @@ private struct OverlayPane: View {
                 DecisionServerRow(state: state)
             }
             if let account = state.decider.keyAccount {
-                KeyField(state: state, account: account, hint: "Without a key, Skydrift uses the built-in rules.")
+                KeyField(state: state, account: account, hint: "Screenshots go to this service. Without a key, the built-in rules decide.")
             }
             Hairline()
             Link("Compare the models", destination: Self.decisionDocs)

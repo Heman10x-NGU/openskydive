@@ -45,6 +45,17 @@ class SystemOneDecider:
         self.supports_images = supports_images
         self.name = f"systemone:{self.base_url}"
 
+    def wire_image(self, frame):
+        return frame.data_url()  # SGLang reads bare base64 as a file path
+
+    async def send(self, body):
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        # Pooled per base URL, so a local model's few milliseconds are not
+        # spent on a new connection per question.
+        return await client(self.base_url).post(
+            f"{self.base_url}/v1/systemone", json=body, headers=headers, timeout=30
+        )
+
     async def decide(self, questions, *, text="", images=(), state=None):
         if not questions:
             return []
@@ -57,14 +68,8 @@ class SystemOneDecider:
         if self.model:
             body["model"] = self.model
         if images and self.supports_images:
-            # Data URLs: SGLang reads bare base64 as a file path.
-            body["images"] = [frame.data_url() for frame in images]
-        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        # Pooled per base URL, so a local model's few milliseconds are not
-        # spent on a new connection per question.
-        response = await client(self.base_url).post(
-            f"{self.base_url}/v1/systemone", json=body, headers=headers, timeout=30
-        )
+            body["images"] = [self.wire_image(frame) for frame in images]
+        response = await self.send(body)
         response.raise_for_status()
         reply = response.json()
         result = answers(questions, wire_answers(reply), self.name, start)

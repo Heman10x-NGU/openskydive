@@ -99,7 +99,7 @@ public enum BrainCatalog {
 /// Who answers the small questions: is this step safe, which control is meant,
 /// was that said to Skydrift. See docs/decision-models.md.
 public enum DecisionModel: String, CaseIterable, Identifiable, Sendable {
-    case server, builtIn, openAI, jev
+    case server, builtIn, openAI, jev, subQ
 
     /// What a fresh install uses. While its server does not answer, the brain
     /// falls back to the built-in rules.
@@ -123,6 +123,7 @@ public enum DecisionModel: String, CaseIterable, Identifiable, Sendable {
         case .server: return "OpenDecider nano (local)"
         case .openAI: return "OpenAI gpt-6-luna"
         case .jev: return "TypeSafe Jev"
+        case .subQ: return "SubQ Snap"
         }
     }
 
@@ -131,6 +132,7 @@ public enum DecisionModel: String, CaseIterable, Identifiable, Sendable {
         case .builtIn, .server: return nil
         case .openAI: return "OPENAI_API_KEY"
         case .jev: return "TYPESAFE_API_KEY"
+        case .subQ: return "SUBQ_API_KEY"
         }
     }
 
@@ -141,6 +143,7 @@ public enum DecisionModel: String, CaseIterable, Identifiable, Sendable {
         case .server: return "systemone:" + (Self.serverURL(server) ?? Self.defaultServer)
         case .openAI: return "openai:gpt-6-luna"
         case .jev: return "typesafe:jev-latest"
+        case .subQ: return "subq:subq-snap-1.3"
         }
     }
 

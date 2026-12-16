@@ -6,6 +6,7 @@ Specs:
   structured:<provider spec>     JSON answers from any provider, e.g.
                                  structured:openrouter:google/gemini-2.5-flash
   jev[:<model>]                  TypeSafe Jev (optional)
+  subq[:<model>]                 SubQ Snap (optional)
   systemone:<url>                any /v1/systemone server, e.g. `opendecider serve`
                                  (alias opendecider:; see docs/decision-models.md)
 """
@@ -30,6 +31,7 @@ DECIDERS: dict[str, str] = {
     "structured": "structured",
     "jev": "jev",
     "typesafe": "jev",
+    "subq": "subq",
     "systemone": "systemone",
     "opendecider": "systemone",
 }

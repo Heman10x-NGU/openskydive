@@ -142,7 +142,7 @@ import Testing
         #expect(BrainCatalog.choice(id: "deepseek").spec(model: " ") == "deepseek:deepseek-flash")
         #expect(BrainCatalog.choice(id: "ollama").spec(model: "gemma:4b") == "ollama:gemma:4b")
         #expect(Set(BrainCatalog.all.map(\.id)).count == 8)
-        #expect(BrainCatalog.keyAccounts.contains("TYPESAFE_API_KEY") && BrainCatalog.keyAccounts.contains("DEEPSEEK_API_KEY"))
+        #expect(BrainCatalog.keyAccounts.contains("TYPESAFE_API_KEY") && BrainCatalog.keyAccounts.contains("SUBQ_API_KEY") && BrainCatalog.keyAccounts.contains("DEEPSEEK_API_KEY"))
         #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.choice(id: "fake")) == .dryRun)
         #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.chatGPT) == .drive)
         #expect(BrainCatalog.ollamaModels(Data(#"{"models":[{"name":"a:1"},{"name":"b"}]}"#.utf8)).map(\.name) == ["a:1", "b"])
@@ -185,7 +185,7 @@ import Testing
 
     @Test func decisionModelsHaveTheDocumentedSpecs() {
         #expect(DecisionModel.allCases.map { $0.spec(server: "http://127.0.0.1:8000") }
-            == ["systemone:http://127.0.0.1:8000", "local", "openai:gpt-6-luna", "typesafe:jev-latest"])
+            == ["systemone:http://127.0.0.1:8000", "local", "openai:gpt-6-luna", "typesafe:jev-latest", "subq:subq-snap-1.3"])
         #expect(DecisionModel.standard == .server && DecisionModel.standard.name == "OpenDecider nano (local)")
         #expect(DecisionModel.server.spec(server: "nonsense") == "systemone:http://127.0.0.1:8000")
         #expect(DecisionModel.serverURL(" https://decide.example/ ") == "https://decide.example/")

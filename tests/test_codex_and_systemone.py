@@ -651,7 +651,8 @@ def ask(spec, cfg=None, **kw):
 
 @pytest.fixture
 def no_keys(monkeypatch):
-    for name in ("SYSTEMONE_API_KEY", "TYPESAFE_API_KEY", "SKYDRIFT_SYSTEMONE_BASE_URL"):
+    for name in ("SYSTEMONE_API_KEY", "TYPESAFE_API_KEY", "SUBQ_API_KEY", "SKYDRIFT_SYSTEMONE_BASE_URL",
+                 "SKYDRIFT_SUBQ_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -714,11 +715,67 @@ def test_cli_accepts_keyless_codex_and_local_decider(no_keys):
     assert _vendor_has_key(cfg, "systemone:https://decide.example.com")
 
 
+# ---------------------------------------------------------------- SubQ Snap
+def ask_subq(spec="subq", statuses=(200,), **kw):
+    """Every request SubQ would get, answered with `statuses` in turn."""
+    seen, left = [], list(statuses)
+
+    async def go():
+        def handle(request):
+            seen.append(request)
+            code = left.pop(0)
+            return httpx.Response(code, json=REPLY if code == 200 else {"detail": {"error_type": "x", "message": "y"}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            with patch("skydrift.decide.systemone.client", side_effect=lambda base: http), \
+                    patch("skydrift.decide.subq.RETRY_AFTER_S", 0):
+                decider = get_decider(spec, Config())
+                return decider, await decider.decide(QUESTIONS, text="hi", **kw)
+
+    try:
+        return *asyncio.run(go()), seen
+    except Exception as exc:
+        return None, exc, seen
+
+
+def test_subq_sends_pictures_in_its_own_shape(no_keys, monkeypatch):
+    monkeypatch.setenv("SUBQ_API_KEY", "sq")
+    f = frame(40, 40)
+    decider, (done, target, risk), (request,) = ask_subq(images=[f])
+    assert str(request.url) == "https://api.subq.ai/v1/systemone"
+    assert request.headers["authorization"] == "Bearer sq"
+    body = json.loads(request.content)
+    assert body["model"] == "subq-snap-1.3" and body["images"] == [{"mediaType": "image/jpeg", "base64": f.b64()}]
+    assert decider.supports_images and decider.name == "subq:subq-snap-1.3"
+    assert (done.probability, target.choice, risk.score) == (0.97, "a", 1.4)
+    assert get_decider("subq:subq-snap-latest", Config()).model == "subq-snap-latest"
+
+
+def test_subq_uses_only_its_own_key(no_keys, monkeypatch):
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts")
+    monkeypatch.setenv("SYSTEMONE_API_KEY", "so")
+    _, error, seen = ask_subq(images=[frame(40, 40)])
+    assert "SUBQ_API_KEY" in str(error) and not seen  # no screenshot leaves without a key
+    assert not _vendor_has_key(Config(), "subq")
+    monkeypatch.setenv("SUBQ_API_KEY", "sq")
+    assert _vendor_has_key(Config(), "subq:subq-snap-1.3")
+    assert ask("systemone:https://decide.example.com")[2].headers["authorization"] == "Bearer so"
+
+
+@pytest.mark.parametrize("statuses,tries,works", [
+    ((429, 200), 2, True), ((529, 200), 2, True), ((503, 503), 2, False), ((401,), 1, False), ((422,), 1, False),
+])
+def test_subq_asks_a_busy_server_once_more(no_keys, monkeypatch, statuses, tries, works):
+    monkeypatch.setenv("SUBQ_API_KEY", "sq")
+    decider, _, seen = ask_subq(statuses=statuses)
+    assert len(seen) == tries and (decider is not None) is works
+
+
 # --------------------------------------------------------- supports_images
 def test_which_deciders_can_see(no_keys):
     cfg = Config()
     sees = lambda spec: getattr(get_decider(spec, cfg), "supports_images", False)  # noqa: E731
-    assert sees("openai:gpt-6-luna") and sees("typesafe:jev-latest") and sees("structured:openrouter:x/y")
+    assert sees("openai:gpt-6-luna") and sees("typesafe:jev-latest") and sees("subq") and sees("structured:openrouter:x/y")
     assert not sees("local") and not sees("fake") and not sees("opendecider")
     assert FakeDecider({"step_done": 1}).supports_images and not FakeDecider({"risk": 1}).supports_images
     assert FakeDecider(supports_images=True).supports_images
