@@ -230,7 +230,7 @@ private struct VoicePane: View {
             }
             ZStack(alignment: .topLeading) {
                 if state.customWords.isEmpty {
-                    Text("Diya = Dia\nKivi = Kivi")
+                    Text("linear = Linear\nfigma = Figma")
                         .font(Sky.body)
                         .foregroundStyle(Sky.ink2.opacity(0.6))
                         .padding(.vertical, 6)

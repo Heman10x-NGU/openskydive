@@ -402,8 +402,8 @@ def test_mcp_task_runs_in_the_apps_mode_by_default():
 
     async def go():
         m = build(Bridge())
-        await m.call_tool("freefall_run_task", {"text": "hello"})
-        await m.call_tool("freefall_run_task", {"text": "hello", "mode": "dry-run"})
+        await m.call_tool("openskydive_run_task", {"text": "hello"})
+        await m.call_tool("openskydive_run_task", {"text": "hello", "mode": "dry-run"})
 
     run(go())
     assert [a["mode"] for _, a in calls] == [None, "dry-run"]

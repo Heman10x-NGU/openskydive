@@ -217,13 +217,6 @@ def doctor_notes(cfg: Config) -> list[str]:
     return notes
 
 
-def pointer_check(cfg: Config) -> tuple[str, str | None]:
-    """(status line, fix or None) for the pointer lane, which OpenSkydive does not ship."""
-    if not cfg.pointer or cfg.pointer.strip().lower() in ("off", "none"):
-        return "off", None
-    return "NOT AVAILABLE: this build has no pointer lane", "Unset FREEFALL_POINTER."
-
-
 def _port_open(host: str, port: int) -> bool:
     import socket
 
@@ -270,13 +263,9 @@ def cmd_doctor(args) -> int:
         specs = args.ping_spec or [s for v, s in DEFAULT_PING_MODELS.items() if cfg.api_key(v)]
         for spec in specs:
             print(f"  {spec:<40} {asyncio.run(_ping(spec, cfg))}")
-    point_line, point_fix = pointer_check(cfg)
-    print(f"Pointer lane: {point_line}")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
     up = {v for v, s in local if s.startswith("reachable")}
     fixes = doctor_fixes(perms, keys, up, cfg, _host_app())
-    if point_fix:
-        fixes.append(point_fix)
     for note in doctor_notes(cfg):
         print(f"\nNote: {note}")
     if not fixes:
@@ -649,9 +638,6 @@ def cmd_serve(args):
         cfg.log_sessions = True
     for note in serve_notes(cfg):
         print(f"note: {note}", flush=True)
-    if cfg.pointer:
-        print("error: this build has no pointer lane; unset FREEFALL_POINTER", file=sys.stderr)
-        return 2
     print(f"brain listening on ws://{args.host}:{args.port}/v1/session "
           f"(provider={cfg.provider} decider={cfg.decider})", flush=True)
     try:

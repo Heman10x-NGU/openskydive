@@ -58,28 +58,11 @@ Every command from every tier goes through the same safety gate.
 | On-device voice: Parakeet v2 transcription (0.96–6.02 s audio) | 39–52 ms | max 54 ms | 5 × 3 clips |
 | Live Accessibility prefetch (`FixtureApp`, runs while you speak) | 4.6 ms | p95 11 ms | 20/20 |
 | Live Tier 0 shortcut (`"scroll down"` → event posted) | 7.6 ms | p95 11 ms | 20/20 |
-| Live Tier 0 prefetched click (`"click Jev result N"` → verified `ax-press`) | 8.8 ms | p95 12 ms | 20/20 |
+| Live Tier 0 prefetched click (`"click result N"` → verified `ax-press`) | 8.8 ms | p95 12 ms | 20/20 |
 | Local System-1 decision model (`opendecider-nano`, M4 GPU) | 45–54 ms | up to 72 ms (dictation) | [see evals](docs/decision-models.md) |
 | Live ChatGPT Plus vision turn (`codex:` → first verified `ax-press`) | 2,907 ms | 1,590 / 2,907 / 4,300 ms (run 1 cold) | 3/3 |
 
 Measured on an Apple M4 (16 GB, macOS 27.2.1, commit `f72478e`). Each stage is timed separately; there is no single combined mic-to-redraw number yet. [Methods, offline timings, raw samples, and commands →](docs/latency.md)
-
-## How it compares
-
-| | OpenAI Skydive | Freefall | Opensky | OpenSkydive |
-|---|---|---|---|---|
-| Source | Closed | MIT | MIT | [AGPL-3.0](LICENSE) |
-| Runs on | macOS | macOS 14+ | macOS, Windows, Linux | macOS 14+ |
-| Install | ChatGPT desktop app | Build from source | Signed Mac and Windows installers, Linux builds | Build from source |
-| Models | OpenAI | OpenAI, Anthropic, Gemini, OpenRouter, local | OpenAI, Gemini, OpenRouter, Vercel AI Gateway, local | OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Claude Code MCP, local |
-| ChatGPT plan instead of an API key | Pro or Business Premium | Yes, through your Codex CLI sign-in | Yes, through your Codex CLI sign-in | Yes, through Codex with an isolated sign-in (`~/.openskydive/codex-home`) |
-| Speech | Streamed to OpenAI | Sent to a speech API or a live model | Sent to the model, or local Whisper | On-device Neural Engine (Parakeet v2/v3), or streamed in Gemini Live |
-| Live screen video | Yes | Yes, in preview | Yes, with Gemini Live or MiniCPM | Yes, with Gemini Live |
-| Visual replies & overlays | Text, drawings, and annotations | Labels, circles, arrows, and highlights | Labels | Dark visual reply card (`say`), `box` and `label` callouts |
-| Acts without moving your pointer | Not documented | Yes, Background mode | Not documented | Yes, Background mode |
-| Decision model on your Mac | Not documented | JSON answers from any supported model, local ones included | Not documented | [Models built for decisions](docs/decision-models.md), or JSON answers from any supported model |
-
-Checked on December 15, 2026, against the [Skydive announcement](https://openai.com/index/meet-skydive/) and [help page](https://learn.chatgpt.com/docs/features/skydive), and the [Freefall](https://github.com/walidboulanouar/freefall) and [Opensky](https://github.com/saadkamal/opensky) READMEs. "Not documented" means those pages don't mention it. All of these projects move fast, so [open an issue](https://github.com/Heman10x-NGU/openskydive/issues) if a row is out of date.
 
 ## Models and subscriptions
 
@@ -111,7 +94,7 @@ With a Claude plan, Claude Code is the planner and OpenSkydive is a tool it call
 claude mcp add openskydive -- "$PWD/.venv/bin/openskydive" mcp
 ```
 
-On its own, the MCP server only plans: it stays in dry run and sends no input. When `OpenSkydive.app` is running, `openskydive mcp` automatically finds the app's active local control socket (`~/.freefall/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. A task runs in the app's current mode unless the call names another one. If you run a brain manually on a fixed port, pass `-e FREEFALL_PORT=<port>`.
+On its own, the MCP server only plans: it stays in dry run and sends no input. When `OpenSkydive.app` is running, `openskydive mcp` automatically finds the app's active local control socket (`~/.openskydive/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. A task runs in the app's current mode unless the call names another one. If you run a brain manually on a fixed port, pass `-e OPENSKYDIVE_PORT=<port>`.
 
 ## Local decision model
 
@@ -128,14 +111,14 @@ This creates an isolated venv (`~/.openskydive/decider-venv`, separate from the 
 - After that, the app auto-starts the model on launch and stops it when you quit. If a server already runs at that address, the app uses it and leaves it running.
 - The app never downloads the model automatically. Until the model runs, the built-in rules (`local`) answer instead, and nothing waits for it.
 - Terminal runs use the model while it is running. Keep `make decider` or the app open.
-- To pick another one, open **Settings > Decision model**, pass `--decider`, or set `decider` in `~/.config/freefall/config.toml`. The app's own setting overrides that file.
+- To pick another one, open **Settings > Decision model**, pass `--decider`, or set `decider` in `~/.config/openskydive/config.toml`. The app's own setting overrides that file.
 
 | Model | Size | Runs on | Sees screenshots |
 |---|---|---|---|
 | [opendecider-nano](https://huggingface.co/manjunathshiva/opendecider-nano) (default) | 395M (~0.8 GB) | Apple Silicon Mac (or Linux) | No |
 | [opendecider-small](https://huggingface.co/manjunathshiva/opendecider-small) ([MLX 4-bit](https://huggingface.co/manjunathshiva/opendecider-small-mlx-4bit), [GGUF](https://huggingface.co/manjunathshiva/opendecider-small-GGUF)) | 4B | Apple Silicon, or Ollama | No |
 | [Cloudflare/clef](https://huggingface.co/Cloudflare/clef) | 27B | A data center GPU | Yes |
-| [Your own Jev-training checkpoint](docs/decision-models.md#your-own-checkpoint-jev-training) | Yours | Your server | No |
+| [Your own System-1 checkpoint](docs/decision-models.md#your-own-checkpoint) | Yours | Your server | No |
 
 [Measured accuracy, setup for every model, and how to serve your own →](docs/decision-models.md)
 

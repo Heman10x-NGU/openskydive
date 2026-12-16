@@ -1,11 +1,11 @@
 """Typed configuration from TOML + environment + CLI overrides.
 
-Lookup order (later wins): defaults, ~/.config/freefall/config.toml,
-./freefall.toml, environment (FREEFALL_*), CLI flags.
+Lookup order (later wins): defaults, ~/.config/openskydive/config.toml,
+./openskydive.toml, environment (OPENSKYDIVE_*), CLI flags.
 
 API keys are never stored in config. Config only names the environment
-variable that holds each key, so `secret-run exec --use NAME` style injection
-works without the key touching disk.
+variable that holds each key, so your shell or secret manager can inject
+them without keys touching disk.
 """
 from __future__ import annotations
 
@@ -27,8 +27,6 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "typesafe": ["TYPESAFE_API_KEY"],
     "systemone": ["SYSTEMONE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
-    # Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).
-    "dexter": ["FREEFALL_DEXTER_KEY"],
 }
 
 DEFAULT_BASE_URLS: dict[str, str] = {
@@ -50,16 +48,11 @@ DEFAULT_MODELS: dict[str, str] = {
     "deepseek": "deepseek-flash",
 }
 
-FREEFALL_ENVS = {
-    "FREEFALL_POINTER": "pointer",
-    "FREEFALL_DEXTER_URL": "dexter_url",
-    "FREEFALL_POINTER_GUARD_BOX": "pointer_guard_box",
-    "FREEFALL_DEXTER_ALLOW_CLEARTEXT": "dexter_allow_cleartext",
-}
-
 CONFIG_PATHS = [
     Path.home() / ".config" / "freefall" / "config.toml",
+    Path.home() / ".config" / "openskydive" / "config.toml",
     Path("freefall.toml"),
+    Path("openskydive.toml"),
 ]
 
 
@@ -94,21 +87,6 @@ class Config:
     risk_timeout_s: float = 2.5
     risk_check: str = "mutating"  # "mutating" | "off"
 
-    # pointer lane: the planner writes `point "Click the Apply button"` and a
-    # pointer model does the mouse work. Off unless set. FREEFALL_POINTER and
-    # FREEFALL_DEXTER_URL set these from the environment.
-    pointer: str = ""  # "" | "dexter" | "dexter:ws://host:port/ws"
-    dexter_url: str = ""
-    pointer_max_seconds: float = 20.0
-    # When the screen does not show the effect, Dexter presses again. Cap it.
-    pointer_max_presses: int = 2
-    # "x0,y0,x1,y1" in frame pixels (with a target app the frame is the app
-    # crop, so these are crop-relative): refuse any frame lit outside this box
-    # (privacy.check). For benches and tests against one fixture app.
-    pointer_guard_box: str = ""
-    # ws:// to a host that is not this Mac is refused unless this is set.
-    dexter_allow_cleartext: bool = False
-
     # voice
     stt: str = "openai:gpt-4o-mini-transcribe"
     partial_every_s: float = 1.0
@@ -124,7 +102,7 @@ class Config:
     # storage
     runs_dir: str = "runs"
     log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
-    data_dir: str = str(Path.home() / ".freefall")
+    data_dir: str = str(Path.home() / ".openskydive")
 
     key_envs: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_KEY_ENVS.items()})
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))
@@ -145,7 +123,8 @@ class Config:
         return None
 
     def base_url(self, vendor: str) -> str:
-        env = os.environ.get(f"FREEFALL_{vendor.upper().replace('-', '_')}_BASE_URL")
+        key = vendor.upper().replace("-", "_")
+        env = os.environ.get(f"OPENSKYDIVE_{key}_BASE_URL") or os.environ.get(f"FREEFALL_{key}_BASE_URL")
         return (env or self.base_urls.get(vendor) or "").rstrip("/")
 
     def set_key_env(self, vendor: str, env_name: str) -> None:
@@ -162,12 +141,15 @@ class Config:
 def _is_repo_local_config(p: Path, *, explicit: bool) -> bool:
     if explicit:
         return False
-    if p == Path("freefall.toml"):
-        return True
-    try:
-        return p.resolve() == Path("freefall.toml").resolve()
-    except OSError:
-        return False
+    for local_name in (Path("openskydive.toml"), Path("freefall.toml")):
+        if p == local_name:
+            return True
+        try:
+            if p.resolve() == local_name.resolve():
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def _apply(cfg: Config, data: dict[str, Any], *, allow_disable_risk: bool = True) -> None:
@@ -211,12 +193,11 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
             with p.open("rb") as fh:
                 _apply(cfg, tomllib.load(fh), allow_disable_risk=not _is_repo_local_config(p, explicit=explicit))
     for f in fields(cfg):
-        raw = os.environ.get(f"FREEFALL_{f.name.upper()}")
+        raw = os.environ.get(f"OPENSKYDIVE_{f.name.upper()}")
+        if raw is None:
+            raw = os.environ.get(f"FREEFALL_{f.name.upper()}")
         if raw is not None and not isinstance(getattr(cfg, f.name), dict):
             setattr(cfg, f.name, _coerce(getattr(cfg, f.name), raw))
-    for env, name in FREEFALL_ENVS.items():
-        if os.environ.get(env):
-            setattr(cfg, name, _coerce(getattr(cfg, name), os.environ[env]))
     if overrides:
         _apply(cfg, {k: v for k, v in overrides.items() if v is not None})
     return cfg

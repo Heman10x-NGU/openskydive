@@ -29,12 +29,11 @@ from test_tier0_and_safety import run, ws_client, ws_send, ws_until
 # ============================================================================
 
 @pytest.mark.parametrize("utterance, expected_app", [
-    ("Hey, can you open the uh browser?", "Dia"),
+    ("Hey, can you open Dia browser?", "Dia"),
     ("open Dia browser", "Dia"),
-    ("open Diya", "Dia"),
     ("Can you open Chrome browser?", "Google Chrome"),
-    ("open T3 Code", "T3 Code (Beta)"),
-    ("switch to T3 Code", "T3 Code (Beta)"),
+    ("open VS Code", "Visual Studio Code"),
+    ("switch to Visual Studio Code", "Visual Studio Code"),
 ])
 def test_workflow_tier0_open_app_targets(utterance, expected_app):
     fp = FastPath()
@@ -80,7 +79,7 @@ def test_dia_not_installed_falls_back_gracefully_to_vision(monkeypatch):
     async def go():
         async with ws_client() as (ws, s):
             await show(ws, s, 1, D1)
-            await ws_send(ws, "input.text.final", text="Hey, can you open the uh browser?")
+            await ws_send(ws, "input.text.final", text="Hey, can you open the Dia browser?")
             cmd1 = await next_command(ws)
             assert cmd1["line"] == 'open_app "Dia"'
             # Client reports Dia is not installed -> brain falls back to Vision planner.
@@ -105,13 +104,13 @@ def test_t3_code_switch_follows_display_over_wire():
     async def go():
         async with ws_client() as (ws, s):
             await show(ws, s, 1, D1)
-            await ws_send(ws, "input.text.final", text="switch to T3 Code")
+            await ws_send(ws, "input.text.final", text="switch to VS Code")
             cmd = await next_command(ws)
-            assert cmd["line"] == 'open_app "T3 Code (Beta)"'
-            await answer(ws, cmd, {"app": "T3 Code (Beta)", "display": str(D2)})
+            assert cmd["line"] == 'open_app "Visual Studio Code"'
+            await answer(ws, cmd, {"app": "Visual Studio Code", "display": str(D2)})
             await show(ws, s, 2, D2)
             await ws_until(ws, "computer.label.updated", label="Listening")
-            assert s.opened_app == "T3 Code (Beta)"
+            assert s.opened_app == "Visual Studio Code"
             assert s.display == D2
 
     run(go())

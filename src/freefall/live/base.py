@@ -3,7 +3,7 @@
 A live backend is one persistent realtime session with a multimodal model:
 mic audio and screen frames go in continuously, and events come out (user and
 agent transcripts, agent audio, function calls, barge-in, usage). The
-`LiveAgent` (agent.py) turns function calls into Freefall line commands.
+`LiveAgent` (agent.py) turns function calls into OpenSkydive line commands.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Any, AsyncIterator, Protocol, Sequence
 
 from ..types import Frame, ToolSpec
 
-# $ per 1M tokens, from research/08-pricing.md (paid tier, 2026-12-14).
+# $ per 1M tokens (paid tier, 2026-12-14).
 # Keys: in_text, in_audio, in_image, out_text, out_audio.
 PRICES: dict[str, dict[str, float]] = {
     "gemini-4-live": dict(in_text=0.75, in_audio=3.00, in_image=1.00, out_text=4.50, out_audio=12.00),

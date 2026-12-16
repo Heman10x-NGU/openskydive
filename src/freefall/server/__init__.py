@@ -25,11 +25,11 @@ EXIT_WITH_PARENT = "OPENSKYDIVE_EXIT_WITH_PARENT"
 
 
 def socket_path(port):
-    directory = Path.home() / ".freefall"
+    directory = Path.home() / ".openskydive"
     directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.stat()
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise PermissionError("~/.freefall must be private (0700)")
+        raise PermissionError("~/.openskydive must be private (0700)")
     return directory / f"control-{port}.sock"
 
 

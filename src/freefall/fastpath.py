@@ -25,7 +25,7 @@ NEGATION_RE = re.compile(
 )
 
 POLITE_PREFIX_RE = re.compile(
-    r"^\s*(?:(?:hey\s+(?:mac|freefall|skydive|openskydive)|freefall|skydive|openskydive)\s*,?\s*)?"
+    r"^\s*(?:(?:hey\s+(?:mac|skydive|openskydive)|skydive|openskydive)\s*,?\s*)?"
     r"(?:(?:can\s+you|could\s+you|would\s+you|please)\s+)*",
     re.I,
 )
@@ -95,9 +95,6 @@ BROWSER_ALIASES: dict[str, str] = {
     "chrome": "Google Chrome",
     "google chrome": "Google Chrome",
     "dia": "Dia",
-    "diya": "Dia",
-    "deya": "Dia",
-    "the uh": "Dia",
     "safari": "Safari",
     "arc": "Arc",
     "firefox": "Firefox",
@@ -115,11 +112,6 @@ BROWSER_ALIASES: dict[str, str] = {
 }
 APP_ALIASES: dict[str, str] = {
     **BROWSER_ALIASES,
-    "the uh browser": "Dia",
-    "t3": "T3 Code (Beta)",
-    "t3 code": "T3 Code (Beta)",
-    "t three": "T3 Code (Beta)",
-    "t three code": "T3 Code (Beta)",
     "vscode": "Visual Studio Code",
     "vs code": "Visual Studio Code",
 }

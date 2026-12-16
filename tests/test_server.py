@@ -252,11 +252,12 @@ def test_http_auth(monkeypatch):
     import httpx
     import secrets
 
+    monkeypatch.delenv("OPENSKYDIVE_MCP_TOKEN", raising=False)
     monkeypatch.delenv("FREEFALL_MCP_TOKEN", raising=False)
-    with pytest.raises(ValueError, match="FREEFALL_MCP_TOKEN"):
+    with pytest.raises(ValueError, match="OPENSKYDIVE_MCP_TOKEN"):
         build(http=True).streamable_http_app()
     token = secrets.token_hex(32)
-    monkeypatch.setenv("FREEFALL_MCP_TOKEN", token)
+    monkeypatch.setenv("OPENSKYDIVE_MCP_TOKEN", token)
     async def run():
         app = build(http=True).streamable_http_app()
         async with (
@@ -268,7 +269,7 @@ def test_http_auth(monkeypatch):
                 assert (await c.post("/mcp", headers=headers)).status_code == 401
             response = await c.post("/mcp", headers=[auth, ("Accept", "application/json, text/event-stream")],
                                     json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-            assert response.status_code == 200 and "freefall_observe" in response.text
+            assert response.status_code == 200 and "openskydive_observe" in response.text
 
     asyncio.run(run())
 
@@ -280,38 +281,38 @@ def test_sdk_tools(monkeypatch):
             create_connected_server_and_client_session(build(s)) as c,
         ):
             tools = (await c.list_tools()).tools
-            assert len(tools) == 9 and all(
+            assert len(tools) == 8 and all(
                 t.description and t.inputSchema for t in tools
             )
-            assert (await c.call_tool("freefall_observe", {})).content[
+            assert (await c.call_tool("openskydive_observe", {})).content[
                 1
             ].mimeType == "image/jpeg"
-            assert (await c.call_tool("freefall_set_mode", {"mode": "drive"})).isError
+            assert (await c.call_tool("openskydive_set_mode", {"mode": "drive"})).isError
             q = dict(name="ok", kind="predicate", instructions="Ready?")
             # A text-only model says so; it never answers about a screen it cannot see.
-            blind = await c.call_tool("freefall_decide", {"questions": [q]})
+            blind = await c.call_tool("openskydive_decide", {"questions": [q]})
             assert blind.isError and "cannot see the screen" in blind.content[0].text
             monkeypatch.setattr("freefall.server.session.get_decider", lambda *_: FakeDecider(supports_images=True))
             assert (
                 "probability"
-                in (await c.call_tool("freefall_decide", {"questions": [q]})).content[0].text
+                in (await c.call_tool("openskydive_decide", {"questions": [q]})).content[0].text
             )
             assert (
                 "denied"
-                in (await c.call_tool("freefall_act", {"lines": ['type "sudo test"']}))
+                in (await c.call_tool("openskydive_act", {"lines": ['type "sudo test"']}))
                 .content[0]
                 .text
             )
-            assert (await c.call_tool("freefall_act", {"lines": ["click 500 500"]})).isError
-            result = await c.call_tool("freefall_run_task", {"text": "hello"})
+            assert (await c.call_tool("openskydive_act", {"lines": ["click 500 500"]})).isError
+            result = await c.call_tool("openskydive_run_task", {"text": "hello"})
             key = json.loads(result.content[0].text)["task_id"]
             await until(ws, "computer.commands")
-            assert not (await c.call_tool("freefall_stop", {})).isError
+            assert not (await c.call_tool("openskydive_stop", {})).isError
             assert (
                 "stopped"
-                in (await c.call_tool("freefall_task_status", {"id": key})).content[0].text
+                in (await c.call_tool("openskydive_task_status", {"id": key})).content[0].text
             )
-            assert "hello" in (await c.call_tool("freefall_tasks", {})).content[0].text
+            assert "hello" in (await c.call_tool("openskydive_tasks", {})).content[0].text
 
     asyncio.run(run())
 

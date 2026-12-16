@@ -14,7 +14,7 @@ from .fastpath import FastPath, strip_utterance
 
 # Explicit imperatives, commands, wake words, or direct computer actions.
 IMPERATIVE_RE = re.compile(
-    r"^\s*(?:hey\s+(?:mac|freefall|skydive|openskydive)|freefall|skydive|openskydive|"
+    r"^\s*(?:hey\s+(?:mac|skydive|openskydive)|skydive|openskydive|"
     r"please|can\s+you|could\s+you|would\s+you|help\s+me|don['’]?t|do\s+not|stop|cancel|"
     r"click|press|tap|focus|double\s*click|right\s*click|hover|move|drag|"
     r"scroll|open|launch|switch\s+to|close|reopen|bring\s+(?:it|that)\s+back|"
@@ -51,7 +51,7 @@ BYSTANDER_RE = re.compile(
 )
 
 # Said into a focused text field, these are still commands, never prose.
-WAKE_RE = re.compile(r"^\s*(?:hey\s+(?:mac|freefall|skydive|openskydive)|skydive|openskydive)\b", re.I)
+WAKE_RE = re.compile(r"^\s*(?:hey\s+(?:mac|skydive|openskydive)|skydive|openskydive)\b", re.I)
 DISCOURSE_LEADIN_RE = re.compile(
     r"^\s*(?:(?:first|now|then|okay|ok|hey|so)\b\s*,?\s*)+",
     re.I,
@@ -84,8 +84,8 @@ FOCUSED_STRONG_COMMAND_RE = re.compile(
     rf"(?:go\s+to|navigate\s+to|visit|browse\s+to|open|launch)\s+(?:https?://\S+|www\.\S+|\S+\.{_DOMAIN_TLD}\b)|"
     r"(?:open|launch)\s+(?:the\s+)?(?:\S+\s+){0,2}(?:browser|app|application|tab|window|page|website|site|link|url|"
     r"settings|preferences|terminal|repo|repos|repository|repositories|prs?|pull\s+requests?)\b|"
-    r"(?:open|launch)\s+(?:my\s+)?(?:github|youtube|gmail|chrome|google\s+chrome|dia|diya|safari|arc|firefox|"
-    r"brave(?:\s+browser)?|t3(?:\s+code)?|slack|notes|finder|vs\s*code|visual\s+studio\s+code)\b|"
+    r"(?:open|launch)\s+(?:my\s+)?(?:github|youtube|gmail|chrome|google\s+chrome|dia|safari|arc|firefox|"
+    r"brave(?:\s+browser)?|slack|notes|finder|vs\s*code|visual\s+studio\s+code)\b|"
     r"switch\s+to\s+\S|"
     r"quit\s+\S|"
     r"search\s+(?:the\s+web|google|youtube|github|online)\s+for\s+\S|"

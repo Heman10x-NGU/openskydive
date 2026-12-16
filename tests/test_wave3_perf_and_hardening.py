@@ -776,7 +776,7 @@ def test_browser_apps_includes_additional_browsers(browser):
         assert run(gate.check(cmd)).action == "allow", (browser, cmd.raw)
 
 
-def test_fastpath_polish_period_before_then_and_comma_around_uh():
+def test_fastpath_polish_period_before_then_and_browser_phrases():
     fp = FastPath()
 
     res_yt = fp.match("First, open YouTube.com. Then search for Theo videos.")
@@ -790,12 +790,12 @@ def test_fastpath_polish_period_before_then_and_comma_around_uh():
         "app": "Google Chrome",
     }
 
-    for phrase in ("open the, uh, browser", "Hey, can you open the, uh, browser?"):
+    for phrase in ("open the Dia browser", "Hey, can you open the Dia browser?"):
         res_dia = fp.match(phrase)
         assert res_dia is not None and res_dia.kind == "command", phrase
         assert res_dia.commands[0].verb == "open_app"
         assert res_dia.commands[0].args == {"app": "Dia"}
 
-    res_in_dia = fp.match("open youtube.com in the, uh, browser")
+    res_in_dia = fp.match("open youtube.com in the Dia browser")
     assert res_in_dia is not None and res_in_dia.commands[0].verb == "open_url"
     assert res_in_dia.commands[0].args == {"url": "https://youtube.com", "app": "Dia"}

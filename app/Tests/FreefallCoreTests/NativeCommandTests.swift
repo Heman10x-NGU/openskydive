@@ -76,18 +76,15 @@ import Testing
         #expect(AppName.match("Chrome browser", in: installed) == "Google Chrome")
         #expect(AppName.match("Google Chrome browser", in: installed) == "Google Chrome")
         #expect(AppName.match("Dia browser", in: installed) == "Dia")
-        #expect(AppName.match("Diya", in: installed) == "Dia")
-        #expect(AppName.match("Diya browser", in: installed) == "Dia")
-        #expect(AppName.match("T3", in: installed) == "T3 Code (Beta)")
         #expect(AppName.match("T3 Code", in: installed) == "T3 Code (Beta)")
         #expect(AppName.match("T3 Code app", in: installed) == "T3 Code (Beta)")
         #expect(AppName.match("VS Code", in: installed) == "Visual Studio Code")
         #expect(AppName.match("Notes app", in: installed) == "Notes")
         #expect(AppName.match("Notes application", in: installed) == "Notes")
         #expect(AppName.match("Brave Browser", in: installed) == "Brave Browser")
-        // Installed only: Diya does not match when Dia is absent.
-        #expect(AppName.match("Diya", in: ["Safari", "Notes"]) == nil)
-        #expect(AppName.match("Diya browser", in: ["Safari", "Notes"]) == nil)
+        // Installed only: Dia does not match when Dia is absent.
+        #expect(AppName.match("Dia", in: ["Safari", "Notes"]) == nil)
+        #expect(AppName.match("Dia browser", in: ["Safari", "Notes"]) == nil)
         // Exact app beats parenthesized variant when both are installed.
         #expect(AppName.match("T3 Code", in: ["T3 Code", "T3 Code (Beta)"]) == "T3 Code")
         // Channel-tagged alias still resolves when only the stable (non-Beta) bundle is installed.

@@ -30,9 +30,10 @@ from test_tier0_and_safety import run
 
 @pytest.fixture
 def control_dir(monkeypatch):
-    """A private ~/.freefall with a path short enough for a Unix socket."""
+    """A private ~/.openskydive with a path short enough for a Unix socket."""
     with TemporaryDirectory(dir="/tmp", prefix="osd-") as name:
         directory = Path(name)
+        monkeypatch.delenv("OPENSKYDIVE_PORT", raising=False)
         monkeypatch.delenv("FREEFALL_PORT", raising=False)
         for module in (server, mcp):
             monkeypatch.setattr(module, "socket_path", lambda port: directory / f"control-{port}.sock")
@@ -128,10 +129,10 @@ def test_sigterm_leaves_no_sockets():
             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=home)
         try:
             assert any("OPENSKYDIVE_READY" in line for line in child.stdout)
-            assert len(list(Path(home, ".freefall").glob("control-*.sock"))) == 2
+            assert len(list(Path(home, ".openskydive").glob("control-*.sock"))) == 2
             child.terminate()
             assert child.wait(5) == -signal.SIGTERM
-            assert not list(Path(home, ".freefall").glob("*.sock"))
+            assert not list(Path(home, ".openskydive").glob("*.sock"))
         finally:
             child.kill()
             child.communicate()

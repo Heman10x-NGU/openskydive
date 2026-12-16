@@ -29,7 +29,7 @@ For terminal runs, pass the setting for one command:
 openskydive run --decider openai:gpt-6-luna --text "open Safari"
 ```
 
-Or set the CLI default in `~/.config/freefall/config.toml` (terminal runs only; the app uses its own Settings):
+Or set the CLI default in `~/.config/openskydive/config.toml` (terminal runs only; the app uses its own Settings):
 
 ```toml
 decider = "openai:gpt-6-luna"
@@ -110,9 +110,9 @@ opendecider serve --model ollama:hf.co/manjunathshiva/opendecider-small-GGUF:Q8_
 
 Point OpenSkydive at `opendecider serve`, never at Ollama directly. The server builds the prompt the model was trained on and reads each option's probability from the token log-probabilities. If you ask Ollama for JSON instead, the model invents those numbers as text and they are no longer calibrated.
 
-## Your own checkpoint (Jev-training)
+## Your own checkpoint
 
-`train.py` in Jev-training saves a LoRA adapter (a small set of weight changes), an `option_head.pt` file, and a tokenizer. It does not include a server, and `opendecider serve` is not known to load this custom head. Put the checkpoint behind a small HTTP server that implements one route, `POST /v1/systemone`.
+If you train a custom decision model with a separate option head, put the checkpoint behind a small HTTP server that implements one route, `POST /v1/systemone`.
 
 OpenSkydive sends:
 

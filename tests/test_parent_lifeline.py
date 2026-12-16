@@ -54,7 +54,7 @@ def brain(home, *, lifeline=True, stdin=subprocess.PIPE):
 
 
 def sockets(home):
-    return sorted(p.name for p in Path(home, ".freefall").glob("*.sock"))
+    return sorted(p.name for p in Path(home, ".openskydive").glob("*.sock"))
 
 
 def test_end_of_file_on_stdin_stops_the_brain_and_removes_its_sockets(home):
@@ -104,7 +104,7 @@ def alive(pid):
 
 def test_an_active_link_to_another_brain_survives(home):
     with brain(home) as (first, _), brain(home):  # the second brain takes over the link
-        active = Path(home, ".freefall", "control-active.sock")
+        active = Path(home, ".openskydive", "control-active.sock")
         target = os.readlink(active)
         first.stdin.close()
         first.wait(2)

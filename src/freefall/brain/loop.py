@@ -313,8 +313,7 @@ class Brain:
             timing.dispatched_t = self.clock.now()
             timing.extra["error"] = "no_pointer"
             self.confirmed.append(f"{cmd.raw} (error: no pointer lane)")
-            self.feedback.append("point is unavailable here: it needs FREEFALL_POINTER and a client with a target app. "
-                                 "Use click/move/scroll lines instead.")
+            self.feedback.append("point is unavailable in this build. Use click/move/scroll lines instead.")
             self._finish_timing(timing)
             return
         sub_index = 0

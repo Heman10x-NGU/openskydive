@@ -1,5 +1,5 @@
 """The always-on live session: one realtime model hears the user and watches
-the screen; its function calls become Freefall line commands.
+the screen; its function calls become OpenSkydive line commands.
 
     mic PCM ──────────────┐
     screen frames (≤fps) ─┼─> LiveBackend (Gemini Live / OpenAI Realtime)
@@ -47,7 +47,7 @@ Tools:
 - say(text): show a short message on screen (for things the user must read).
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
-If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
+If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("A B C") mean that exact word."""
 
 TOOLS = [
     ToolSpec(
@@ -66,7 +66,7 @@ TOOLS = [
     ),
     ToolSpec(
         "check",
-        "Ask a fast verifier a yes/no question about the current screen, e.g. 'Does the result list show Jev?'.",
+        "Ask a fast verifier a yes/no question about the current screen, e.g. 'Is the confirmation dialog visible?'.",
         {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]},
     ),
     ToolSpec(

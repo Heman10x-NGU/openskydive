@@ -513,10 +513,8 @@ public enum AppName {
     /// What people call an app, and the name of its bundle.
     static let aliases = [
         "chrome": "Google Chrome",
-        "diya": "Dia",
         "brave": "Brave Browser",
         "edge": "Microsoft Edge",
-        "t3": "T3 Code",
         "settings": "System Settings", "system preferences": "System Settings", "preferences": "System Settings",
         "vscode": "Visual Studio Code", "vs code": "Visual Studio Code", "code": "Visual Studio Code",
         "iterm": "iTerm", "iterm2": "iTerm",
