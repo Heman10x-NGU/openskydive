@@ -53,7 +53,8 @@ use_timestamp() {
   esac
 }
 
-sign_item() {
+# In a subshell: sh has one set of variables, and `ents` here replaced the app's own.
+sign_item() (
   target="$1"
   ents="${2:-}"
   if [ -n "$SIGN_ID" ] && [ "$SIGN_ID" != "-" ]; then
@@ -77,7 +78,7 @@ sign_item() {
       codesign --force --options runtime --sign - "$target"
     fi
   fi
-}
+)
 
 echo "==> swift build -c $CONFIG (SkydriftApp, FixtureApp, skydrift-client)"
 swift build -c "$CONFIG" --product SkydriftApp
@@ -104,6 +105,7 @@ make_app() {
   fi
   sign_item "$app" "$ents"
   codesign --verify --strict --deep "$app"
+  scripts/check-entitlements.sh "$app" "$ents"
   echo "    built $app ($(codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature|Authority)' | tr '\n' ' '))"
 }
 

@@ -215,9 +215,9 @@ extension AppState {
 
     // MARK: - The pill
 
-    static func megabytes(_ version: VoiceModelVersion) -> Double { version == .v3 ? 632 : 465 }
+    static func megabytes(_ version: VoiceModelVersion) -> Double { version == .v3 ? 632 : 614 }
 
-    /// "381 / 465 MB" while the voice model downloads. The sizes are those of
+    /// "381 / 614 MB" while the voice model downloads. The sizes are those of
     /// the files FluidAudio fetches for each version.
     static func downloadText(_ progress: Double, version: VoiceModelVersion) -> String? {
         let share = progress / 0.95  // the loader keeps the last 5% for loading

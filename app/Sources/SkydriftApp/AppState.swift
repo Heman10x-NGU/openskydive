@@ -157,7 +157,7 @@ final class AppState: ObservableObject {
         decider = stored("decider", .standard)
         deciderServer = defaults.string(forKey: "deciderServer") ?? DecisionModel.defaultServer
         activation = stored("activation", .handsFree)
-        let version = stored("voiceModelVersion", VoiceModelVersion.v2)
+        let version = stored("voiceModelVersion", VoiceModelVersion.unified)
         voiceModelVersion = version
         voice = ParakeetVoiceEngine(version: version)
         mouseSpeed = stored("mouseSpeed", .fast)

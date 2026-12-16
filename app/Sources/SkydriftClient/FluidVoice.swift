@@ -3,22 +3,28 @@ import FluidAudio
 import Foundation
 
 /// The real models behind `ParakeetVoiceEngine`: Silero speech detection and
-/// Parakeet TDT 0.6B transcription, both CoreML on the Neural Engine.
+/// Parakeet transcription, both CoreML on the Neural Engine.
 public enum FluidVoice {
     public static let load: VoiceModelLoader = { version, folder, progress in
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let detector = try await VadManager(modelDirectory: folder)
-        let asrVersion: AsrModelVersion = version == .v3 ? .v3 : .v2
-        // FluidAudio stores the files next to the folder name it is given.
-        let target = folder.appendingPathComponent(AsrModels.defaultCacheDirectory(for: asrVersion).lastPathComponent)
-        let models = try await AsrModels.downloadAndLoad(to: target, version: asrVersion) { p in
+        let report: ProgressHandler = { p in
             // Downloading is the first half of FluidAudio's scale; compiling takes
             // a few seconds at the end.
             if case .downloading = p.phase { progress(min(0.95, p.fractionCompleted * 1.9)) }
         }
-        let manager = AsrManager(config: .default)
-        try await manager.loadModels(models)
-        return VoiceModels(detector: SileroDetector(detector), transcriber: ParakeetTranscriber(manager: manager))
+        switch version {
+        case .unified:
+            let manager = UnifiedAsrManager()
+            try await manager.loadModels(to: folder, progressHandler: report)
+            return VoiceModels(detector: SileroDetector(detector), transcriber: UnifiedTranscriber(manager: manager))
+        case .v3:
+            // FluidAudio stores the files next to the folder name it is given.
+            let models = try await AsrModels.downloadAndLoad(to: folder.appendingPathComponent(version.folderName), version: .v3, progressHandler: report)
+            let manager = AsrManager(config: .default)
+            try await manager.loadModels(models)
+            return VoiceModels(detector: SileroDetector(detector), transcriber: ParakeetTranscriber(manager: manager))
+        }
     }
 }
 
@@ -48,6 +54,12 @@ actor SileroDetector: SpeechDetecting {
         let chunk = Double(VoiceAudio.chunk) / Double(VoiceAudio.sampleRate)
         return VadSegmentationConfig(minSilenceDuration: max(minSilenceFloor, pause - chunk))
     }
+}
+
+struct UnifiedTranscriber: SpeechTranscribing {
+    let manager: UnifiedAsrManager
+
+    func transcribe(_ samples: [Float]) async throws -> String { try await manager.transcribe(samples) }
 }
 
 struct ParakeetTranscriber: SpeechTranscribing {

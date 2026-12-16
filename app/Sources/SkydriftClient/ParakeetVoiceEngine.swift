@@ -33,8 +33,11 @@ public enum VoiceAudio {
 }
 
 public enum VoiceModelVersion: String, CaseIterable, Sendable {
-    case v2  // English
+    case unified  // English, with punctuation
     case v3  // 25 European languages
+
+    /// Where FluidAudio keeps the files, inside the models folder.
+    var folderName: String { self == .unified ? "parakeet-unified-en-0.6b" : "parakeet-tdt-0.6b-v3" }
 }
 
 public struct VoiceModels: Sendable {
@@ -211,7 +214,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// Bumped by `cancel`: transcripts still in the works are dropped.
     private var cancelEpoch = 0
 
-    public init(version: VoiceModelVersion = .v2, source: any VoiceAudioSource = MicrophoneSource(),
+    public init(version: VoiceModelVersion = .unified, source: any VoiceAudioSource = MicrophoneSource(),
                 modelsFolder: URL = ParakeetVoiceEngine.defaultModelsFolder,
                 loader: @escaping VoiceModelLoader = FluidVoice.load,
                 requestMicrophone: @escaping @Sendable () async -> Bool = { await Permissions.requestMicrophoneAccess() }) {
@@ -232,7 +235,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
 
     /// True when a download of this version was at least begun.
     nonisolated public static func onDisk(_ version: VoiceModelVersion, in folder: URL = defaultModelsFolder) -> Bool {
-        FileManager.default.fileExists(atPath: folder.appendingPathComponent("parakeet-tdt-0.6b-\(version.rawValue)").path)
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent(version.folderName).path)
     }
 
     /// Download and load in the background; returns at once. Calling it again

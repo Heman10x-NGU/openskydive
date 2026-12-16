@@ -40,7 +40,7 @@ make app
 open app/build/Skydrift.app
 ```
 
-Three screens help you allow the permissions, download the two local models (about 2.1 GB), and connect your AI plan. Then press <kbd>⌃</kbd><kbd>Space</kbd> and talk.
+Three screens help you allow the permissions, download the two local models (about 2.2 GB), and connect your AI plan. Then press <kbd>⌃</kbd><kbd>Space</kbd> and talk.
 
 Press <kbd>Esc</kbd> twice to stop everything.
 
@@ -61,7 +61,7 @@ Skydrift tries the fastest way first. Instant rules handle what they know, a sma
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/speed-dark.svg">
-  <img src="docs/assets/speed-light.svg" alt="Measured on an Apple M4: a shortcut takes 7.6 ms, speech to text 43 ms, the local model 54 ms, and ChatGPT looking at the screen and clicking 2.9 seconds." width="100%">
+  <img src="docs/assets/speed-light.svg" alt="Measured on an Apple M4: a shortcut takes 7.6 ms, speech to text 38 ms, the local model 54 ms, and ChatGPT looking at the screen and clicking 2.9 seconds." width="100%">
 </picture>
 
 The pause that tells Skydrift you have finished talking adds about 0.66 seconds. [How each number was measured, with raw samples](docs/latency.md).

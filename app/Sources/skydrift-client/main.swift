@@ -12,7 +12,7 @@ import SkydriftCore
 //   skydrift-client locate --app NAME --id IDENT [--in-app-frame] [--rect]   element center (or x y w h) in frame pixels
 //   skydrift-client read --app NAME --id IDENT                        element value or title
 //   skydrift-client overlay-demo [--seconds N] [--state all|...]      show the overlay states
-//   skydrift-client bench-voice [--runs 5] [--version v2|v3] [--out PATH]   time the on-device voice models
+//   skydrift-client bench-voice [--runs 5] [--version unified|v3] [--out PATH]   time the on-device voice models
 //   skydrift-client doctor                                            permissions and displays
 
 struct Args {

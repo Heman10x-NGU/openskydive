@@ -263,7 +263,7 @@ import Testing
         e.version = .v3
         #expect(e.state == .preparing)
         await wait("listening again") { e.state == .listening }
-        #expect(seen.v == [.v2, .v3] && source.starts == 2)
+        #expect(seen.v == [.unified, .v3] && source.starts == 2)
     }
 
     // MARK: With a session

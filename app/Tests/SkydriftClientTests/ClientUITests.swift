@@ -238,8 +238,10 @@ import Testing
 
     @Test func theVoiceModelIsFoundWhereItIsKept() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("voice-test-\(UUID().uuidString)")
-        #expect(!ParakeetVoiceEngine.onDisk(.v2, in: folder))
-        try FileManager.default.createDirectory(at: folder.appendingPathComponent("parakeet-tdt-0.6b-v2"), withIntermediateDirectories: true)
-        #expect(ParakeetVoiceEngine.onDisk(.v2, in: folder) && !ParakeetVoiceEngine.onDisk(.v3, in: folder))
+        #expect(!ParakeetVoiceEngine.onDisk(.unified, in: folder))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("parakeet-unified-en-0.6b"), withIntermediateDirectories: true)
+        #expect(ParakeetVoiceEngine.onDisk(.unified, in: folder) && !ParakeetVoiceEngine.onDisk(.v3, in: folder))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("parakeet-tdt-0.6b-v3"), withIntermediateDirectories: true)
+        #expect(ParakeetVoiceEngine.onDisk(.v3, in: folder))
     }
 }

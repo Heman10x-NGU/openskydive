@@ -172,7 +172,7 @@ private struct ModelsStep: View {
         VStack(alignment: .leading, spacing: Sky.Space.l) {
             Heading(title: "Two open models run on this Mac.", text: "You download them once. After that they work offline, and what they hear and read stays on this Mac.")
             VStack(spacing: Sky.Space.m) {
-                ModelRow(symbol: "waveform", name: "Voice to text", model: "Parakeet, by NVIDIA",
+                ModelRow(symbol: "waveform", name: "Voice to text", model: "Parakeet Unified, by NVIDIA",
                          text: "Turns what you say into words, on this Mac.", size: voiceSize) { voiceState }
                 Hairline()
                 ModelRow(symbol: "arrow.triangle.branch", name: "Quick decisions", model: "OpenDecider nano",

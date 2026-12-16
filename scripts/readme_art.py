@@ -106,7 +106,7 @@ def flow(c: dict) -> str:
             f'<text x="306" y="58" font-size="18" font-weight="600" fill="{c["accent"]}">Stays on your Mac</text>'
             + "".join(f'<path d="{w}" {grey}/>' for w in ways) + f'<path d="M1085 160V210" {grey}/>'
             + "".join(f'<path class="w d{i} move" pathLength="1" d="{w}" fill="none" stroke="{c["accent"]}" stroke-width="9" stroke-linecap="round"/>' for i, w in enumerate(ways))
-            + box(30, 140, 200, "You speak", "any app, any time") + box(310, 140, 210, "Speech to text", "about 45 ms")
+            + box(30, 140, 200, "You speak", "any app, any time") + box(310, 140, 210, "Speech to text", "about 40 ms")
             + box(600, 70, 270, "Instant rules", "about 8 ms", "g d0") + box(600, 210, 270, "Small local model", "about 50 ms", "g d1")
             + box(600, 370, 270, "Your AI model", "ChatGPT, Claude, Gemini", "g d2")
             + box(950, 70, 270, "Safety check", "every single step") + box(950, 210, 270, "Your Mac does it", "click, type, open, draw", "e")
@@ -118,7 +118,7 @@ def flow(c: dict) -> str:
 
 def speed(c: dict) -> str:
     cycle, lead = 6.5, .6
-    rows = [("Do a shortcut", "7.6 ms", .0076), ("Turn speech into text", "43 ms", .043), ("Local model picks a button", "54 ms", .054),
+    rows = [("Do a shortcut", "7.6 ms", .0076), ("Turn speech into text", "38 ms", .038), ("Local model picks a button", "54 ms", .054),
             ("ChatGPT looks and clicks", "2.9 s", 2.907)]
     css, body = "", f'<rect width="1280" height="390" rx="20" fill="{c["paper"]}"/>'
     body += (f'<defs><linearGradient id="g"><stop stop-color="{c["sky"][1]}"/><stop offset="1" stop-color="{c["accent"]}"/></linearGradient></defs>'

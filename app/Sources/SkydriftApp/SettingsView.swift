@@ -216,8 +216,8 @@ private struct VoicePane: View {
             if state.shortcutTaken { Warning("Another app uses this shortcut. Choose a different one.") }
         }
         Card {
-            SettingRow(title: "Speech model", note: state.voiceModelVersion == .v2 ? "The smaller download." : "25 European languages.") {
-                SkySegments("Speech model", selection: $state.voiceModelVersion, options: [(.v2, "English (v2)"), (.v3, "Multilingual (v3)")])
+            SettingRow(title: "Speech model", note: state.voiceModelVersion == .unified ? "Most accurate for English." : "25 European languages.") {
+                SkySegments("Speech model", selection: $state.voiceModelVersion, options: [(.unified, "English"), (.v3, "Multilingual")])
             }
             VoiceModelView(voice: state.voice)
         }
