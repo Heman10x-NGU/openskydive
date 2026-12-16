@@ -182,6 +182,19 @@ import Testing
         e.turnOff()
     }
 
+    /// Words captured just before Return are still in the queue: they belong to this sentence.
+    @Test func commitKeepsTheLastWords() async {
+        let e = await engine()
+        fakes.say([loud])
+        await fakes.wait("hearing") { e.state == .hearing }
+        fakes.say([loud, loud])
+        e.commitCurrentUtterance()
+        await fakes.wait("committed final") { log.finals.count == 1 }
+        await settle()
+        #expect(log.finals == [text(loud: 3, all: 3)])
+        e.turnOff()
+    }
+
     @Test func longSentencesStopUpdatingButAreKeptWhole() async {
         let e = await engine(.holdToTalk)
         let whole = ParakeetVoiceEngine.maxPartialSamples
