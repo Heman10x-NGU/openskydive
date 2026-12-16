@@ -175,6 +175,12 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
     return []  # say, done, note, task, inspect: no OS input
 
 
+def held_from_names(names: list[str]) -> HeldState:
+    """What the Mac app reports as held: ["shift", "mouse_left"]."""
+    buttons = [n.removeprefix("mouse_") for n in names if n.startswith("mouse_")]
+    return HeldState(keys=[n for n in names if n in KEY_CODES], button=buttons[0] if buttons else None)
+
+
 def release_all(held: HeldState) -> list[OSEvent]:
     evs = []
     if held.button:

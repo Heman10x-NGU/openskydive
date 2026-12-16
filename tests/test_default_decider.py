@@ -63,7 +63,7 @@ def test_a_refused_connection_falls_back_at_once(dead_port):
         risky = await SafetyGate(decider).assess(click("Delete"))
         picked = await choose_element(decider, "file it", [button("Archive")], timeout_s=4)
         addressed = await is_addressed_to_agent("my coffee got cold", decider=decider)
-        route = await route_utterance("thanks for the help", focused_is_text=True, decider=decider)
+        route = await route_utterance("thanks for the help", focused_is_text=True, app_name="Claude", decider=decider)
         return harmless, risky, picked, addressed, route.mode, time.perf_counter() - start
 
     harmless, risky, picked, addressed, mode, seconds = run(go())
@@ -184,7 +184,7 @@ class Sure:
 
 @pytest.mark.parametrize("p, mode", [(0.59, "dictate"), (0.6, "vision_cua")])
 def test_prose_is_typed_unless_the_model_is_sure_it_is_a_command(p, mode):
-    route = run(route_utterance("the title looks better in bold", focused_is_text=True, decider=Sure("command", p)))
+    route = run(route_utterance("the title looks better in bold", focused_is_text=True, app_name="Claude", decider=Sure("command", p)))
     assert route.mode == mode
 
 

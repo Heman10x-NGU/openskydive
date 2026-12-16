@@ -553,16 +553,24 @@ def make_brain(provider, decider, *, dry_run=True, f=None, **cfg):
     return brain, backend
 
 
-@pytest.mark.parametrize("override", ["auto", "pixels"])
-def test_brain_maps_codex_points_from_the_grid_to_the_full_frame(codex, override):
+@pytest.mark.parametrize("override, line, says", [
+    ("auto", "click 416 221", "pixels in the attached screenshot"), ("pixels", "click 416 221", "pixels in the attached screenshot"),
+    ("norm1000", "click 406 345", "0-1000 grid"),
+])
+def test_brain_maps_codex_points_from_its_smaller_copy_to_the_full_frame(codex, override, line, says):
+    codex.plan(turn=[*say(line + '\ndone "ok"'), DONE])
     provider = get_provider("codex", Config())
-    assert coordinate_space(provider) == NORM1000
+    assert coordinate_space(provider) == PIXELS
     brain, _ = make_brain(provider, FakeDecider({"risk": 0, "step_done": 0.9}), coordinate_space=override)
     result = run(brain.run("search"))
     assert result.status == "done"
     # Spike fixture: Search is centered on 520,276 in the 1280x800 frame, not the 1024x640 copy.
-    assert result.timings[0].command == "click 519 276 left"
-    assert "0-1000 grid" in codex.sent("thread/start")[0]["params"]["baseInstructions"]
+    x, y = map(int, result.timings[0].command.split()[1:3])
+    assert abs(x - 520) <= 1 and abs(y - 276) <= 1
+    assert says in codex.sent("thread/start")[0]["params"]["baseInstructions"]
+    if override != "norm1000":  # the only size named is the one it sees
+        sent = json.dumps(codex.sent("turn/start")[0])
+        assert "1024x640" in sent and "1280x800" not in sent
 
 
 def test_esc_twice_interrupts_codex_before_the_first_token(codex):

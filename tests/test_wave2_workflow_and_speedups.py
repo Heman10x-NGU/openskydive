@@ -132,9 +132,8 @@ def test_focused_chat_and_github_comment_box_routing(app_name, role):
         focused_role=role,
         app_name=app_name,
     ))
-    assert d_prose.addressed is True
-    assert d_prose.mode == "dictate"
-    assert d_prose.text == prose
+    if app_name.startswith("T3"):  # elsewhere prose is typed only after "type ..."
+        assert (d_prose.addressed, d_prose.mode, d_prose.text) == (True, "dictate", prose)
 
     # Commands inside the comment/chat box MUST route to command/Vision, NEVER dictate!
     for cmd_text, expected_mode in (
@@ -381,7 +380,7 @@ def test_codex_session_connect_prewarms_only_when_signed_in_remote(codex):  # no
                 await until(lambda: (codex.home / "log.jsonl").exists() and len(codex.sent("thread/start")) == 1)
                 thread = codex.sent("thread/start")[0]["params"]
                 assert thread["ephemeral"] is True
-                assert "0-1000 grid" in thread["baseInstructions"]
+                assert "pixels in the attached screenshot" in thread["baseInstructions"]
                 assert codex.sent("turn/start") == []  # zero quota spent
         finally:
             await codex_sub.aclose_all()

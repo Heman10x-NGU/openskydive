@@ -400,7 +400,7 @@ def test_tier0_and_dictation_never_stored_and_never_evict_question(monkeypatch):
             await ws_send(
                 ws,
                 "input.text.final",
-                text="my secret bank code is 9944",
+                text="type my secret bank code is 9944",
                 focused_is_text=True,
                 focused_role="AXTextField",
                 app_name="Notes",
@@ -465,10 +465,10 @@ def test_router_answering_order_and_bypasses():
         assert d.mode == "vision_cua"
         assert d.reason == "answer"
 
-    # Without answering=True, bystander talk is ignored and focused text is dictated.
+    # Without answering=True, bystander talk is ignored and a prompt is typed.
     assert run(route_utterance("I'm on a call", focused_is_text=False, fastpath=fp)).mode == "ignore"
     assert run(route_utterance("for dinner", focused_is_text=False, fastpath=fp)).mode == "ignore"
-    assert run(route_utterance("Tell him I'll be there in 10", focused_is_text=True, fastpath=fp)).mode == "dictate"
+    assert run(route_utterance("Tell him I'll be there in 10", focused_is_text=True, app_name="Claude", fastpath=fp)).mode == "dictate"
 
     # Even with answering=True, shortcut and ax_click still come first.
     d_sc = run(route_utterance("scroll down", focused_is_text=True, answering=True, fastpath=fp))
@@ -525,7 +525,7 @@ def test_answer_within_window_goes_to_planner_and_second_utterance_routes_normal
             await ws_send(
                 ws,
                 "input.text.final",
-                text="Tell him I'll be there in 10",
+                text="type Tell him I'll be there in 10",
                 focused_is_text=True,
                 focused_role="AXTextArea",
                 app_name="WhatsApp",
@@ -562,7 +562,7 @@ def test_answer_after_window_expires_is_dictated(monkeypatch):
             await ws_send(
                 ws,
                 "input.text.final",
-                text="Tell him I'll be there in 10",
+                text="type Tell him I'll be there in 10",
                 focused_is_text=True,
                 focused_role="AXTextArea",
                 app_name="WhatsApp",
@@ -658,11 +658,11 @@ def test_stop_cancel_esc_and_non_question_say_clear_window(monkeypatch):
             assert s.asked_at is None
             assert len(contexts) == 1
 
-            # Next utterance is therefore dictated, not treated as an answer.
+            # Next utterance is therefore typed, not treated as an answer.
             await ws_send(
                 ws,
                 "input.text.final",
-                text="Tell him hi",
+                text="type Tell him hi",
                 focused_is_text=True,
                 focused_role="AXTextField",
                 app_name="WhatsApp",

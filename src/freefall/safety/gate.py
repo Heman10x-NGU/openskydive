@@ -25,7 +25,7 @@ from ..decide import base as q
 from ..decide.base import Answer, Decider
 from ..decide.local import LocalDecider
 from ..types import Frame
-from .request import ACTS_RE, COMMITS_RE, DRAG_RE, asked_for_return, is_title_link, spoken_return, was_said
+from .request import ACTS_RE, COMMITS_RE, DRAG_RE, asked_for_return, asked_to_draw, is_title_link, spoken_return, was_said
 
 _PIPE_INTERPRETERS = (
     r"(?:(?:/[^\s|]*/)?(?:env\s+)?)?"
@@ -219,7 +219,10 @@ SAFE_COMBOS = [
     {"cmd", "left"}, {"cmd", "right"}, {"cmd", "up"}, {"option", "left"}, {"option", "right"},
     {"shift", "up"}, {"shift", "down"}, {"shift", "left"}, {"shift", "right"},
 ]
+HAS_NEWLINE = "type contains newline"
+UNKNOWN_CLIPBOARD = "clipboard contents are unknown"
 CHECK_VERBS = {"click", "double", "drag", "type", "press"}
+DRAWING_KEYS = {"mouse", "shift", "option"}  # held while drawing
 MAX_LABEL = 80  # characters of a control's name the decider reads
 
 
@@ -328,7 +331,9 @@ class SafetyGate:
         self._nav_stage: int = 0
         # The user's own words for the running task; empty when another program wrote it.
         self.request = ""
+        self.canvas_shown = False  # the app in front shows the tools of a drawing app
         self._typed = ""  # what the last command typed, or ""
+        self._copied = False  # the clipboard holds a picture this task took
 
     def _is_safe_navigation_return(self, cmd: Command) -> bool:
         if is_sensitive_app(cmd.app) or is_chat_or_mail_app(cmd.app):
@@ -356,9 +361,11 @@ class SafetyGate:
     def _record_nav_state(self, cmd: Command) -> None:
         if cmd.verb == "wait":
             return
+        keys = _norm_keys(cmd.args["keys"]) if cmd.verb == "press" else set()
+        # cmd+c with nothing selected keeps what was there, maybe a password: only our own picture counts.
+        self._copied = cmd.verb == "copy_region" or self._copied and not (keys & {"cmd", "control"} and keys & {"c", "x"})
         typed, self._typed = self._typed, cmd.args.get("text", "") if cmd.verb == "type" else ""
         if cmd.verb == "press":
-            keys = _norm_keys(cmd.args["keys"])
             if keys <= {"up", "down"}:
                 self._typed = typed  # picking a suggestion for the typed words
             if keys == {"cmd", "l"}:
@@ -419,10 +426,12 @@ class SafetyGate:
             if DENY_TEXT.search(text):
                 return Verdict("deny", "dangerous shell text")
             if "\n" in text or "\r" in text:
-                return Verdict("confirm", "type contains newline")
+                return Verdict("confirm", HAS_NEWLINE)
             if is_sensitive_app(cmd.app):
                 return Verdict("confirm", f"typing into sensitive app {cmd.app!r}")
         if cmd.verb == "drag" and self._asked_for_drag(cmd):
+            return None
+        if self.is_stroke(cmd):
             return None
         if cmd.verb == "drag" or (cmd.verb == "hold" and cmd.args["key"] != "mouse"):
             return Verdict("confirm", "persistent input or drag")
@@ -438,7 +447,7 @@ class SafetyGate:
         if cmd.verb == "press":
             keys = _norm_keys(cmd.args["keys"])
             if {"cmd", "v"} <= keys or {"control", "v"} <= keys:
-                return Verdict("confirm", "clipboard contents are unknown")
+                return Verdict("confirm", UNKNOWN_CLIPBOARD)
             if any(c <= keys for c in CONFIRM_COMBOS) and not is_safe_combo(keys, cmd.app):
                 return Verdict("confirm", f"irreversible key combo {'+'.join(cmd.args['keys'])}")
             if keys == {"return"} and not self._is_safe_navigation_return(cmd):
@@ -448,6 +457,8 @@ class SafetyGate:
         return None
 
     def needs_risk_check(self, cmd: Command) -> bool:
+        if self.is_stroke(cmd):
+            return False
         if self.mode != "off" and cmd.verb == "hold" and cmd.args.get("key") == "mouse":
             return True  # a button press, same risk as a click
         if self.mode == "off" or cmd.verb not in CHECK_VERBS:
@@ -469,6 +480,30 @@ class SafetyGate:
             if not cmd.role and cmd.app.strip() and len(text.strip()) > 1 or self.request and was_said(text, self.request):
                 return False
         return not is_field_dictation(cmd)
+
+    def drawing(self, app: str) -> bool:
+        """The user asked for a drawing, or a drawing app is in front."""
+        app = _norm_app(app)
+        if not app or app in FINDER or is_sensitive_app(app) or is_chat_or_mail_app(app):
+            return False
+        return self.canvas_shown or asked_to_draw(self.request)
+
+    def is_stroke(self, cmd: Command, app: str | None = None) -> bool:
+        """One step of a drawing: a tool key, a drag, the mouse held down, a click on the canvas.
+        Each can be undone and none leaves the canvas, so none is worth a question. A control
+        with a name ("Share", "Reset the canvas") and any shortcut with cmd are still judged."""
+        if cmd.verb not in {"drag", "hold", "move", "scroll", "click", "double", "type", "press"}:
+            return False
+        if not self.drawing(cmd.app if app is None else app):
+            return False
+        if cmd.verb == "hold":
+            return cmd.args["key"] in DRAWING_KEYS
+        if cmd.verb in {"click", "double"}:
+            return not cmd.target_label and not is_risky_label(cmd.said_label) and asked_to_draw(self.request)
+        if cmd.verb == "press":
+            plain = _norm_keys(cmd.args["keys"]) - {"shift", "option"}
+            return len(plain) == 1 and all(len(k) == 1 or k in {"delete", "backspace"} for k in plain)
+        return True
 
     def _asked_for_drag(self, cmd: Command, app: str | None = None) -> bool:
         """"highlight this" needs a drag. In Finder a drag moves files."""
@@ -536,6 +571,10 @@ class SafetyGate:
 
     def ordered_verdict(self, cmd: Command, v: Verdict) -> Verdict:
         # Assessments run concurrently. Only here do we know what ran before this line.
+        if v.reason == UNKNOWN_CLIPBOARD and self._copied and cmd.app.strip() and not is_sensitive_app(cmd.app) and not self.held:
+            return Verdict("allow")  # the picture this task took
+        if self.held <= DRAWING_KEYS and (self.is_stroke(cmd) or self.held and self.drawing(cmd.app)):
+            return v
         if v.action == "allow" and (cmd.verb == "hold" or (
             self.held and cmd.verb in CHECK_VERBS | {"move", "scroll"}
         )):
@@ -545,6 +584,8 @@ class SafetyGate:
     async def finalize(self, cmd: Command, v: Verdict) -> Verdict:
         """Ask the user for confirmation in command order."""
         v = self.ordered_verdict(cmd, v)
+        # A dialog may have opened under a click: only on a canvas does it land on a changed screen.
+        cmd.stroke = v.action == "allow" and self.is_stroke(cmd) and (cmd.verb not in {"click", "double"} or self.canvas_shown)
         if v.action == "confirm" and self.live:
             ok = False
             if self.confirm is not None:

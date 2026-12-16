@@ -86,7 +86,7 @@ def test_dictated_prose_reaches_the_app_without_a_confirmation(text):
     async def go():
         cfg = Config(provider="fake", decider="local")
         async with ws_client(cfg, mode="background") as (ws, _):
-            say = dict(text=text, focused_is_text=True, focused_role="AXTextArea")
+            say = dict(text=f"type {text}", focused_is_text=True, focused_role="AXTextArea")
             await ws_send(ws, "input.text.final", app_name="Notes", **say)
             assert (await ws_until(ws, "computer.safety.finished"))["outcome"] == "allow"
             cmd = (await ws_until(ws, "computer.commands"))["cmds"][0]

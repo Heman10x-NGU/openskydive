@@ -110,7 +110,7 @@ def test_planner_goes_on_when_its_own_open_app_finds_nothing(monkeypatch):
 @pytest.mark.parametrize("text, extra, error, message", [
     ("maximize", {}, "no_window", "Couldn't move the window: no window"),
     ("scroll down", {}, "stale_target", "Couldn't scroll: stale target"),
-    ("see you at five", dict(focused_is_text=True, app_name="Notes"), "no_target_app", "Couldn't type that: no target app"),
+    ("type see you at five", dict(focused_is_text=True, app_name="Notes"), "no_target_app", "Couldn't type that: no target app"),
     ("open Safari", {}, "launch_failed", "Couldn't open that app: launch failed"),
 ])
 def test_direct_command_errors_reach_the_user(text, extra, error, message):
@@ -134,7 +134,7 @@ def test_declined_confirmation_is_not_an_error_but_a_blocked_command_is():
             kind, _ = await next_event(ws, "error", "computer.label.updated")
             assert kind == "computer.label.updated"
 
-            await ws_send(ws, "input.text.final", text="sudo reboot", focused_is_text=True, app_name="Notes")
+            await ws_send(ws, "input.text.final", text="type sudo reboot", focused_is_text=True, app_name="Notes")
             assert "blocked for safety" in (await ws_until(ws, "error", code="command_failed"))["message"]
 
     run(go())
@@ -159,22 +159,22 @@ def test_commands_said_into_a_text_field_are_not_typed(text):
     "let's search for a better option", "open to hearing your ideas about this on Monday", "the play was great", "could you open the door for them",
     "explain this to your manager before Monday", "we should close this window of opportunity", "skydiving was fun",
 ])
-def test_prose_said_into_a_text_field_is_typed(text):
+def test_prose_said_into_the_prompt_box_of_an_ai_app_is_typed(text):
     for decider in (None, LocalDecider(), FakeDecider()):
-        assert run(route_utterance(text, focused_is_text=True, app_name="Notes", decider=decider)).mode == "dictate"
+        assert run(route_utterance(text, focused_is_text=True, app_name="Claude", decider=decider)).mode == "dictate"
 
 
 def test_a_real_decider_settles_ambiguous_focused_text():
     for choice, mode in (("command", "vision_cua"), ("dictate", "dictate")):
         d = FakeDecider({"focused_intent": choice})
-        assert run(route_utterance("make the title bold", focused_is_text=True, decider=d)).mode == mode
+        assert run(route_utterance("make the title bold", focused_is_text=True, app_name="Claude", decider=d)).mode == mode
         assert d.calls[0]["questions"] == ["focused_intent"]
     # Clear commands never wait for it, and a slow one means prose.
     d = FakeDecider({"focused_intent": "dictate"})
-    assert run(route_utterance("summarize this page", focused_is_text=True, decider=d)).mode == "vision_cua"
+    assert run(route_utterance("summarize this page", focused_is_text=True, app_name="Claude", decider=d)).mode == "vision_cua"
     assert d.calls == []
     slow = FakeDecider({"focused_intent": "command"}, delay_s=1)
-    assert run(route_utterance("make the title bold", focused_is_text=True, decider=slow, timeout_s=0.01)).mode == "dictate"
+    assert run(route_utterance("make the title bold", focused_is_text=True, app_name="Claude", decider=slow, timeout_s=0.01)).mode == "dictate"
 
 
 # ------------------------------------------------------------------ P0-3

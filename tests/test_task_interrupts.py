@@ -101,9 +101,9 @@ def test_a_wake_word_always_counts():
 def test_a_focused_field_does_not_make_talk_dictation_while_a_task_runs():
     async def go():
         talk = "yeah I saw that movie yesterday"
-        assert (await route_utterance(talk, focused_is_text=True, decider=Judge(0.1))).mode == "dictate"
-        assert not (await route_utterance(talk, focused_is_text=True, decider=Judge(0.1), task_running=True)).addressed
-        typed = await route_utterance(talk, focused_is_text=True, decider=Judge(0.1), task_running=True, explicit=True)
+        assert (await route_utterance(talk, focused_is_text=True, app_name="Claude", decider=Judge(0.1))).mode == "dictate"
+        assert not (await route_utterance(talk, focused_is_text=True, app_name="Claude", decider=Judge(0.1), task_running=True)).addressed
+        typed = await route_utterance(talk, focused_is_text=True, app_name="Claude", decider=Judge(0.1), task_running=True, explicit=True)
         assert typed.addressed
     run(go())
 

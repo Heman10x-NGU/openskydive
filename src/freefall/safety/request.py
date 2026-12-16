@@ -141,6 +141,38 @@ def spoken_return(text: str, app: str) -> bool:
 
 # ------------------------------------------------------------ drags and links
 DRAG_RE = re.compile(r"\b(?:select|highlight|drag|resize|draw|crop|rearrange|reorder|slide\s+(?:the|this|it))\b", re.I)
+# "draw a face" allows every stroke. "draw a box around it" only points at something,
+# and "draw up a contract" is writing.
+DRAW_RE = re.compile(
+    r"\b(?:draw|sketch|doodle|paint)\b(?!\s+(?:up|from|on\s+(?:my|the)\s+account)\b|\s+\W?\d)"
+    r"(?!\s+(?:\w+\s+)?(?:attention|conclusions?|money|cash|funds|salary)\b)(?!\s+(?:a|an|the)\s+(?:\w+\s+)?(?:box|rectangle|circle|line|arrow)\s+"
+    r"(?:around|under|over|on|at|to|next)\b)", re.I
+)
+NO_DRAWING_RE = re.compile(r"\b(?:don['’]?t|do\s+not|never|without|stop)\s+(?:\w+\s+)?(?:draw|sketch|doodle|paint)", re.I)
+DRAWING_TOOLS = {
+    "selection", "select", "rectangle", "ellipse", "circle", "diamond", "triangle", "arrow", "line", "draw", "pen", "pencil",
+    "brush", "marker", "eraser", "hand", "frame", "lasso", "shape", "shapes", "freehand", "sticky note",
+}
+TOOL_ROLES = {"AXRadioButton", "AXCheckBox", "AXButton", "AXPopUpButton", "AXMenuButton"}
+MIN_TOOLS = 5  # an editor with a "Draw" and a "Line" button is not a canvas
+
+
+def asked_to_draw(request: str) -> bool:
+    """With "and email it" in the request the words are not enough: the tools must be on screen."""
+    return bool(DRAW_RE.search(request) and not NO_DRAWING_RE.search(request) and not ACTS_RE.search(request))
+
+
+def shows_canvas(elements) -> bool:
+    """True when the controls on screen are the tools of a drawing app (Excalidraw, tldraw, Figma)."""
+    tools = set()
+    for el in elements or ():
+        if not isinstance(el, dict) or el.get("role") not in TOOL_ROLES:
+            continue
+        name = next((el[k] for k in ("title", "label") if isinstance(el.get(k), str) and el[k].strip()), "")
+        tools.add(re.split(r"\s+[—–-]\s+|\s*\(", name.strip().lower())[0])
+    return len(tools & DRAWING_TOOLS) >= MIN_TOOLS
+
+
 # A link with a longer name is mostly a title ("Remove deprecated flag") that opens a page:
 # words alone do not make it ask, the decision model still judges the whole name.
 LINK_ACTION_RE = re.compile(

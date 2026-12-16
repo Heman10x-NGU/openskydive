@@ -143,6 +143,7 @@ class Command:
     # What the planner calls the control it clicks: click 10 20 "Send".
     said_label: str = ""
     approved: bool = False  # the user said yes to exactly this command
+    stroke: bool = False  # set by the gate: a part of a drawing, so a changed canvas does not stop it
 
     def summary(self) -> str:
         return self.raw
@@ -511,15 +512,21 @@ COORDINATE_SPACES = (PIXELS, NORM1000)
 GRID = 1000
 
 
-def grid_to_px(value: int, size: int) -> int:
+def grid_to_px(value: int, size: int, grid: int = GRID) -> int:
     """0-1000 grid -> [0, size - 1] pixels (same rule as Gemini computer use)."""
-    v = max(0, min(GRID - 1, value))
-    return max(0, min(size - 1, int(v / GRID * size)))
+    v = max(0, min(grid - 1, value))
+    return max(0, min(size - 1, v * size // grid))
 
 
-def grid_len_to_px(value: int, size: int) -> int:
+def grid_len_to_px(value: int, size: int, grid: int = GRID) -> int:
     """A width or height on the grid -> pixels, at least 1."""
-    return max(1, round(max(0, min(GRID, value)) / GRID * size))
+    return max(1, round(max(0, min(grid, value)) / grid * size))
+
+
+def seen_size(provider, width: int, height: int) -> tuple[int, int]:
+    """The size of the picture the model gets: some adapters send a smaller copy of the frame."""
+    image_size = getattr(provider, "image_size", None)
+    return image_size(width, height) if image_size else (width, height)
 
 
 def format_command(cmd: Command) -> str:
@@ -546,8 +553,9 @@ def format_command(cmd: Command) -> str:
     return cmd.raw
 
 
-def grid_to_frame(cmd: Command, width: int, height: int) -> Command:
-    """Convert a command written on the 0-1000 grid to frame pixels.
+def grid_to_frame(cmd: Command, width: int, height: int, grid: tuple[int, int] = (GRID, GRID)) -> Command:
+    """Convert a command written on the 0-1000 grid (or in pixels of a smaller copy,
+    whose size is then `grid`) to frame pixels.
 
     Points and inspect/box/copy_region sizes are scaled; scroll amounts (DX DY)
     stay as they are, since the grammar defines them as an amount to scroll,
@@ -558,9 +566,9 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Command:
     a = dict(cmd.args)
     for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2")):
         if kx in a:
-            a[kx], a[ky] = grid_to_px(a[kx], width), grid_to_px(a[ky], height)
+            a[kx], a[ky] = grid_to_px(a[kx], width, grid[0]), grid_to_px(a[ky], height, grid[1])
     if cmd.verb in {"inspect", "box", "copy_region"}:
-        a["w"], a["h"] = grid_len_to_px(a["w"], width), grid_len_to_px(a["h"], height)
+        a["w"], a["h"] = grid_len_to_px(a["w"], width, grid[0]), grid_len_to_px(a["h"], height, grid[1])
     out = Command(
         cmd.verb,
         a,
@@ -584,6 +592,7 @@ class LineParser:
 
     `width`/`height` are the frame's pixel size. With `space="norm1000"` the
     model's numbers are read on a 0-1000 grid and converted to that size.
+    `seen` is the size of the copy the model got, when that is another one.
     """
 
     width: int | None = None
@@ -593,6 +602,7 @@ class LineParser:
     in_fence: bool = False
     prose: list[str] = field(default_factory=list)
     space: str = PIXELS
+    seen: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -628,6 +638,10 @@ class LineParser:
             p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count)
             if isinstance(p, Command):
                 p = grid_to_frame(p, self.width, self.height)
+        elif self.seen and self.seen != (self.width, self.height):
+            p = parse_line(line, width=self.seen[0], height=self.seen[1], index=self.count)
+            if isinstance(p, Command):
+                p = grid_to_frame(p, self.width, self.height, self.seen)
         else:
             p = parse_line(line, width=self.width, height=self.height, index=self.count)
         if p is None:

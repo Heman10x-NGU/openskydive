@@ -49,7 +49,7 @@ This uses an isolated venv (`~/.openskydive/decider-venv`), `opendecider[serve]=
 
 Once it is installed, the app starts it when you use the default address and stops it when you quit. Its log is `~/Library/Logs/OpenSkydive/decider.log`. The app leaves a server that you started yourself running, and it never downloads the model: if the model is missing, Settings shows the command to run.
 
-When nothing answers at the address, each question falls back in well under a millisecond: the built-in rules judge risk, fuzzy clicks go to the planner, and dictated text is typed.
+When nothing answers at the address, each question falls back in well under a millisecond: the built-in rules judge risk, fuzzy clicks go to the planner, and words said into the prompt box of an AI app are typed.
 
 ### Measured results
 

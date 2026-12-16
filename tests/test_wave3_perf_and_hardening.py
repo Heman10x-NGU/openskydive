@@ -575,7 +575,7 @@ def test_client_state_custom_words_validation_and_wire_routing(monkeypatch):
             await ws_send(
                 ws,
                 "input.text.final",
-                text="deploy this to k8s",
+                text="type deploy this to k8s",
                 focused_is_text=True,
                 focused_role="AXTextArea",
                 app_name="Notes",
@@ -666,7 +666,7 @@ def test_session_focused_unmatched_prose_ax_click_falls_back_to_dictation_but_ex
     seen = planner(monkeypatch, 'done "clicked"\n')
     ax_snap = {
         "truncated": False,
-        "app": "Notes",
+        "app": "Claude",
         "display": D1,
         "elements": [
             {"role": "AXButton", "title": "Save", "x": 10, "y": 10, "w": 60, "h": 24},
@@ -691,7 +691,7 @@ def test_session_focused_unmatched_prose_ax_click_falls_back_to_dictation_but_ex
                     focused_is_text=True,
                     focused_is_address_bar=False,
                     focused_role="AXTextArea",
-                    app_name="Notes",
+                    app_name="Claude",
                     ax_snapshot=ax_snap,
                 )
                 cmd1 = await next_command(ws)
@@ -708,7 +708,7 @@ def test_session_focused_unmatched_prose_ax_click_falls_back_to_dictation_but_ex
                     focused_is_text=True,
                     focused_is_address_bar=False,
                     focused_role="AXTextArea",
-                    app_name="Notes",
+                    app_name="Claude",
                     ax_snapshot=ax_snap,
                 )
                 cmd2 = await next_command(ws)

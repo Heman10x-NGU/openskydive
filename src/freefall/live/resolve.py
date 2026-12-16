@@ -304,11 +304,12 @@ class ProviderGrounder:
         self.output_tokens = 0
 
     async def locate(self, target: str, frame: Frame) -> tuple[int, int] | None:
-        from ..commands import GRID, NORM1000, coordinate_space, grid_to_frame
+        from ..commands import GRID, NORM1000, coordinate_space, grid_to_frame, seen_size
 
         grid = coordinate_space(self.provider) == NORM1000  # e.g. Gemini models point on a 0-1000 grid
+        seen = seen_size(self.provider, frame.width, frame.height)
         units = (f"on a 0-{GRID} grid (0 0 top-left, {GRID} {GRID} bottom-right)" if grid
-                 else f"in screenshot pixels (the screenshot is {frame.width}x{frame.height})")
+                 else f"in screenshot pixels (the screenshot is {seen[0]}x{seen[1]})")
         prompt = (
             f"Click the center of: {target}.\n"
             f"Reply with exactly one line `click X Y` {units}, or `say \"not found\"` if it is not visible."
@@ -326,7 +327,8 @@ class ProviderGrounder:
                 p = parse_line(line, width=GRID + 1, height=GRID + 1)
                 p = grid_to_frame(p, frame.width, frame.height) if isinstance(p, Command) else p
             else:
-                p = parse_line(line, width=frame.width, height=frame.height)
+                p = parse_line(line, width=seen[0], height=seen[1])
+                p = grid_to_frame(p, frame.width, frame.height, seen) if isinstance(p, Command) else p
             if isinstance(p, Command) and p.verb in POINTER and "x" in p.args:
                 return int(p.args["x"]), int(p.args["y"])
         return None

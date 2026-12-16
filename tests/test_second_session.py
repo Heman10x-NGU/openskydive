@@ -33,7 +33,7 @@ async def new_picture(ws):
     await ws.send(HEADER.pack(1, 9.5, 2) + jpeg("black"))
 
 
-async def drive(ws, *, focused=None, text=None, elements=(), errors=None):
+async def drive(ws, *, focused=None, text=None, elements=(), errors=None, app="x"):
     """Answer like the Mac app until a question or `done`. Returns what happened."""
     seen, errors = [], dict(errors or {})
     while True:
@@ -41,7 +41,7 @@ async def drive(ws, *, focused=None, text=None, elements=(), errors=None):
         if kind == "confirm.request":
             return [*seen, "ASKED " + data["summary"]]
         if kind == "ax.query":
-            await ws_send(ws, "ax.result", query_id=data["query_id"], app="x", elements=list(elements),
+            await ws_send(ws, "ax.result", query_id=data["query_id"], app=app, elements=list(elements),
                           truncated=False, focused=focused, text=text)
             continue
         cmd = data["cmds"][0]
@@ -88,9 +88,9 @@ def test_commands_about_the_box_are_not_typed_into_it(text, mode):
     assert d.mode == mode
 
 
-def test_send_it_in_another_app_is_still_text():
+def test_send_it_in_another_app_goes_to_the_planner():
     d = run(route_utterance("send it", focused_is_text=True, focused_role="AXTextArea", app_name="Notes", decider=LocalDecider()))
-    assert d.mode == "dictate"
+    assert d.mode == "vision_cua"
 
 
 BOX = dict(focused_is_text=True, focused_role="AXTextArea")

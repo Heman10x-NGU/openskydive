@@ -27,6 +27,7 @@ IMPERATIVE_RE = re.compile(
     r"less|a\s+little\s+less|a\s+bit\s+less|too\s+much|again|keep\s+going|"
     r"read|summarize|explain|check|look\s+at|play|pause|delete|remove|send|submit|save|select|"
     r"(?:(?:write|leave|add|post)\s+(?:a\s+)?)?comment|reply|highlight|merge|approve|box|label|"
+    r"add|change|insert|attach|create|replace|rename|draw|sketch|make\s+(?:it|this|that|them|the|my)|"
     r"(?:give|tell)\s+me|i\s+(?:want|need)\s+you\s+to)\b",
     re.I,
 )
@@ -66,11 +67,30 @@ ALL_LEADIN_RE = re.compile(
     r"^\s*(?:(?:first|now|then|okay|ok|hey|so|please|can\s+you|could\s+you|would\s+you)\b\s*,?\s*)+",
     re.I,
 )
+# "It is empty again. Can you write it once more?": the order comes last.
+LATER_ORDER_RE = re.compile(r"[.!?]\s+(?:(?:now|then|so|and|okay|ok)\b\s*,?\s*)*(?:please|(?:can|could|would)\s+you|i\s+(?:want|need)\s+you\s+to)\b\s*", re.I)
 EXPLICIT_TYPE_RE = re.compile(
     r"^\s*(?:(?:first|now|then|okay|ok|hey|so|please|can\s+you|could\s+you|would\s+you)\b\s*,?\s*)*"
-    r"type\s+(.+)$",
+    r"(?:type|dictate)\b(?!\s+(?:of|is|was|in)\b)[\s,:]*(.+)$",
     re.I,
 )
+# "type hello and press enter", "type hi in the search bar": more than typing, so the planner does it.
+TYPE_AND_MORE_RE = re.compile(
+    r"\b(?:and|then)\s+(?:then\s+)?(?:press|hit|send|submit|search|click|enter|go)\b|"
+    r"\b(?:in|into|inside)\s+(?:the|this|that|my)\s+(?:\w+\s+){0,2}?(?:box|field|bar|chat|thread|document|doc|editor)\b", re.I
+)
+# Many people read "@" as "at the rate". The speech model then writes "at the redgmail.com".
+_MAIL_HOST = r"(?:gmail|yahoo|outlook|hotmail|icloud|proton(?:mail)?)\.[a-z]"
+AT_SIGN_RE = re.compile(
+    rf"\s*\bat\s+the\s*(?:rate\s+(?=(?:[\w-]+\.)+[a-z]{{2,}}\b)|(?:rate|red|reg|read|ready|right|re)\s*(?={_MAIL_HOST}))", re.I
+)
+
+
+def fix_at_sign(text: str) -> str:
+    text = re.sub(r"\bat\s+the\s+regime\.com\b", "at the rate gmail.com", text, flags=re.I)
+    return AT_SIGN_RE.sub("@", text)
+
+
 _SCREEN_THING = r"(?:page|screen|window|tab|article|document|app|dialog|website|site)"
 _DOMAIN_TLD = r"(?:com|org|net|io|ai|dev|app|co|edu|gov|gg|tv|xyz|me)"
 # Unambiguous screen / browser / app / GitHub commands: valid even after polite prefixes
@@ -218,6 +238,11 @@ async def _judged_addressed(text: str, decider: Decider | None, timeout_s: float
     return float(answers[0].probability) >= 0.5
 
 
+def is_order(text: str) -> bool:
+    """"Open it" or "It is empty. Can you write it again?", but not "Great. Can you believe it?"."""
+    return bool(IMPERATIVE_RE.search(text) or any(IMPERATIVE_RE.search(text[m.end():]) for m in LATER_ORDER_RE.finditer(text)))
+
+
 async def is_addressed_to_agent(
     text: str,
     *,
@@ -245,7 +270,7 @@ async def is_addressed_to_agent(
             return judged
     elif focused_is_text:
         return True
-    if IMPERATIVE_RE.search(s):
+    if is_order(s) or _is_focused_rule_command(s):
         return True
     after_discourse = DISCOURSE_LEADIN_RE.sub("", s).strip()
     if after_discourse and after_discourse != s and IMPERATIVE_RE.search(after_discourse):
@@ -295,8 +320,15 @@ async def route_utterance(
     has_paused_task: bool = False,
     timeout_s: float = 1.5,
     task_running: bool = False,
+    dictating: bool = False,
 ) -> RouteDecision:
-    """Bystander filter + 4-way intent router (`dictate | shortcut | ax_click | vision_cua`)."""
+    """Bystander filter + 4-way intent router (`dictate | shortcut | ax_click | vision_cua`).
+
+    Words said into a text box are an order or talk, like everywhere else. They are typed
+    after "type ...", while that typing goes on (`dictating`), and in the prompt box of an
+    AI app, where the words are the prompt. The decision model cannot tell prose from
+    talk: it gives "Dear team, I am on leave" and "They cry." the same score.
+    """
     raw = (text or "").strip()
     if not raw:
         return RouteDecision(addressed=False, mode="ignore", text="", reason="empty")
@@ -307,10 +339,16 @@ async def route_utterance(
     if fp.is_shortcut_like(raw, has_paused_task=has_paused_task, app=app_name):
         return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="tier0_shortcut")
 
+    takes_words = focused_is_text and (dictating or is_ai_chat_app(app_name))
+    if focused_is_text and not focused_is_address_bar and not is_ai_chat_app(app_name) and not ABOUT_THE_BOX_RE.match(raw):
+        m_type = EXPLICIT_TYPE_RE.match(raw)
+        if m_type and not TYPE_AND_MORE_RE.search(raw):
+            return RouteDecision(addressed=True, mode="dictate", text=clean_dictation(m_type.group(1)), reason="explicit_type")
+
     if not explicit and not answering:
         addressed = await is_addressed_to_agent(
             raw,
-            focused_is_text=focused_is_text,
+            focused_is_text=takes_words or focused_is_address_bar,
             decider=decider,
             timeout_s=timeout_s,
             task_running=task_running,
@@ -346,7 +384,7 @@ async def route_utterance(
         )
 
     # Explicit command verbs inside a focused text box shouldn't be dictated as literal prose.
-    if focused_is_text:
+    if takes_words:
         if _is_focused_rule_command(raw) or is_ai_chat_app(app_name) and message_for_here(raw):
             return RouteDecision(addressed=True, mode="vision_cua", text=raw, reason="focused_text_command")
         if await _is_focused_command(raw, decider, timeout_s):

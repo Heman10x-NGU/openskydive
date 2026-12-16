@@ -481,7 +481,7 @@ def test_an_anchored_scroll_survives_a_slow_gate_and_a_moving_screen(monkeypatch
 
 
 @pytest.mark.parametrize("text, extra", [
-    ("scroll down", {}), ("copy that", {}), ("see you at five", dict(focused_is_text=True, app_name="Notes")),
+    ("scroll down", {}), ("copy that", {}), ("type see you at five", dict(focused_is_text=True, app_name="Notes")),
 ])
 def test_scrolls_shortcuts_and_dictation_never_wait_for_a_display(monkeypatch, text, extra):
     async def never(self, *a, **kw):
