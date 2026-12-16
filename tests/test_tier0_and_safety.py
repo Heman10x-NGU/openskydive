@@ -292,7 +292,7 @@ def test_tier0_12_shortcuts_tiling_open_app_and_micro_repeat():
     assert fp.match("more").commands[0].args["keys"] == ["cmd", "="]
     assert fp.match("less").commands[0].args["keys"] == ["cmd", "-"]
 
-    # close tab goes through SafetyGate -> confirm!
+    # close tab goes through SafetyGate: with no known app it asks
     close_cmd = fp.match("close tab").commands[0]
     assert run(SafetyGate(FakeDecider({"risk": 0})).assess(close_cmd)).action == "confirm"
 

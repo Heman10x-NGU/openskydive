@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var icon: PillState.Icon?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        NSApp.appearance = NSAppearance(named: .aqua)  // light sky blue, also on a dark Mac
         NSApp.mainMenu = mainMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.target = self

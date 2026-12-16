@@ -25,6 +25,7 @@ from ..decide import base as q
 from ..decide.base import Answer, Decider
 from ..decide.local import LocalDecider
 from ..types import Frame
+from .request import asked_for_return, was_said
 
 _PIPE_INTERPRETERS = (
     r"(?:(?:/[^\s|]*/)?(?:env\s+)?)?"
@@ -62,15 +63,55 @@ _COMMENT_ONLY_RE = re.compile(
 # destructive labels like "Formatting disk" or "Confirm formatting" still match RISKY_LABEL.
 _SAFE_FORMATTING_LABEL_RE = re.compile(r"^\s*formatting\s*$", re.I)
 
+# Controls that only show, sort, play or close something. The whole name has to match,
+# apart from a count ("Files changed 8"), so "Close account" and "Order now" still ask.
+# The decision model is not asked: it scores many of these above the threshold.
+_COUNT = r"\(?\d[\d,.]*[km]?\+?\)?"
+HARMLESS_LABEL_RE = re.compile(
+    rf"(?:{_COUNT} )?(?:"
+    r"files changed|conversation|commits|checks|issues|actions|code|releases|pull requests|"
+    r"subscriptions|drafts|(?:order|post) history|view posts?|"
+    r"(?:order|sort) by:? (?:date|name|size|type|kind|time|price|relevance|popularity|rating|newest|oldest|latest)|"
+    r"reset zoom|play|pause|mute|unmute|close(?: tab)?|dismiss|save"
+    rf")(?: {_COUNT})?",
+    re.I,
+)
+# Verbs on short button names that the decision model scores too low to ask about.
+_ACTION_LABEL_RE = re.compile(
+    r"^\s*(?:approve|subscribe|vote|donate|accept|deploy|allow|grant|authorize|leave|revoke|"
+    r"archive\s+\w|cancel\s+\w|replace\s*$|clear\s+(?:all|history|browsing|data|cookies|chat|messages)|"
+    r"book\s+now|reserve|place\s+\w|sign\s+(?!in\b|up\b)\w|apply\s+now|retweet|repost|invite|decline|install|restart|"
+    r"unlink|hang\s+up|call\s*$|end\s+(?:call|meeting)|close\s+(?:issue|account))",
+    re.I,
+)
+# Names that say nothing about what the control does: only the request can tell.
+_VAGUE_LABEL_RE = re.compile(
+    r"^\s*(?:yes|ok(?:ay)?|continue|proceed|done|next|finish|apply|go|(?:i\s+)?agree|enter|return|button|"
+    r"arrow[\s-]?up|up[\s-]?arrow)?\s*$",
+    re.I,
+)
+NAMED_MARGIN = 0.15  # a harmless name such as "Priya Sharma" scores up to 0.15 over the threshold
+MENU_ROLES = frozenset({"AXMenuItem", "AXMenuBarItem"})
+
+
+def is_harmless_label(label: str, role: str = "") -> bool:
+    """True if a control with exactly this name needs no question."""
+    words = label.strip()
+    if role in MENU_ROLES and words.lower() == "format":
+        return True  # the Format menu; a "Format" button can erase a disk
+    return bool(HARMLESS_LABEL_RE.fullmatch(words))
+
 
 def is_risky_label(label: str, role: str = "") -> bool:
     """True if clicking a control with `label` (and optional AX `role`) is risky."""
     if not label:
         return False
-    if SAFE_COMMENT_PROMPT_RE.match(label) or _SAFE_FORMATTING_LABEL_RE.match(label):
+    if is_harmless_label(label, role) or SAFE_COMMENT_PROMPT_RE.match(label) or _SAFE_FORMATTING_LABEL_RE.match(label):
         return False
     if role in TEXT_FIELD_ROLES and _COMMENT_ONLY_RE.match(label):
         return False
+    if _ACTION_LABEL_RE.match(label) and len(label.split()) <= 4:
+        return True
     return bool(RISKY_LABEL.search(label))
 # Focused roles the client reports as text fields (AXNode.textRoles in AX.swift).
 # A password field reports AXSecureTextField, so it is not one of them.
@@ -164,11 +205,15 @@ CONFIRM_COMBOS = [
     {"cmd", "control", "q"},
 ]
 SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end", "space"}
-# Navigation / clipboard / view combos that cannot send, delete or buy anything.
+# Navigation, clipboard, view, styling and save combos that cannot send, delete or buy anything.
 SAFE_COMBOS = [
     {"cmd", "l"}, {"cmd", "t"}, {"cmd", "f"}, {"cmd", "c"}, {"cmd", "a"}, {"cmd", "z"},
     {"cmd", "space"}, {"cmd", "tab"}, {"cmd", "shift", "t"}, {"cmd", "r"}, {"cmd", "["}, {"cmd", "]"},
     {"cmd", "="}, {"cmd", "-"}, {"shift", "tab"}, {"cmd", "shift", "tab"}, {"control", "tab"},
+    *({"cmd", key} for key in "0123456789biukgsnphm,"),
+    {"cmd", "shift", "n"}, {"cmd", "shift", "z"}, {"cmd", "shift", "/"}, {"cmd", "control", "f"},
+    {"cmd", "left"}, {"cmd", "right"}, {"cmd", "up"}, {"option", "left"}, {"option", "right"},
+    {"shift", "up"}, {"shift", "down"}, {"shift", "left"}, {"shift", "right"},
 ]
 CHECK_VERBS = {"click", "double", "drag", "type", "press"}
 MAX_LABEL = 80  # characters of a control's name the decider reads
@@ -206,10 +251,25 @@ def is_browser_app(name: str | None) -> bool:
     return _norm_app(name) in BROWSER_APPS
 
 
+def is_field_click(cmd: Command) -> bool:
+    """A click into a text field puts the cursor there, whatever the field is called."""
+    return cmd.verb == "click" and cmd.role in TEXT_FIELD_ROLES and cmd.args.get("button", "left") == "left"
+
+
 def is_field_dictation(cmd: Command) -> bool:
     """Text for a focused text field of a known app. Only dictation knows its
     focused role: a planner writes `type` without one."""
     return cmd.verb == "type" and cmd.role in TEXT_FIELD_ROLES and bool(cmd.app.strip())
+
+
+def is_safe_combo(keys: set[str], app: str) -> bool:
+    """Shortcuts that run without a question. Two of them depend on the app, so an
+    unknown app asks: cmd+w ends what runs in a terminal, cmd+o in Finder opens any file."""
+    if keys == {"cmd", "w"}:
+        return bool(app.strip()) and not is_sensitive_app(app)
+    if keys == {"cmd", "o"}:
+        return bool(app.strip()) and _norm_app(app) not in {"finder", "com.apple.finder"}
+    return keys <= SAFE_KEYS or keys in SAFE_COMBOS
 
 
 def describe_action(cmd: Command) -> str:
@@ -258,6 +318,9 @@ class SafetyGate:
         # 0 = idle, 1 = focused URL/search bar (cmd+l / browser search click),
         # 2 = typed single-line query into that bar -> next bare Return is navigation.
         self._nav_stage: int = 0
+        # The user's own words for the running task; empty when another program wrote it.
+        self.request = ""
+        self._typed = ""  # what the last command typed, or ""
 
     def _is_safe_navigation_return(self, cmd: Command) -> bool:
         if is_sensitive_app(cmd.app) or is_chat_or_mail_app(cmd.app):
@@ -272,9 +335,16 @@ class SafetyGate:
             return True
         return False
 
+    def _asked_for_return(self, cmd: Command, app: str) -> bool:
+        typed = self._typed if cmd.typed_before is None else cmd.typed_before
+        if not self.request or is_sensitive_app(app) or is_chat_or_mail_app(app):
+            return False
+        return asked_for_return(self.request, typed, app)
+
     def _record_nav_state(self, cmd: Command) -> None:
         if cmd.verb == "wait":
             return
+        self._typed = cmd.args.get("text", "") if cmd.verb == "type" else ""
         if cmd.verb == "press":
             keys = _norm_keys(cmd.args["keys"])
             if keys == {"cmd", "l"}:
@@ -341,7 +411,7 @@ class SafetyGate:
         if cmd.verb == "drag" or (cmd.verb == "hold" and cmd.args["key"] != "mouse"):
             return Verdict("confirm", "persistent input or drag")
         if cmd.verb in {"click", "double", "press"}:
-            if label and is_risky_label(label, cmd.role):
+            if label and not is_field_click(cmd) and is_risky_label(label, cmd.role):
                 return Verdict("confirm", f"risky target label {label!r}")
             if cmd.verb in {"click", "double"} and is_risky_label(raw, cmd.role):
                 return Verdict("confirm", f"risky target in {raw!r}")
@@ -349,10 +419,12 @@ class SafetyGate:
             keys = _norm_keys(cmd.args["keys"])
             if {"cmd", "v"} <= keys or {"control", "v"} <= keys:
                 return Verdict("confirm", "clipboard contents are unknown")
-            if any(c <= keys for c in CONFIRM_COMBOS):
+            if any(c <= keys for c in CONFIRM_COMBOS) and not is_safe_combo(keys, cmd.app):
                 return Verdict("confirm", f"irreversible key combo {'+'.join(cmd.args['keys'])}")
             if keys == {"return"} and not self._is_safe_navigation_return(cmd):
-                return Verdict("confirm", "bare return outside search field")
+                cmd.requested_return = self._asked_for_return(cmd, cmd.app)
+                if not cmd.requested_return:
+                    return Verdict("confirm", "bare return outside search field")
         return None
 
     def needs_risk_check(self, cmd: Command) -> bool:
@@ -362,11 +434,22 @@ class SafetyGate:
             return False
         if cmd.verb == "press":
             keys = _norm_keys(cmd.args["keys"])
-            if keys == {"return"} and self._is_safe_navigation_return(cmd):
+            if keys == {"return"} and (cmd.requested_return or self._is_safe_navigation_return(cmd)):
                 return False
-            return not (keys <= SAFE_KEYS or keys in SAFE_COMBOS)
+            return not is_safe_combo(keys, cmd.app)
+        if cmd.verb in {"click", "double"} and is_harmless_label(cmd.target_label or "", cmd.role):
+            return False
+        if is_field_click(cmd):
+            return False
         # rule_check has already stopped shell text, newlines and sensitive apps.
+        if cmd.verb == "type" and self.request and was_said(cmd.args.get("text", ""), self.request):
+            return False
         return not is_field_dictation(cmd)
+
+    def _named(self, cmd: Command) -> bool:
+        """A click whose control has a telling name. It is judged by that name alone:
+        with "send" in the request the model calls every control risky."""
+        return cmd.verb in {"click", "double"} and not _VAGUE_LABEL_RE.match(cmd.target_label or "")
 
     async def risk(self, cmd: Command, frame: Frame | None, context: str) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)
@@ -400,9 +483,13 @@ class SafetyGate:
         if v is not None and v.action in {"deny", "confirm"}:
             return v
         if self.needs_risk_check(cmd):
-            score, ms, backend = await self.risk(cmd, frame, context)
-            if score is not None and score >= self.threshold:
-                return Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
+            named = self._named(cmd)
+            score, ms, backend = await self.risk(cmd, frame, "" if named or cmd.verb == "type" else context)
+            limit = self.threshold
+            if named and not is_sensitive_app(cmd.app):
+                limit = round(min(limit + NAMED_MARGIN, 1.0), 2)
+            if score is not None and score >= limit:
+                return Verdict("confirm", f"risk {score:.2f} >= {limit}", score, ms, backend)
             return Verdict("allow", "", score, ms, backend)
         return v or Verdict("allow")
 

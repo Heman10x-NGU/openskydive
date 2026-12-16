@@ -101,12 +101,28 @@ import Testing
         await wait("transcript") { texts.count == 1 }
         // The chunk before the first loud one is kept.
         #expect(texts == ["loud=\(2 * VoiceAudio.chunk) all=\(5 * VoiceAudio.chunk)"])
-        #expect(contexts == [VoiceContext(app: BoundApp(pid: 7, name: "Notes"), focused: .init(isTextField: true, role: "AXTextArea", title: "pid 7"))])
+        #expect(contexts.map(\.app) == [BoundApp(pid: 7, name: "Notes")])
+        #expect(contexts.map(\.focused) == [.init(isTextField: true, role: "AXTextArea", title: "pid 7")])
+        // The log gets the sound's length, the silence that ended it and the waits.
+        let heard = contexts.first?.heard
+        #expect(heard?.speech_ms == 5 * 256 && heard?.pause_ms == 380)
+        #expect((heard?.stt_ms ?? -1) >= 0 && (heard?.wait_ms ?? -1) >= (heard?.stt_ms ?? 0))
         #expect(snapshots.first??.query_id == "q")
         #expect(log == ["start Notes", "ax", "text"])
         await wait("listening again") { e.state == .listening }
         e.toggle()
         #expect(!e.isOn && e.state == .off && source.emit == nil)
+    }
+
+    @Test func soundWithoutWordsLeavesANote() async {
+        struct Mute: SpeechTranscribing { func transcribe(_ samples: [Float]) async throws -> String { " " } }
+        let e = engine(loader: { _, _, _ in VoiceModels(detector: FakeDetector(), transcriber: Mute()) })
+        var notes: [String] = []
+        e.onNote = { notes.append($0) }
+        e.turnOn()
+        await wait("listening") { e.state == .listening }
+        say([loud, loud, quiet, quiet])
+        await wait("note") { notes.contains { $0.contains("no words") } }
     }
 
     @Test func samplesOfAnySizeAreRegroupedIntoChunks() async {
@@ -252,21 +268,32 @@ import Testing
 
     // MARK: With a session
 
-    @Test func speakingInterruptsTheSessionAndBindsTheApp() async {
+    @Test(arguments: [ParakeetVoiceEngine.Mode.handsFree, .holdToTalk]) func onlyTheTalkKeyInterruptsARunningTask(_ mode: ParakeetVoiceEngine.Mode) async {
         var config = SessionConfig()
         config.mode = .background
         let s = ClientSession(config: config)
         let e = engine()
+        e.mode = mode
         s.attach(e)
         e.boundApp = { BoundApp(pid: 777, name: "Notes") }
-        e.turnOn()
-        await wait("listening") { e.state == .listening }
+        var spoke = 0
+        let started = e.onSpeechStarted
+        e.onSpeechStarted = { started?($0); spoke += 1 }
+        if mode == .handsFree {
+            e.turnOn()
+            await wait("listening") { e.state == .listening }
+        }
+        s.executor.bind(to: 111)
         s.queue = [WireCommand(cmdID: "a", line: "wait 5000", mode: "background"), WireCommand(cmdID: "b", line: "press a", mode: "background")]
         s.pump()
         #expect(s.busy)
-        say([loud])
-        await wait("barge-in") { !s.busy }
-        #expect(s.queue.isEmpty && s.inFlight == nil && s.executor.targetPID(at: nil) == 777)
+        if mode == .handsFree { say([loud]) } else { e.turnOn() }
+        await wait("speech") { spoke == 1 }
+        if mode == .handsFree {  // it may be meant for someone else
+            #expect(s.busy && s.queue.count == 1 && s.inFlight != nil && s.executor.targetPID(at: nil) == 111)
+        } else {
+            #expect(!s.busy && s.queue.isEmpty && s.inFlight == nil && s.executor.targetPID(at: nil) == 777)
+        }
         s.userInput(.killAll)  // Esc twice turns the microphone off too
         #expect(!e.isOn && e.state == .off)
     }

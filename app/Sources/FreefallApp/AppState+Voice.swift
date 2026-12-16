@@ -11,6 +11,7 @@ extension AppState {
 
     func turnOn() {
         guard !isOn else { return }
+        AppLog.shared.write("microphone turned on")
         permissions.refresh()
         if liveVideo { startLive() } else { voice.turnOn() }
         if status != .connected && status != .connecting { connect() }
@@ -48,7 +49,11 @@ extension AppState {
     /// first; these add what the app does with them.
     func connectVoice() {
         voice.onLevel = { [weak self] in self?.overlay.model.setMicLevel($0) }
-        voice.onError = { [weak self] in self?.overlay.model.showError($0) }
+        voice.onError = { [weak self] in
+            AppLog.shared.write("voice error: \($0)")
+            self?.overlay.model.showError($0)
+        }
+        voice.onNote = { AppLog.shared.write($0) }
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
         // For the eye only: what is sent, kept and acted on is the final transcript.
         voice.onPartial = { [weak self] in self?.overlay.model.partialTranscript($0) }
@@ -58,15 +63,22 @@ extension AppState {
     private func speechStarted(_ app: BoundApp?) {
         answering = overlay.model.confirm != nil
         overlay.model.speechStarted()
-        // Talking over a question never approves it.
-        overlay.model.answerConfirm(false)
-        session?.bargeIn(app: app)
+        // Talking over a question never approves it. A running task keeps
+        // asking until the words turn out to be meant for it.
+        let deliberate = voice.mode == .holdToTalk
+        if deliberate || session?.working != true { overlay.model.answerConfirm(false) }
+        session?.speechStarted(app: app, deliberate: deliberate)
     }
 
     private func transcribed(_ text: String, _ context: VoiceContext, _ ax: AXResult?) {
         let refused = answering && ConfirmPrompt.isRefusal(text)
         answering = false
-        guard !refused else { return }
+        guard !refused else {
+            AppLog.shared.write("a spoken no answered the question")
+            overlay.model.answerConfirm(false)
+            session?.bargeIn(app: context.app)
+            return
+        }
         if let color = OverlayColor.requested(in: text) {
             overlayColor = color
             return overlay.model.say("Overlay color: \(color.name)")
@@ -74,6 +86,7 @@ extension AppState {
         heard(text, spoken: true)
         overlay.model.transcript(text)
         if status == .connected, session?.sendTranscript(text, context: context, ax: ax) == true { return }
+        AppLog.shared.write("words kept until the brain answers: it is not connected")
         send(later: text)
     }
 

@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Transparent panel covering one screen at screen-saver level. Clicks always
-/// go through it and it never becomes key. `sharingType = .none` keeps it out
-/// of ScreenCaptureKit.
+/// go through it and it never becomes key. The user's screenshots show it;
+/// the planner's frames leave this app out (`Capture.filter`).
 final class OverlayPanel: NSPanel {
     init(screen: NSScreen) {
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -15,7 +15,6 @@ final class OverlayPanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        sharingType = .none
         setFrame(screen.frame, display: false)
     }
     override var canBecomeKey: Bool { false }
@@ -110,17 +109,7 @@ public final class OverlayController {
     /// Another panel of ours that agent clicks may have to pass through.
     public func add(_ panel: ControlPanel) {
         surfaces = surfaces.filter { $0.panel != nil && $0.panel !== panel } + [WeakPanel(panel: panel)]
-        panel.sharingType = visibleToCapture ? .readOnly : .none
     }
-
-    /// Include our panels in screen capture, for screenshots of OpenSkydive itself.
-    public func setVisibleToCapture(_ on: Bool) {
-        visibleToCapture = on
-        (panels + surfaces.compactMap(\.panel)).forEach { $0.sharingType = on ? .readOnly : .none }
-    }
-
-    /// True when anything on the pill can reach the model through a frame.
-    public private(set) var visibleToCapture = false
 
     /// Window numbers to exclude from capture by id (belt and braces).
     public var windowNumbers: [Int] { (panels + surfaces.compactMap(\.panel)).map(\.windowNumber) }
@@ -132,7 +121,6 @@ public final class OverlayController {
         }
         panels = zip(NSScreen.screens, ScreenArea.current()).map { screen, area in
             let p = OverlayPanel(screen: screen)
-            p.sharingType = visibleToCapture ? .readOnly : .none
             p.contentView = NSHostingView(rootView: OverlayRootView(model: model, screen: area))
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: true)

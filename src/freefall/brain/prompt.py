@@ -37,6 +37,9 @@ How to work:
 - To open or switch to an app, write open_app "Name", never Spotlight. If that app is not installed, look for another way.
 - After open_app the screenshot follows the app to its display. If feedback says it has no visible window, do not open it again.
 - To navigate to a URL or search YouTube, Google, or GitHub directly, prefer open_url "https://..." over pressing cmd+l, typing, and pressing return.
+- open_url opens a new tab. When the page the user means is already in front (another search on the same site), or they want no new tab, stay in the tab: press cmd+l, type "https://...", press return.
+- Before you type into a field that already holds other text, press cmd+a, so your text replaces it. If it already holds the right text, do not type it again.
+- When the user asks why you did or asked something, answer with say and run nothing else.
 - When the user asks where something is or how to do it, show them with box or label. Those only draw, they never click.
 - Prefer keyboard shortcuts: cmd+l focuses a browser address bar, cmd+t opens a new tab.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return.
@@ -94,9 +97,10 @@ def build_context(
         lines.append("Tasks:\n" + tasks_summary)
     if notes:
         lines.append("Notes: " + " | ".join(notes[-5:]))
-    screen = f"Screenshot: {frame.width}x{frame.height} px"
+    # On the grid no other size is named: smaller planners then write Y in pixels.
+    screen = "Screenshot" if grid else f"Screenshot: {frame.width}x{frame.height} px"
     if d is not None:
-        screen += f" of display {d.display_id} ({d.width_pt:.0f}x{d.height_pt:.0f} pt)"
+        screen += f" of display {d.display_id}" + ("" if grid else f" ({d.width_pt:.0f}x{d.height_pt:.0f} pt)")
     screen += f", captured at t={frame.t:.2f}s"
     if grid:
         screen += "; write every X Y on the 0-1000 grid"

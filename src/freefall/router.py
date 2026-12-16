@@ -198,18 +198,50 @@ def clean_dictation(text: str) -> str:
     return s
 
 
+async def _judged_addressed(text: str, decider: Decider | None, timeout_s: float) -> bool | None:
+    """What the decision model says; None when there is none or it does not answer."""
+    # If FakeDecider has no explicit addressed_to_agent override, fall through to heuristic.
+    if decider is None or (
+        getattr(decider, "name", "") == "fake"
+        and isinstance(getattr(decider, "answers", None), dict)
+        and "addressed_to_agent" not in decider.answers
+    ):
+        return None
+    try:
+        answers = await asyncio.wait_for(decider.decide([dq.addressed_to_agent()], text=text), timeout=timeout_s)
+    except Exception:
+        return None
+    if not answers or answers[0].probability is None:
+        return None
+    return float(answers[0].probability) >= 0.5
+
+
 async def is_addressed_to_agent(
     text: str,
     *,
     focused_is_text: bool = False,
     decider: Decider | None = None,
     timeout_s: float = 1.5,
+    task_running: bool = False,
 ) -> bool:
-    """Return True if `text` is addressed to the Mac assistant, False for ambient bystander talk."""
+    """Return True if `text` is addressed to the Mac assistant, False for ambient bystander talk.
+
+    While a task runs, a wrong yes stops it. Then the decision model judges
+    questions and requests too ("can you pass me the salt?"), and a focused
+    field, often the task's own, proves nothing. Without a model the word
+    rules below decide, as always.
+    """
     s = (text or "").strip()
     if not s:
         return False
-    if focused_is_text:
+    if task_running:
+        if WAKE_RE.search(s):
+            return True
+        # The built-in rules know only a few words: no better than those below.
+        judged = None if getattr(decider, "name", "") == "local" else await _judged_addressed(s, decider, timeout_s)
+        if judged is not None:
+            return judged
+    elif focused_is_text:
         return True
     if IMPERATIVE_RE.search(s):
         return True
@@ -223,27 +255,9 @@ async def is_addressed_to_agent(
     if BYSTANDER_RE.search(s):
         return False
 
-    if decider is not None:
-        # If FakeDecider has no explicit addressed_to_agent override, fall through to heuristic.
-        is_unconfigured_fake = (
-            getattr(decider, "name", "") == "fake"
-            and isinstance(getattr(decider, "answers", None), dict)
-            and "addressed_to_agent" not in decider.answers
-        )
-        if not is_unconfigured_fake:
-            try:
-                answers = await asyncio.wait_for(
-                    decider.decide([dq.addressed_to_agent()], text=s),
-                    timeout=timeout_s,
-                )
-                if answers and answers[0].probability is not None:
-                    return float(answers[0].probability) >= 0.5
-            except Exception:
-                pass
-
     # Built-in fallback heuristic: ambient statements with no imperative/question
     # and not inside a focused text box are treated as bystander commentary.
-    return False
+    return bool(await _judged_addressed(s, decider, timeout_s))
 
 
 MIN_COMMAND_P = 0.6  # typed prose is easy to undo; a sentence run as a command is not
@@ -278,6 +292,7 @@ async def route_utterance(
     fastpath: FastPath | None = None,
     has_paused_task: bool = False,
     timeout_s: float = 1.5,
+    task_running: bool = False,
 ) -> RouteDecision:
     """Bystander filter + 4-way intent router (`dictate | shortcut | ax_click | vision_cua`)."""
     raw = (text or "").strip()
@@ -296,6 +311,7 @@ async def route_utterance(
             focused_is_text=focused_is_text,
             decider=decider,
             timeout_s=timeout_s,
+            task_running=task_running,
         )
         if not addressed:
             return RouteDecision(addressed=False, mode="ignore", text=raw, reason="bystander")

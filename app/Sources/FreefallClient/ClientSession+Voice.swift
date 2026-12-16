@@ -2,15 +2,17 @@ import AppKit
 import Foundation
 import FreefallCore
 
-/// Connects the on-device voice engine to a session: speaking interrupts what
-/// runs, and each finished utterance goes to the brain with its context.
+/// Connects the on-device voice engine to a session: each finished utterance
+/// goes to the brain with its context, and what it asks for replaces what runs.
 extension ClientSession {
     /// Route `voice` into this session. Call again for each new session; the
     /// engine keeps running across reconnects.
     @MainActor public func attach(_ voice: ParakeetVoiceEngine) {
         voice.boundApp = { [weak self] in self?.utteranceApp() }
         voice.prefetchAX = { [weak self] app in await self?.prefetchAX(app) }
-        voice.onSpeechStarted = { [weak self] app in self?.bargeIn(app: app) }
+        voice.onSpeechStarted = { [weak self, weak voice] app in
+            self?.speechStarted(app: app, deliberate: voice?.mode == .holdToTalk)
+        }
         voice.onTranscript = { [weak self] text, context, ax in self?.sendTranscript(text, context: context, ax: ax) }
         stopVoice = { [weak voice] in
             if Thread.isMainThread {
@@ -28,7 +30,14 @@ extension ClientSession {
         return AXSearch.app(target: target, bound: capturer?.bound).map { BoundApp(pid: $0.processIdentifier, name: $0.localizedName ?? target) }
     }
 
-    /// The user began to speak: stop the running action and aim what follows at `app`.
+    /// Something was said. While a task runs it may be meant for someone else,
+    /// so the task goes on until the brain has read the words and says
+    /// "Paused". Holding the talk key is meant for us: `deliberate`.
+    public func speechStarted(app: BoundApp?, deliberate: Bool) {
+        if working, !deliberate { voice.flush() } else { bargeIn(app: app) }
+    }
+
+    /// A new request: stop the running action and aim what follows at `app`.
     public func bargeIn(app: BoundApp?) {
         halt(nack: nil)
         voice.flush()
@@ -60,8 +69,19 @@ extension ClientSession {
     public func sendTranscript(_ text: String, context: VoiceContext, ax: AXResult?) -> Bool {
         guard connection.isOpen else { return false }
         resumeInput()
-        send(EventType.inputTextFinal, finalPayload(text, context: context, ax: ax))
+        send(EventType.inputTextFinal, working ? payloadWhileWorking(text, context: context, ax: ax)
+            : finalPayload(text, context: context, ax: ax))
         return true
+    }
+
+    /// Nothing is aimed at the new app yet: `label` does it when the brain
+    /// pauses the task for these words. They name the display to expect then.
+    func payloadWhileWorking(_ text: String, context: VoiceContext, ax: AXResult?) -> InputTextFinal {
+        nextApp = context.app.map { ($0, clock.now() + Self.judgingTime) }
+        let display = homeDisplay(of: context.app?.pid) ?? captureDisplay
+        var p = finalPayload(text, context: context, ax: ax?.display == display ? ax : nil)
+        p.display = capturing ? display : nil
+        return p
     }
 
     /// The snapshot is dropped when its pixels fit neither the newest frame
@@ -76,7 +96,7 @@ extension ClientSession {
                               appName: context.app?.name ?? "", appPID: context.app?.pid,
                               axSnapshot: fits ? ax : nil, display: captureDisplay,
                               focusedIsAddressBar: context.focused.isAddressBar,
-                              selectedText: selected)
+                              selectedText: selected, heard: context.heard)
     }
 
     // MARK: - ChatGPT sign-in (the answers arrive in `events.auth`)

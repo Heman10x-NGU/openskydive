@@ -223,7 +223,8 @@ final class AppState: ObservableObject {
     /// model and Live video use, as environment variables of that process.
     func brainEnvironment() -> [String: String] {
         let accounts = [brainChoice.keyAccount, decider.keyAccount, Self.liveKey].compactMap { $0 }
-        var out = [DecisionModel.variable: decider.spec(server: deciderServer)]
+        var out = [DecisionModel.variable: decider.spec(server: deciderServer),
+                   "FREEFALL_LOG_SESSIONS": "1", "FREEFALL_RUNS_DIR": AppLog.folder.path]
         for account in accounts { out[account] = KeychainStore.read(account: account) }
         return out
     }

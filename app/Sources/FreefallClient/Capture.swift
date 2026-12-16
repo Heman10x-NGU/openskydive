@@ -203,8 +203,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
             return (SCContentFilter(display: display, including: [app], exceptingWindows: []), false)
         }
         if options.includeOwnWindows { return (SCContentFilter(display: display, excludingWindows: []), false) }
-        // By app as well as by `sharingType`: macOS 26 and later can
-        // capture windows that set only the latter.
+        // By app: our windows stay visible to the user's own screenshots and
+        // recordings, so `sharingType` can't keep them out of the planner's frames.
         let own = content.applications.filter { $0.processID == me }
         return (SCContentFilter(display: display, excludingApplications: own, exceptingWindows: []), own.isEmpty)
     }

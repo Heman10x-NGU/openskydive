@@ -155,6 +155,7 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
+        self._command_rejected = False  # the last interrupt was our own failed command, not the user
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._asked: str | None = None
@@ -289,7 +290,7 @@ class Brain:
             return
         res = await self.executor.execute(cmd, frame)
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
-        if cmd.verb in MUTATING:
+        if cmd.verb in MUTATING and res.error in (None, "ax_uncertain"):  # any other error changed nothing to wait for
             self._last_dispatch_t = timing.dispatched_t
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
@@ -510,9 +511,10 @@ class Brain:
         text_parts: list[str] = []
         timing_obj = None
         turn_nav_stage = 0
+        turn_typed: str | None = None  # typed by the line before; None until the turn has one
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, turn_nav_stage
+            nonlocal n_cmds, turn_nav_stage, turn_typed
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -543,6 +545,9 @@ class Brain:
                     turn_nav_stage = 2
                 else:
                     turn_nav_stage = 0
+                if p.verb != "wait":
+                    p.typed_before = turn_typed
+                    turn_typed = p.args.get("text", "") if p.verb == "type" else ""
                 n_cmds += 1
                 t = ActionTiming(
                     turn=turn,
@@ -746,7 +751,11 @@ class Brain:
                 while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
                     await asyncio.sleep(0.1)
                 self.interrupted.clear()
-                self.feedback.append("The user interrupted; re-check the screen before acting.")
+                if self._command_rejected:
+                    self._command_rejected = False
+                    self.feedback.append("The rest of that turn was skipped. Look at the new screenshot, then try another way.")
+                else:
+                    self.feedback.append("The user interrupted; re-check the screen before acting.")
             turn += 1
             early = None
             if (

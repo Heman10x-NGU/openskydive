@@ -135,6 +135,10 @@ class Command:
     # True when a bare `press return` follows safe URL/search bar navigation
     # (e.g. `press cmd+l`, `type "youtube.com"`, `press return`).
     navigation_return: bool = False
+    # The text the line before a bare `press return` typed; None = no line came before it in this turn.
+    typed_before: str | None = None
+    # Set by the gate: this Return ran without a question because the user asked for it.
+    requested_return: bool = False
 
     def summary(self) -> str:
         return self.raw

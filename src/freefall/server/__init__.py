@@ -91,6 +91,7 @@ class Hub:
                 try:
                     await s.receive(msg)
                 except DryRunOnly as exc:
+                    s.log_fault("event", exc)
                     await s.emit("error", code="dry_run_only", message=str(exc))
                 except (
                     ValueError,
@@ -102,7 +103,8 @@ class Hub:
                     SyntaxError,
                     struct.error,
                     OSError,
-                ):
+                ) as exc:
+                    s.log_fault("event", exc)
                     await s.emit(
                         "error",
                         code="bad_event",

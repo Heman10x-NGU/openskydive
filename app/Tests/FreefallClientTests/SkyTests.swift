@@ -18,9 +18,9 @@ import Testing
 
     @Test func tokensMatchTheDesignSystemInBothAppearances() {
         let tokens: [(Color, UInt32, UInt32)] = [
-            (Sky.panel, 0xF2F7FB, 0x10171E), (Sky.raised, 0xFFFFFF, 0x18222C), (Sky.ink, 0x15232F, 0xE9F1F7), (Sky.ink2, 0x4A6073, 0x9FB2C2),
-            (Sky.live, 0x2C597F, 0x8DBCE0), (Sky.delete, 0xA32A24, 0xF58A7E), (Sky.running, 0x2A855C, 0x3FCF8E), (Sky.onFill, 0xFFFFFF, 0x0B1620),
-            (Sky.wave, 0x749DBD, 0x749DBD), (Sky.crest, 0x2C597F, 0xDCE9F3),
+            (Sky.panel, 0xEDF7FE, 0x0F1A24), (Sky.raised, 0xFFFFFF, 0x172532), (Sky.ink, 0x15232F, 0xE9F1F7), (Sky.ink2, 0x435B6E, 0x9FB2C2),
+            (Sky.live, 0x17598A, 0x8CCBF2), (Sky.delete, 0xA32A24, 0xF58A7E), (Sky.running, 0x2A855C, 0x3FCF8E), (Sky.onFill, 0xFFFFFF, 0x0B1620),
+            (Sky.wave, 0x6DB3E3, 0x6DB3E3), (Sky.crest, 0x17598A, 0xD6ECFB),
             (Sky.captionPanel, 0x10171E, 0x10171E), (Sky.captionInk, 0xE9F1F7, 0xE9F1F7),
         ]
         for (color, light, dark) in tokens {
@@ -85,7 +85,7 @@ import Testing
     }
 
     @Test func overlayPresets() {
-        #expect(OverlayColor.allCases.map(\.hex) == [0x8DBCE0, 0x3FCF8E, 0xF0B83A, 0xFF7C93, 0xFFFFFF])
+        #expect(OverlayColor.allCases.map(\.hex) == [0x8CCBF2, 0x3FCF8E, 0xF0B83A, 0xFF7C93, 0xFFFFFF])
         #expect(OverlayColor.allCases.map(\.stroke) == [2, 2, 2, 2, 3])
         // Every stroke has an edge: 60% dark, or solid black for high contrast.
         #expect(abs(rgba(OverlayColor.cyan.edge, dark: false).alpha - 0.6) < 0.005 && rgba(OverlayColor.cyan.edge, dark: false).hex == 0x10171E)

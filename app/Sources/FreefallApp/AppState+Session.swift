@@ -66,6 +66,7 @@ extension AppState {
     }
 
     private func lostConnection(_ why: String) {
+        AppLog.shared.write("no brain: \(why)")
         closeSession()
         brainNote = why
         status = .unreachable(why)
@@ -141,7 +142,10 @@ extension AppState {
         s.events.auth = { auth(($0, $1)) }
         let stopped: (()) -> Void = current { me, _ in me.stoppedByUser() }
         s.events.stopped = { stopped(()) }
-        s.events.log = { NSLog("OpenSkydive: %@", $0) }
+        s.events.log = {
+            NSLog("OpenSkydive: %@", $0)
+            AppLog.shared.write($0)
+        }
     }
 
     private func connected() {

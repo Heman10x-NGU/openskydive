@@ -19,7 +19,7 @@ public enum EventType {
     public static let axResult = "ax.result"
     /// One finished utterance, transcribed on this Mac (`InputTextFinal`).
     public static let inputTextFinal = "input.text.final"
-    /// The user started speaking: stop what is running. Empty payload.
+    /// The user interrupts with a new request: stop what is running. Empty payload.
     public static let inputBargeIn = "input.barge_in"
     // Both ways: the client asks with an empty payload, the brain answers with the same type.
     public static let authChatGPTStatus = "auth.chatgpt.status"
@@ -230,6 +230,25 @@ public struct AXResult: Codable, Equatable, Sendable {
     }
 }
 
+/// How long hearing one utterance took, in milliseconds. For the log only.
+public struct HeardTiming: Codable, Equatable, Sendable {
+    /// Sound recorded, the silence at its end included.
+    public var speech_ms: Int
+    /// The silence that ended it; nil when a key did.
+    public var pause_ms: Int?
+    /// From that end until the words were ready to send.
+    public var wait_ms: Int
+    /// The part of `wait_ms` the speech model took.
+    public var stt_ms: Int
+
+    public init(speechMS: Int, pauseMS: Int?, waitMS: Int, sttMS: Int) {
+        speech_ms = speechMS
+        pause_ms = pauseMS
+        wait_ms = waitMS
+        stt_ms = sttMS
+    }
+}
+
 /// One utterance with what the user was looking at when they began to speak,
 /// so the brain can pick dictation, a shortcut, an AX click or vision.
 public struct InputTextFinal: Codable, Equatable, Sendable {
@@ -247,8 +266,9 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
     public var focused_is_address_bar: Bool?
     /// Text currently highlighted in the focused element (capped to 400 chars; nil when empty or secure).
     public var selected_text: String?
+    public var heard: HeardTiming?
     public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil,
-                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil) {
+                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil) {
         self.text = text
         focused_is_text = focusedIsText
         focused_role = focusedRole
@@ -258,6 +278,7 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
         self.display = display
         focused_is_address_bar = focusedIsAddressBar
         selected_text = selectedText
+        self.heard = heard
     }
 }
 

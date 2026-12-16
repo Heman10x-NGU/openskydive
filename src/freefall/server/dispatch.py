@@ -13,10 +13,29 @@ from ..safety.gate import SafetyGate, Verdict, _norm_keys, is_chat_or_mail_app, 
 
 
 APP_NOT_INSTALLED = "app_not_installed"  # the client's error for an unknown app name
+# Client errors (the part before any ":") after which the planner looks again and tries
+# another way. Every other error ends the task: "cancelled" is a stop, and a missing
+# permission, mode or answer will not heal by itself.
+RETRY_ERRORS = frozenset({
+    APP_NOT_INSTALLED, "ax_uncertain", "bad_app_name", "bad_command", "bad_url", "no_frame_mapping", "no_screen",
+    "no_target_app", "no_window", "off_target_window", "open_failed", "open_timeout", "own_control", "target_changed",
+    "tile_failed",
+})
+# The ones that say for sure that nothing was clicked.
+MISSED_CLICK = frozenset({
+    "no_frame_mapping", "no_target_app", "no_window", "off_target_window", "stale_target", "target_changed",
+})
+MAX_FAILURES = 3  # in a row, then the task ends
+MAY_HAVE_WORKED = "It may have worked anyway: the app was slow to answer. Repeat it only if the new screenshot shows no effect."
 NO_WINDOW = (
     '"{app}" is open but shows no window on any screen. It may be on another Space. '
     "Do not run open_app for it again: try press cmd+n, or tell the user with say."
 )
+
+
+def error_code(error: str) -> str:
+    """The client's error without its explanation ("own_control: ..." -> "own_control")."""
+    return error.partition(":")[0]
 
 
 def display_id(value) -> int | None:
@@ -139,6 +158,7 @@ class WireGate(SafetyGate):
             summary=cmd.raw + label_part + held_part,
             countdown_s=10,
         )
+        s.log("confirm_reply", approved=approved is True, timed_out=approved is None)
         await s.label("Working")
         return approved is True
 
@@ -153,6 +173,9 @@ class WireGate(SafetyGate):
             for app in (self.s.current_app(), self.s.bound_app):
                 if is_sensitive_app(app) or is_chat_or_mail_app(app):
                     return Verdict("confirm", f"bare return in {app!r}", v.risk, v.decision_ms, v.backend)
+            # Judged while the model still wrote: an app opened since then may not be an AI app.
+            if cmd.requested_return and not self._asked_for_return(cmd, self.s.current_app()):
+                return Verdict("confirm", "bare return outside search field", v.risk, v.decision_ms, v.backend)
         return super().ordered_verdict(cmd, v)
 
     async def finalize(self, cmd, v):
@@ -240,6 +263,7 @@ class WireSink(Executor):
         s.validate_mode(s.mode)
         # An anchored scroll has no point of its own: the client finds the window.
         if frame is not None and not cmd.anchor and stale(cmd, frame, s.ring.newest(), s.clock.now()):
+            s.log("result", cmd_id=s.cmd_id, ok=False, error="stale_target")
             return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit(
@@ -266,6 +290,8 @@ class WireSink(Executor):
             item["target"] = dict(x=cmd.args["x"], y=cmd.args["y"], display=s.display)
         await s.label("Working")
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        if not reply:
+            s.log("result", cmd_id=s.cmd_id, ok=False, error="no acknowledgement")
         if not reply or reply.get("ok") is not True:
             return ExecResult(
                 cmd, error=(reply or {}).get("error") or "no acknowledgement"
@@ -294,6 +320,8 @@ class WireSink(Executor):
 
 
 class SessionBrain(Brain):
+    _failures = 0  # commands in a row that failed with one of RETRY_ERRORS
+
     async def _dispatch(self, cmd, timing, frame, assessment=None):
         if cmd.verb == "point":
             # Not sent to the client: the pointer lane returns lines, and each
@@ -317,14 +345,23 @@ class SessionBrain(Brain):
         # The values are strings, and "false" is truthy.
         if cmd.verb == "open_app" and not error and not denied and self.executor.observed.get("window_visible") == "false":
             self.feedback.append(NO_WINDOW.format(app=cmd.args["app"]))
+        if not error and not denied and cmd.verb in MUTATING:
+            self._failures = 0
         if error or denied:
             self._done_summary = None
+            self._command_rejected = True
             self.interrupt("command rejected")
             if error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
-            elif error != APP_NOT_INSTALLED:  # for that one the next turn finds another way
+            elif denied or error_code(error) not in RETRY_ERRORS:
                 self.killswitch.trigger("command failed or denied")
+            else:
+                self._failures += 1
+                if self._failures >= MAX_FAILURES:
+                    self.killswitch.trigger(f"{MAX_FAILURES} commands in a row failed")
+                elif error == "ax_uncertain":
+                    self.feedback.append(MAY_HAVE_WORKED)
 
     async def report(self, timing):
         c = timing.clocks()

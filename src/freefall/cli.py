@@ -512,6 +512,26 @@ def cmd_replay(args) -> int:
     return 0
 
 
+# ------------------------------------------------------------------------ log
+def cmd_log(args) -> int:
+    from .report import APP_LOG, format_report, read_lines
+    from .telemetry import read_run
+
+    path = Path(args.path).expanduser()
+    if path.is_dir():
+        files = sorted(path.glob("s_*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+        files = [p for p in files if '"heard"' in p.read_text(encoding="utf-8")] or files
+    else:
+        files = [path] if path.exists() else []
+    if not files:
+        print(f"no session logs in {path}")
+        return 1
+    for p in reversed(files[: args.sessions]):
+        print(f"{p}")
+        print(format_report(read_run(p), read_lines(p.parent / APP_LOG)))
+    return 0
+
+
 # ----------------------------------------------------------------------- bench
 def cmd_bench(args) -> int:
     if args.target == "live":
@@ -590,6 +610,11 @@ def build_parser() -> argparse.ArgumentParser:
     rp = sub.add_parser("replay", help="print a recorded run (JSONL) with its timing table")
     rp.add_argument("run", nargs="?", default="runs", help="run file or runs/ directory (latest)")
     rp.set_defaults(func=cmd_replay)
+
+    lg = sub.add_parser("log", help="show what the app did with each request, step by step with times")
+    lg.add_argument("path", nargs="?", default="~/Library/Logs/OpenSkydive/sessions", help="a session log, or the folder")
+    lg.add_argument("-n", "--sessions", type=int, default=1, help="how many of the newest sessions")
+    lg.set_defaults(func=cmd_log)
 
     b = sub.add_parser("bench", help="measure capture and provider latency, or Live mode vs the planner (bench live)")
     common(b)

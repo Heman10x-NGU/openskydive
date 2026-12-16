@@ -78,6 +78,15 @@ public final class ClientSession {
     private var frameSeq: UInt32 = 0
     /// The label the brain set last: whether a task runs.
     private var label: String?
+    /// The app of words said while a task ran, until the brain judged them.
+    var nextApp: (app: BoundApp, until: Double)?
+    /// The brain answers well within this; a later "Paused" has another cause.
+    static let judgingTime = 4.0
+    /// A task or a command runs, or waits for an answer.
+    public var working: Bool { busy || !Self.isIdle(label) }
+    private static func isIdle(_ label: String?) -> Bool {
+        label == nil || label == AgentLabel.listening.rawValue || label == AgentLabel.paused.rawValue
+    }
     private let simulation = Executor(mode: .dryRun)
     private var generation = UUID()
 
@@ -253,17 +262,19 @@ public final class ClientSession {
     /// target app only that app's window counts, whatever `pid` is.
     @discardableResult
     func followDisplay(of pid: pid_t?) -> CGDirectDisplayID {
-        guard config.targetApp != nil else {
-            let id = Displays.target(window: pid.flatMap(executor.frontWindow), displays: executor.displays()).id
-            capturer?.follow(id)
-            return id
-        }
-        let home = capturer?.bound.flatMap { executor.frontWindow($0.pid) }
-            .flatMap { DisplayPicker.owner(of: $0, displays: executor.displays()) }
         // No window to follow: what is captured now stays.
-        guard let home else { return capturer?.captured?.id ?? Displays.main.id }
-        capturer?.follow(home.id)
-        return home.id
+        guard let home = homeDisplay(of: pid) else { return capturer?.captured?.id ?? Displays.main.id }
+        capturer?.follow(home)
+        return home
+    }
+
+    /// The display `followDisplay` would capture; nil when it changes nothing.
+    func homeDisplay(of pid: pid_t?) -> CGDirectDisplayID? {
+        guard config.targetApp != nil else {
+            return Displays.target(window: pid.flatMap(executor.frontWindow), displays: executor.displays()).id
+        }
+        return capturer?.bound.flatMap { executor.frontWindow($0.pid) }
+            .flatMap { DisplayPicker.owner(of: $0, displays: executor.displays()) }?.id
     }
 
     /// The display the brain should expect frames of; nil without capture.
@@ -289,7 +300,7 @@ public final class ClientSession {
     /// While a task runs in Background the user works elsewhere, and the
     /// planner keeps its display.
     static func followsActivation(mode: InputMode, label: String?) -> Bool {
-        mode == .drive || label == nil || label == AgentLabel.listening.rawValue || label == AgentLabel.paused.rawValue
+        mode == .drive || isIdle(label)
     }
 
     private func watchDisplays() {
@@ -384,6 +395,7 @@ public final class ClientSession {
         if busy {
             bargeIn(app: app)
         } else {
+            nextApp = nil
             executor.bind(to: app?.pid)
             followDisplay(of: app?.pid)
         }
@@ -519,7 +531,14 @@ public final class ClientSession {
             }
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
-                if l.label == "Paused" || l.label == "Listening" { halt(nack: nil) }
+                if l.label == "Paused" || l.label == "Listening" {
+                    let next = l.label == "Paused" ? nextApp : nil
+                    halt(nack: nil)
+                    if let next, clock.now() < next.until {
+                        executor.bind(to: next.app.pid)
+                        followDisplay(of: next.app.pid)
+                    }
+                }
                 label = l.label
                 overlay?.model.setLabel(l.label, detail: l.detail)
                 events.label(l)
@@ -726,11 +745,9 @@ public final class ClientSession {
         busy = !queue.isEmpty
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
-        // While the model may see Freefall the pill can land in a frame, so
-        // it then shows the error without the name.
         if let note = out.localNote {
             events.log("cmd \(cmd.cmd_id): \(note)")
-            if let o = overlay { o.model.showError(o.visibleToCapture ? "Blocked by another app" : note) }
+            overlay?.model.showError(note)
         }
         events.commandDone(cmd, out)
         if !queue.isEmpty {
@@ -771,6 +788,7 @@ public final class ClientSession {
     func halt(nack scope: NackScope?) {
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
+        nextApp = nil
         if scope == .escape { voice.flush() }
         inFlight = nil
         busy = false

@@ -135,6 +135,14 @@ OPEN_URL_VERB_RE = re.compile(
     r"^(?:open|go\s+to|navigate\s+to|visit|browse\s+to|launch)\s+(?P<target>.+)$",
     re.I,
 )
+# How people ask for a site. Used for sites only: the rest must be a known site
+# or a real domain, so "pull up a chair" and "just open it" stay what they are.
+SITE_LEADIN_RE = re.compile(r"^\s*(?:(?:just|uh+|um+|yeah|yes)\b\s*,?\s*)+", re.I)
+SITE_VERB_RE = re.compile(r"^(?:(?:open|pull|bring)\s+up|take\s+me\s+to)\s+", re.I)
+SITE_TAIL_RE = re.compile(r"(?:\s+(?:for\s+me|in\s+(?:a\s+)?new\s+tab|in\s+(?:my|the)\s+browser))+$", re.I)
+SITE_NOUN_RE = re.compile(r"^(?:the|my)\s+|\s+(?:website|site|homepage)$", re.I)
+# Without "me" and "app", which are words: "open settings dot app".
+SPOKEN_DOT_RE = re.compile(rf"\s+dot\s+({'|'.join(sorted(VALID_TLDS - {'me', 'app'}))})\b", re.I)
 _MID_BROWSER = r"(?:\s+(?:in|on|using)\s+(?P<mid_browser>[^,.;]+?))?"
 YOUTUBE_SEARCH_RE = re.compile(
     r"^(?:"
@@ -415,7 +423,8 @@ class FastPath:
         return m.group("head").strip(), browser
 
     def _parse_open_url(self, norm: str) -> tuple[str, str | None] | None:
-        s = self._strip_nav_leadin(norm)
+        s = self._strip_nav_leadin(SITE_LEADIN_RE.sub("", self._strip_nav_leadin(norm)))
+        s = SITE_VERB_RE.sub("open ", s)
         if not s:
             return None
         head, browser = self._extract_browser_suffix(s)
@@ -442,10 +451,13 @@ class FastPath:
                 return (url, resolved_browser) if url is not None else None
 
         # 2. Direct URL / domain navigation (and generic well-known sites)
-        m = OPEN_URL_VERB_RE.match(head)
+        if browser is None:
+            head, browser = self._extract_browser_suffix(SITE_TAIL_RE.sub("", s))
+        m = OPEN_URL_VERB_RE.match(SITE_TAIL_RE.sub("", head))
         if not m:
             return None
-        target = m.group("target").strip().strip("\"'“”")
+        target = SITE_NOUN_RE.sub("", m.group("target").strip().strip("\"'“”"))
+        target = re.sub(r"^you\s+tube\b", "youtube", SPOKEN_DOT_RE.sub(r".\1", target), flags=re.I)
         if not target:
             return None
         low_target = " ".join(target.lower().split())
