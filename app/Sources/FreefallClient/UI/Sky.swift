@@ -53,9 +53,13 @@ public enum Sky {
     /// The fill of a selected segment, a sidebar row or a lit button, under `ink` or `live`.
     public static let selected = Color(light: 0x749DBD, dark: 0x749DBD, lightAlpha: 0.26, darkAlpha: 0.26)
 
-    /// Callouts sit on other apps, so their caption colors ignore the appearance.
+    /// Callouts and answer cards sit on other apps, so their colors ignore the appearance.
     public static let captionPanel = Color(nsColor: NSColor(hex: 0x10171E))
     public static let captionInk = Color(nsColor: NSColor(hex: 0xE9F1F7))
+    /// Subtle edge on dark overlay cards (`AnswerCard`, `CaptionView`), stronger with Increase Contrast.
+    public static func captionBorder(increasedContrast: Bool = false) -> Color {
+        Color(nsColor: NSColor(hex: 0xFFFFFF, alpha: increasedContrast ? 0.45 : 0.14))
+    }
 
     public static let body = Font.system(size: 13), strong = Font.system(size: 13, weight: .semibold)
     /// The command bar.
@@ -186,7 +190,7 @@ struct SkySurface: ViewModifier {
 }
 
 extension View {
-    /// The surface of the pill, the popover and answer cards.
+    /// The surface of the pill and the popover.
     /// Circular corners make a capsule.
     public func skySurface(radius: CGFloat = Sky.Radius.panel, corners: RoundedCornerStyle = .continuous) -> some View {
         modifier(SkySurface(radius: radius, corners: corners))

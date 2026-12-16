@@ -36,6 +36,12 @@ import Testing
         }
         #expect(rgba(Sky.hairline(increasedContrast: false), dark: false).hex == 0x15232F)
         #expect(rgba(Sky.hairline(increasedContrast: false), dark: true).hex == 0xE9F1F7)
+        for dark in [false, true] {
+            let normal = rgba(Sky.captionBorder(increasedContrast: false), dark: dark)
+            let strong = rgba(Sky.captionBorder(increasedContrast: true), dark: dark)
+            #expect(normal.hex == 0xFFFFFF && abs(normal.alpha - 0.14) < 0.005)
+            #expect(strong.hex == 0xFFFFFF && abs(strong.alpha - 0.45) < 0.005)
+        }
     }
 
     @Test func textColorsKeepTheirContrastOnThePanel() {
@@ -75,6 +81,7 @@ import Testing
             }
         }
         #expect(contrast(Sky.captionInk, Sky.captionPanel, dark: false) >= 7)
+        #expect(contrast(Sky.captionInk, Sky.captionPanel, dark: true) >= 7)
     }
 
     @Test func overlayPresets() {

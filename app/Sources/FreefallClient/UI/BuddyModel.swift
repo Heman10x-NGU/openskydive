@@ -19,7 +19,10 @@ public final class BuddyModel: ObservableObject {
     /// The answer card.
     public struct Bubble: Equatable {
         public enum Style: Equatable { case transcript, say }
+        /// Baseline hold time for short answers, seconds.
         public static let lifetime = 7.0
+        /// Upper bound for long multi-sentence answers, seconds.
+        public static let maxLifetime = 14.0
         static let fade = 0.2
         public var text: String
         public var style: Style
@@ -31,6 +34,14 @@ public final class BuddyModel: ObservableObject {
             self.start = start
         }
 
+        /// Hold time in seconds: 7 s for short replies, scaling with word count up to 14 s.
+        public static func duration(for text: String) -> Double {
+            let words = text.split(whereSeparator: \.isWhitespace).count
+            return min(maxLifetime, max(lifetime, 4.0 + Double(words) * 0.25))
+        }
+
+        public var duration: Double { Self.duration(for: text) }
+
         /// Characters of a type-on at `time` (22 ms each, 0.9 s at most). The
         /// answer card shows its whole text at once.
         public func visible(at time: Double) -> Int {
@@ -38,10 +49,10 @@ public final class BuddyModel: ObservableObject {
             let per = min(0.022, 0.9 / Double(max(1, text.count)))
             return min(text.count, Int((time - start) / per))
         }
-        public func expired(at time: Double) -> Bool { style == .say && time >= start + Self.lifetime }
+        public func expired(at time: Double) -> Bool { style == .say && time >= start + duration }
         public func opacity(at time: Double) -> Double {
-            guard style == .say, time > start + Self.lifetime else { return 1 }
-            return max(0, 1 - (time - start - Self.lifetime) / Self.fade)
+            guard style == .say, time > start + duration else { return 1 }
+            return max(0, 1 - (time - start - duration) / Self.fade)
         }
     }
 
@@ -198,10 +209,11 @@ public final class BuddyModel: ObservableObject {
         onWake?()
     }
 
-    /// An answer to read. A longer version of the one on screen replaces it.
+    /// An answer to read. A new answer replaces the one on screen.
     public func say(_ text: String) {
-        guard !text.isEmpty else { return }
-        bubble = Bubble(text: text, style: .say, start: Self.now)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        bubble = Bubble(text: trimmed, style: .say, start: Self.now)
         calloutApp = frontApp()
         onWake?()
     }
@@ -211,6 +223,7 @@ public final class BuddyModel: ObservableObject {
         guard !text.isEmpty else { return }
         notice = nil
         hearing = nil
+        bubble = nil
         heard = Heard(text: text, until: Self.now + Self.heardFor)
         onWake?()
     }
@@ -220,6 +233,7 @@ public final class BuddyModel: ObservableObject {
         hearing = nil
         heard = nil
         notice = nil
+        bubble = nil
     }
 
     /// What the user said so far. Only the pill and the command bar show it.

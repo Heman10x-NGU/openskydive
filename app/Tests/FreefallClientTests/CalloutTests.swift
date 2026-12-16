@@ -122,4 +122,53 @@ import Testing
         #expect(m.ink.isEmpty && m.bubble == nil)
         #expect(m.pace == .rest)  // nothing left to time
     }
+
+    @Test func answerCardDurationScalesWithWordCountAndCaps() {
+        let short = BuddyModel.Bubble(text: "Done.", style: .say, start: 0)
+        #expect(short.duration == BuddyModel.Bubble.lifetime)
+        #expect(!short.expired(at: 6.9) && short.expired(at: 7.0))
+
+        let mediumText = Array(repeating: "word", count: 24).joined(separator: " ")
+        let medium = BuddyModel.Bubble(text: mediumText, style: .say, start: 0)
+        #expect(medium.duration == 10.0)
+        #expect(!medium.expired(at: 9.9) && medium.opacity(at: 9.9) == 1)
+        #expect(medium.expired(at: 10.0))
+
+        let longText = Array(repeating: "word", count: 80).joined(separator: " ")
+        let long = BuddyModel.Bubble(text: longText, style: .say, start: 0)
+        #expect(long.duration == BuddyModel.Bubble.maxLifetime)
+        #expect(!long.expired(at: 13.9) && long.expired(at: 14.0))
+    }
+
+    @Test func answerCardDismissesOnNextUtteranceAndIgnoresBlankText() {
+        let m = BuddyModel()
+        m.say("   \n  ")
+        #expect(m.bubble == nil)
+
+        m.say("First answer.")
+        #expect(m.bubble?.text == "First answer.")
+        m.speechStarted()
+        #expect(m.bubble == nil)
+
+        m.say("Second answer.")
+        #expect(m.bubble?.text == "Second answer.")
+        m.transcript("open Safari")
+        #expect(m.bubble == nil)
+    }
+
+    @Test func calloutsAndAnswerCardPlaceCleanlyOnSecondaryDisplay() {
+        let secondary = CGRect(x: -1440, y: 25, width: 1440, height: 875)
+        let inset = secondary.insetBy(dx: CalloutLayout.margin, dy: CalloutLayout.margin)
+        let topPill = CGRect(x: -756, y: 31, width: 72, height: 32)
+        let topCard = AnswerCard.area(pill: topPill, visible: secondary)
+        #expect(topCard.below && inset.contains(topCard.rect))
+
+        let bottomPill = CGRect(x: -120, y: 800, width: 72, height: 32)
+        let bottomCard = AnswerCard.area(pill: bottomPill, visible: secondary)
+        #expect(!bottomCard.below && inset.contains(bottomCard.rect))
+
+        let target = CGRect(x: -1430, y: 40, width: 80, height: 24)
+        let caption = CalloutLayout.place(size, at: target, visible: secondary, others: [])
+        #expect(inset.contains(caption.frame))
+    }
 }

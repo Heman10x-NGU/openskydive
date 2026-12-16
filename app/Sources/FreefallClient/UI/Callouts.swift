@@ -154,8 +154,10 @@ struct CaptionView: View {
     let place: CalloutLayout.Caption
     let color: OverlayColor
     private static let dot: CGFloat = 5
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous)
         ZStack(alignment: .topLeading) {
             Color.clear.calloutStroke(leader, color, width: Sky.lineWidth)
             Circle().fill(color.color)
@@ -166,7 +168,9 @@ struct CaptionView: View {
                 .lineLimit(CalloutLayout.maxLines)
                 .padding(.horizontal, CalloutLayout.padding.width)
                 .frame(width: place.frame.width, height: place.frame.height, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.captionPanel))
+                .background(shape.fill(Sky.captionPanel))
+                .overlay { shape.strokeBorder(Sky.captionBorder(increasedContrast: contrast == .increased), lineWidth: 1) }
+                .shadow(color: .black.opacity(0.24), radius: 6, y: 2)
                 .position(x: place.frame.midX, y: place.frame.midY)
         }
     }
@@ -239,20 +243,27 @@ public struct CalloutSample: View {
     }
 }
 
-/// An answer to read, instead of speech.
+/// An answer to read, instead of speech. Always dark with white text so it
+/// reads cleanly over light webpages and dark apps alike.
 struct AnswerCard: View {
     static let width: CGFloat = 360
     static let maxLines = 14
     let text: String
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        Text(text).font(Sky.body).foregroundStyle(Sky.ink)
+        let shape = RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous)
+        Text(text).font(Sky.body).foregroundStyle(Sky.captionInk)
+            .lineSpacing(3)
             .lineLimit(Self.maxLines)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Sky.Space.l)
+            .padding(.horizontal, Sky.Space.l)
+            .padding(.vertical, Sky.Space.m)
             .frame(width: Self.width)
-            .skySurface()
+            .background { shape.fill(Sky.captionPanel) }
+            .overlay { shape.strokeBorder(Sky.captionBorder(increasedContrast: contrast == .increased), lineWidth: 1) }
+            .shadow(color: .black.opacity(0.32), radius: 14, x: 0, y: 5)
     }
 
     /// Where the card hangs: under the pill, or over it in the lower half of
