@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import FreefallApp
 @testable import FreefallClient
 @testable import FreefallCore
 
@@ -36,6 +37,40 @@ import Testing
         #expect(s.lastState == nil)  // so the next tick sends it even when nothing moved
         #expect(s.statePayload(state)["custom_instructions"] == "Answer in German")
         #expect(s.statePayload(state)["frontmost_app"] == "Notes")
+    }
+
+    @Test func customWordsTravelWithClientStateAndAreNotTruncated() {
+        let s = ClientSession(config: SessionConfig())
+        let state = ClientState(held: [], frontmostApp: "Notes", pointerX: 1, pointerY: 2)
+        // Omitted when never set
+        #expect(s.statePayload(state)["custom_words"] == nil)
+
+        s.lastState = state
+        let full50 = Dictionary(uniqueKeysWithValues: (1...50).map { i in
+            ("misheard_term_\(String(format: "%02d", i))", "CorrectedTerm_\(String(format: "%02d", i))")
+        })
+        s.customWords = full50
+        #expect(s.lastState == nil)
+        let payload = s.statePayload(state)
+        #expect(payload["custom_words"]?.object?.count == 50)
+        #expect(payload["custom_words"]?["misheard_term_50"]?.string == "CorrectedTerm_50")
+
+        // Clearing previously set words resets lastState and emits {} to clear brain state
+        s.lastState = state
+        s.customWords = [:]
+        #expect(s.lastState == nil)
+        #expect(s.statePayload(state)["custom_words"] == .object([:]))
+
+        // AppState persists customWords under UserDefaults key "customWords" (default "")
+        let domain = "dev.openskydive.test.customwords.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let appState = AppState(defaults: defaults, history: nil)
+        #expect(appState.customWords == "")
+        appState.customWords = "Diya -> Dia\nkivi = Kivi"
+        #expect(defaults.string(forKey: "customWords") == "Diya -> Dia\nkivi = Kivi")
+        let reloaded = AppState(defaults: defaults, history: nil)
+        #expect(reloaded.customWords == "Diya -> Dia\nkivi = Kivi")
     }
 
     // MARK: Callouts from the brain

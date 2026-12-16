@@ -76,4 +76,71 @@ import Testing
         #expect(throws: MediaFrame.DecodeError.tooShort) { try MediaFrame.decode(Data([1, 2])) }
         #expect(throws: MediaFrame.DecodeError.unknownKind(9)) { try MediaFrame.decode(Data(repeating: 9, count: 13)) }
     }
+
+    @Test func inputTextFinalSelectedTextEncoding() throws {
+        let withSel = InputTextFinal(text: "explain this", focusedIsText: false, focusedRole: "AXWebArea",
+                                     appName: "Dia", selectedText: "let x = 42")
+        let encWith = try JSONValue.from(withSel)
+        #expect(encWith["selected_text"]?.string == "let x = 42")
+
+        let withoutSel = InputTextFinal(text: "scroll down", focusedIsText: false, focusedRole: "AXWebArea", appName: "Dia")
+        let raw = String(decoding: try JSONEncoder().encode(withoutSel), as: UTF8.self)
+        #expect(!raw.contains("selected_text"))
+    }
+
+    @Test func customWordsParsingFormattingAndCaps() {
+        let raw = """
+        # comment line
+          # indented comment
+
+        the uh = Dia
+        kivi = Kivi
+        Diya -> Dia
+        missing separator line
+        = empty key
+        empty val =
+        only arrow ->
+        -> missing left
+        spaced key   ->   spaced value = kept
+        """
+        let parsed = CustomWords.parse(raw)
+        #expect(parsed == [
+            "the uh": "Dia",
+            "kivi": "Kivi",
+            "Diya": "Dia",
+            "spaced key": "spaced value = kept",
+        ])
+
+        // 80-char cap on both key and value
+        let longKey = String(repeating: "k", count: 100)
+        let longVal = String(repeating: "v", count: 100)
+        let capped = CustomWords.parse("\(longKey) = \(longVal)")
+        #expect(capped.count == 1)
+        #expect(capped.keys.first?.count == 80)
+        #expect(capped.values.first?.count == 80)
+
+        // 50-entry cap
+        let many = (1...65).map { "word\($0) = Fix\($0)" }.joined(separator: "\n")
+        let bounded = CustomWords.parse(many)
+        #expect(bounded.count == 50)
+        #expect(bounded["word1"] == "Fix1")
+        #expect(bounded["word50"] == "Fix50")
+        #expect(bounded["word51"] == nil)
+
+        // Format round-trip
+        let formatted = CustomWords.format(["Diya": "Dia", "kivi": "Kivi"])
+        #expect(formatted == "Diya = Dia\nkivi = Kivi")
+        #expect(CustomWords.parse(formatted) == ["Diya": "Dia", "kivi": "Kivi"])
+    }
+
+    @Test func clientStateCustomWordsEncoding() throws {
+        let plain = ClientState(held: [], frontmostApp: "Notes", pointerX: 10, pointerY: 20)
+        let plainRaw = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+        #expect(!plainRaw.contains("custom_words"))
+
+        let withWords = ClientState(held: [], frontmostApp: "Notes", pointerX: 10, pointerY: 20,
+                                    customWords: ["Diya": "Dia", "  ": "drop"])
+        let encoded = try JSONValue.from(withWords)
+        #expect(encoded["custom_words"] == ["Diya": "Dia"])
+    }
 }

@@ -252,6 +252,7 @@ class Session:
         self._utterance_worker_task = None
         self._active_utterance_step = None
         self._auth_tasks = set()
+        self._published_tasks: dict[int, tuple[str, str, tuple[str, ...], bool]] = {}
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
 
@@ -402,17 +403,23 @@ class Session:
                 raise ValueError("invalid or oversized PCM16")
             self.audio.extend(payload)
             return
-        if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
+        prev = self.ring.newest()
+        if kind != 1 or (prev and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
-        try:
-            image = Image.open(BytesIO(payload), formats=["JPEG"])
-        except Image.DecompressionBombError as exc:
-            raise ValueError("frame too large") from exc
-        with image as im:
-            if im.width * im.height > 16000000:
-                raise ValueError("frame too large")
-            im.load()
-            w, h = im.size
+        if prev is not None and payload == prev.jpeg:
+            w, h = prev.width, prev.height
+            changed = False
+        else:
+            try:
+                image = Image.open(BytesIO(payload), formats=["JPEG"])
+            except Image.DecompressionBombError as exc:
+                raise ValueError("frame too large") from exc
+            with image as im:
+                if im.width * im.height > 16000000:
+                    raise ValueError("frame too large")
+                im.load()
+                w, h = im.size
+            changed = True
         if self.frame_guard is not None and not self.frame_guard(payload):
             # Dropped before the ring, so no model ever sees it. A tripped
             # guard ends Live and any task at once; a frame of a new size
@@ -430,14 +437,13 @@ class Session:
                 except RuntimeError:
                     work.close()  # no event loop (unit tests)
             return
-        prev = self.ring.newest()
         self.ring.push(
             Frame(
                 payload,
                 w,
                 h,
                 self.clock.now(),
-                changed=not prev or prev.jpeg != payload,
+                changed=changed,
                 meta={"client_ts": ts, "display": self.display},
             ),
             seq=seq,
@@ -452,7 +458,8 @@ class Session:
             if is_stop_phrase(text):
                 await self.stop_spoken()
             elif text.strip() and not self.guard_tripped():
-                await self.start(text)
+                rewritten = self.fastpath.apply_preferences(self.fastpath.apply_custom_words(text))
+                await self.start(rewritten)
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
             await self.emit(
@@ -471,6 +478,7 @@ class Session:
             case "media.frame.meta":
                 if type(d["seq"]) is not int or ("display" in d and display_id(d["display"]) is None):
                     raise ValueError("invalid frame metadata")
+                updated = False
                 for f in self.ring.latest(self.cfg.ring_size):
                     if f.seq == d["seq"]:
                         f.meta.update(
@@ -480,8 +488,11 @@ class Session:
                                 if k in d
                             }
                         )
+                        updated = True
                         if d.get("display") == self.want_display and f.t > self.want_since:
                             self.want_display = None  # it arrived: later switches are not waited for
+                if updated:
+                    self.ring.notify()
                 if "display" in d:
                     self.display = d["display"]  # later frames start with it
             case "input.audio.end":
@@ -514,6 +525,14 @@ class Session:
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
                     raise ValueError("invalid held keys")
+                if "custom_words" in d:
+                    raw_words = d["custom_words"]
+                    if not isinstance(raw_words, dict) or not all(
+                        isinstance(k, str) and isinstance(v, str) for k, v in raw_words.items()
+                    ):
+                        raise ValueError("invalid custom_words")
+                    cleaned_words = self.fastpath.set_custom_words(raw_words)
+                    d = {**d, "custom_words": cleaned_words}
                 before = self.state.get("frontmost_app")
                 self.state.update(d)
                 if self.state.get("frontmost_app") != before:
@@ -576,7 +595,18 @@ class Session:
 
     async def publish_tasks(self):
         for t in self.tasks.list():
-            await self.emit("task.updated", **self.describe(t))
+            notes = self.tasks.notes(t.id)
+            snap = (t.status, t.title, tuple(notes), t.id in self.stopped)
+            if self._published_tasks.get(t.id) == snap:
+                continue
+            if await self.emit(
+                "task.updated",
+                task_id=t.id,
+                title=t.title,
+                state="stopped" if t.id in self.stopped else t.status,
+                notes=notes,
+            ):
+                self._published_tasks[t.id] = snap
 
     def pointer(self):
         """The pointer lane (a separate pointer model) is not part of OpenSkydive.
@@ -585,7 +615,7 @@ class Session:
         """
         return None
 
-    def brain(self, provider=None, decider=None, planning=False):
+    def brain(self, provider=None, decider=None, planning=False, *, selected_text: str = ""):
         """planning=True: the provider writes the lines (a task), not the owner (`act`)."""
         cfg = self.cfg
         decision = get_decider(decider or cfg.decider, cfg)
@@ -602,6 +632,7 @@ class Session:
             printer=lambda _: None,
             pointer=self.pointer(),
             telemetry=self.telemetry,
+            selected_text=selected_text,
             config=BrainConfig(
                 dry_run=self.mode == "dry-run",
                 max_turns=cfg.max_turns,
@@ -614,7 +645,7 @@ class Session:
         )
         if self.state:
             custom = self.state.get("custom_instructions")
-            rest = {k: v for k, v in self.state.items() if k != "custom_instructions"}
+            rest = {k: v for k, v in self.state.items() if k not in {"custom_instructions", "custom_words"}}
             if rest:
                 b.hints.append("Client state (untrusted): " + json.dumps(rest)[:1024])
             if isinstance(custom, str) and custom.strip():
@@ -627,7 +658,7 @@ class Session:
         if self.stopping or self.job and not self.job.done():
             raise ValueError("busy, stop the active task first")
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None):
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, *, selected_text: str = ""):
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
@@ -642,7 +673,7 @@ class Session:
         previous = self.mode
         self.mode = mode or self.mode
         try:
-            b = self.brain(provider, decider, planning=True)
+            b = self.brain(provider, decider, planning=True, selected_text=_sanitize_text(selected_text, 400))
         except Exception:
             self.mode = previous
             raise
@@ -939,6 +970,7 @@ class Session:
         app_name = str(item.get("app_name") or "")
         app_pid = item.get("app_pid")
         ax_snapshot = item.get("ax_snapshot")
+        selected_text = _sanitize_text(item.get("selected_text"), 400)
 
         if not text.strip():
             if explicit:
@@ -964,8 +996,9 @@ class Session:
                 self.last_ax_t = self.clock.now()
         decider = get_decider(self.cfg.decider, self.cfg)
 
-        # 1. Apply live session preference rules (unless this utterance defines one)
-        rewritten = self.fastpath.apply_preferences(text)
+        # 1. Apply custom vocabulary + live session preference rules (unless this utterance defines one)
+        rewritten = self.fastpath.apply_custom_words(text)
+        rewritten = self.fastpath.apply_preferences(rewritten)
 
         # A live session is the one brain while it is on: text goes to it too.
         send_text = getattr(self.live.backend, "send_text", None) if self.live is not None else None
@@ -1048,7 +1081,7 @@ class Session:
                         return
                     # No app has that name ("open Inbox"): the planner can look.
                     if gen == self.generation:
-                        await self.start(rewritten)
+                        await self.start(rewritten, selected_text=selected_text)
                     return
 
             # Strict match_exact AX click (Tier 0) -> Tier 1 Decider AX choice
@@ -1082,7 +1115,7 @@ class Session:
         # 6. Tier 2: Vision Brain
         if gen != self.generation:
             return
-        await self.start(rewritten)
+        await self.start(rewritten, selected_text=selected_text)
 
     async def _handle_auth_event(self, kind: str, data: dict):
         try:

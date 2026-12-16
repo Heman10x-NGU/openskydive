@@ -98,6 +98,21 @@ public final class ClientSession {
     var lastState: ClientState?
     /// The user's standing wishes, sent with `client.state`.
     public var customInstructions = "" { didSet { if customInstructions != oldValue { lastState = nil } } }
+    private var _customWords: [String: String] = [:]
+    private var clearedCustomWords = false
+    /// Word replacements for speech corrections, sent with `client.state`.
+    public var customWords: [String: String] {
+        get { _customWords }
+        set {
+            let sanitized = CustomWords.sanitize(newValue)
+            guard sanitized != _customWords else { return }
+            let hadWords = !_customWords.isEmpty
+            _customWords = sanitized
+            if hadWords && sanitized.isEmpty { clearedCustomWords = true }
+            if !sanitized.isEmpty { clearedCustomWords = false }
+            lastState = nil
+        }
+    }
     var stateTimer: Timer?
 
     public init(config: SessionConfig, overlay: OverlayController? = nil) {
@@ -468,7 +483,9 @@ public final class ClientSession {
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
         let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
                                                hasTarget: config.targetApp != nil, targetPID: targetPID)
-        let s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded())
+        let words: [String: String]? = !_customWords.isEmpty ? _customWords : (clearedCustomWords ? [:] : nil)
+        let s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
+                            customWords: words)
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
@@ -481,6 +498,13 @@ public final class ClientSession {
         guard case .object(var o)? = try? JSONValue.from(s) else { return [:] }
         o["drive_consent"] = .bool(config.driveConsent)
         if !customInstructions.isEmpty { o["custom_instructions"] = .string(customInstructions) }
+        if s.custom_words == nil {
+            if !_customWords.isEmpty {
+                o["custom_words"] = .object(_customWords.mapValues(JSONValue.string))
+            } else if clearedCustomWords {
+                o["custom_words"] = .object([:])
+            }
+        }
         return .object(o)
     }
 

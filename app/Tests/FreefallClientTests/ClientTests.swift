@@ -305,6 +305,44 @@ import Testing
         #expect(seen == [.interrupt, .killAll])
     }
 
+    func flagsEvent(_ flags: CGEventFlags, tag: Int64 = 0) -> CGEvent {
+        let ev = CGEvent(source: nil)!
+        ev.type = .flagsChanged
+        ev.flags = flags
+        ev.setIntegerValueField(.eventSourceUserData, value: tag)
+        return ev
+    }
+
+    @Test func tapIgnoresKarabinerNoOpFlagsChangedButStopsOnRealUserInput() {
+        #expect(UserInputTap.modifierMask.rawValue == InputArbiter.modifierFlagsMask)
+        let tap = UserInputTap(clock: SessionClock())
+        tap.agentBusy = { true }
+        var seen: [InputArbiter.Decision] = []
+        tap.onDecision = { d, _ in seen.append(d) }
+
+        // Karabiner-Elements untagged synthetic flagsChanged with empty or non-modifier flags
+        tap.handle(UserInputTap.observe(.flagsChanged, flagsEvent([]), time: 1.0)!)
+        tap.handle(UserInputTap.observe(.flagsChanged, flagsEvent([.maskNonCoalesced]), time: 1.05)!)
+        #expect(seen.isEmpty)
+
+        // Real modifier press immediately triggers takeover
+        tap.handle(UserInputTap.observe(.flagsChanged, flagsEvent([.maskCommand]), time: 1.1)!)
+        #expect(seen == [.interrupt])
+
+        // Duplicate flagsChanged with unchanged modifier or release back to [] must NOT trigger
+        tap.handle(UserInputTap.observe(.flagsChanged, flagsEvent([.maskCommand]), time: 1.15)!)
+        tap.handle(UserInputTap.observe(.flagsChanged, flagsEvent([]), time: 1.2)!)
+        #expect(seen == [.interrupt])
+
+        // Real keyDown, mouseDown, and sustained mouseMove still immediately interrupt Drive mode
+        tap.handle(UserInputTap.observe(.keyDown, event(.keyDown, key: 0), time: 1.3)!)
+        tap.handle(UserInputTap.observe(.leftMouseDown, event(.leftMouseDown), time: 1.4)!)
+        tap.handle(UserInputTap.observe(.mouseMoved, event(.mouseMoved), time: 1.50)!)
+        tap.handle(UserInputTap.observe(.mouseMoved, event(.mouseMoved), time: 1.55)!)
+        tap.handle(UserInputTap.observe(.mouseMoved, event(.mouseMoved), time: 1.60)!)
+        #expect(seen == [.interrupt, .interrupt, .interrupt, .interrupt])
+    }
+
     // MARK: Audio with generated buffers
 
     func sine(_ freq: Double, rate: Double, seconds: Double, amp: Float) -> AVAudioPCMBuffer {

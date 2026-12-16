@@ -159,7 +159,18 @@ class Config:
         return {f.name: getattr(self, f.name) for f in fields(self)}
 
 
-def _apply(cfg: Config, data: dict[str, Any]) -> None:
+def _is_repo_local_config(p: Path, *, explicit: bool) -> bool:
+    if explicit:
+        return False
+    if p == Path("freefall.toml"):
+        return True
+    try:
+        return p.resolve() == Path("freefall.toml").resolve()
+    except OSError:
+        return False
+
+
+def _apply(cfg: Config, data: dict[str, Any], *, allow_disable_risk: bool = True) -> None:
     names = {f.name for f in fields(cfg)}
     for key, value in data.items():
         key = key.replace("-", "_")
@@ -169,6 +180,13 @@ def _apply(cfg: Config, data: dict[str, Any]) -> None:
         elif key == "base_urls" and isinstance(value, dict):
             cfg.base_urls.update({k: str(v) for k, v in value.items()})
         elif key in names:
+            if (
+                key == "risk_check"
+                and not allow_disable_risk
+                and isinstance(value, str)
+                and value.strip().lower() == "off"
+            ):
+                continue
             setattr(cfg, key, value)
 
 
@@ -186,11 +204,12 @@ def _coerce(current: Any, raw: str) -> Any:
 
 def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None = None) -> Config:
     cfg = Config()
-    paths = [Path(path)] if path else CONFIG_PATHS
+    explicit = path is not None
+    paths = [Path(path)] if explicit else CONFIG_PATHS
     for p in paths:
         if p.is_file():
             with p.open("rb") as fh:
-                _apply(cfg, tomllib.load(fh))
+                _apply(cfg, tomllib.load(fh), allow_disable_risk=not _is_repo_local_config(p, explicit=explicit))
     for f in fields(cfg):
         raw = os.environ.get(f"FREEFALL_{f.name.upper()}")
         if raw is not None and not isinstance(getattr(cfg, f.name), dict):

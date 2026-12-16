@@ -353,8 +353,11 @@ class SessionBrain(Brain):
     def _turn_hints(self, turn, frame):
         if turn != 1:
             return []
+        hints = super()._turn_hints(turn, frame)
         hint = self.executor.s.format_ax_hints(frame, self.task, space=self.space)
-        return [hint] if hint else []
+        if hint:
+            hints.append(hint)
+        return hints
 
     async def _turn(self, turn):
         await self.executor.s.refresh_ax()

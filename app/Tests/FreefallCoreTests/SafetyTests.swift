@@ -89,4 +89,27 @@ import Testing
         h.record(seq: 4, ts: 2.5, changedRect: nil)  // unknown region still counts
         #expect(h.isStale(seq: 1, now: 3.0, point: (100, 100)))
     }
+
+    @Test func arbiterIgnoresNoOpFlagsChangedAndInterruptsOnRealModifier() {
+        let cmd: UInt64 = 0x0010_0000
+        let shift: UInt64 = 0x0002_0000
+        let nonCoalescedOnly: UInt64 = 0x0000_0100
+
+        var a = InputArbiter()
+        // Karabiner-Elements synthetic flagsChanged with empty / non-modifier flags: ignored
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 1.0, modifierFlags: 0), agentBusy: true) == .ignore)
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 1.1, modifierFlags: nonCoalescedOnly), agentBusy: true) == .ignore)
+        #expect(a.lastUserInput == nil)
+
+        // Pressing a real modifier key (Cmd) immediately interrupts
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 2.0, modifierFlags: cmd), agentBusy: true) == .interrupt)
+        // Unchanged flagsChanged while Cmd stays held: ignored
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 2.1, modifierFlags: cmd), agentBusy: true) == .ignore)
+        // Adding Shift while Cmd is held: interrupts
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 2.2, modifierFlags: cmd | shift), agentBusy: true) == .interrupt)
+        // Releasing modifiers back to empty: ignored (and clears tracked flags)
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 2.3, modifierFlags: 0), agentBusy: true) == .ignore)
+        // Pressing Cmd again after release: immediately interrupts again
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 2.4, modifierFlags: cmd), agentBusy: true) == .interrupt)
+    }
 }

@@ -16,6 +16,8 @@ from .commands import Command, validate_app_name, validate_url
 from .live.resolve import exact_click_command
 
 REPEAT_WINDOW_S = 60.0  # people read for a while between scrolls
+CUSTOM_WORDS_MAX = 50
+CUSTOM_WORD_MAX_LEN = 80
 
 NEGATION_RE = re.compile(
     r"\b(?:don['’]?t|do\s+not|not|never|actually|cancel|wait|instead|stop)\b",
@@ -252,6 +254,54 @@ class FastPath:
         self.last_repeatable: tuple[float, str, dict[str, Any]] | None = None
         # normalized trigger -> meaning
         self.preferences: dict[str, str] = {}
+        # user custom vocabulary: spoken phrase -> replacement
+        self.custom_words: dict[str, str] = {}
+        self._custom_words_cache: tuple[tuple[tuple[str, str], ...], re.Pattern[str] | None, dict[str, str]] | None = None
+
+    def set_custom_words(self, words: dict[str, str]) -> dict[str, str]:
+        """Store sanitized custom vocabulary replacements (max 50 entries, non-empty keys <= 80 chars, values <= 80 chars)."""
+        cleaned: dict[str, str] = {}
+        for raw_k, raw_v in words.items():
+            if not isinstance(raw_k, str) or not isinstance(raw_v, str):
+                continue
+            k = raw_k.strip()
+            v = raw_v.strip()
+            if not k or len(k) > CUSTOM_WORD_MAX_LEN or len(v) > CUSTOM_WORD_MAX_LEN:
+                continue
+            cleaned[k] = v
+            if len(cleaned) >= CUSTOM_WORDS_MAX:
+                break
+        self.custom_words = cleaned
+        self._custom_words_cache = None
+        return dict(cleaned)
+
+    def apply_custom_words(self, text: str) -> str:
+        """Apply custom word replacements (longest-key-first, case-insensitive, word-boundary safe)."""
+        if not text or not self.custom_words:
+            return text
+        items = tuple(self.custom_words.items())
+        if self._custom_words_cache is None or self._custom_words_cache[0] != items:
+            lookup: dict[str, str] = {}
+            for raw_k, raw_v in items:
+                if not isinstance(raw_k, str) or not isinstance(raw_v, str):
+                    continue
+                k = raw_k.strip()
+                v = raw_v.strip()
+                if not k or len(k) > CUSTOM_WORD_MAX_LEN or len(v) > CUSTOM_WORD_MAX_LEN:
+                    continue
+                lookup[k.lower()] = v
+                if len(lookup) >= CUSTOM_WORDS_MAX:
+                    break
+            if not lookup:
+                self._custom_words_cache = (items, None, {})
+                return text
+            alts = "|".join(re.escape(k) for k in sorted(lookup, key=len, reverse=True))
+            pattern = re.compile(rf"(?<!\w)(?:{alts})(?!\w)", re.I)
+            self._custom_words_cache = (items, pattern, lookup)
+        _, pattern, lookup = self._custom_words_cache
+        if pattern is None:
+            return text
+        return pattern.sub(lambda m: lookup[m.group(0).lower()], text)
 
     def has_negation(self, text: str) -> bool:
         return bool(NEGATION_RE.search(text or ""))

@@ -84,13 +84,20 @@ class Bridge:
                 writer.close()
             if not line:  # never send it to another brain: it may have run already
                 raise ValueError("OpenSkydive stopped before it answered")
-            response = json.loads(line)
+            try:
+                response = json.loads(line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError("OpenSkydive returned an invalid response") from exc
+            if not isinstance(response, dict):
+                raise ValueError("OpenSkydive returned an invalid response")
             if "error" in response:
                 raise ValueError(response["error"])
             if "value" in response:
                 await self.close()
                 return response["value"]
-            # {"offline": true}: no app is connected to this brain, try the next.
+            if response.get("offline") is True:
+                continue
+            raise ValueError("OpenSkydive returned an invalid response")
         if not self.local:
             self.local = Session(load_config())
         return await self.local.call(op, **args)

@@ -55,6 +55,12 @@ final class AppState: ObservableObject {
             session?.customInstructions = instructions
         }
     }
+    @Published var customWords: String {
+        didSet {
+            defaults.set(customWords, forKey: "customWords")
+            session?.customWords = CustomWords.parse(customWords)
+        }
+    }
     @Published var overlayColor: OverlayColor {
         didSet {
             defaults.set(overlayColor.rawValue, forKey: "overlayColor")
@@ -145,6 +151,7 @@ final class AppState: ObservableObject {
         voice = ParakeetVoiceEngine(version: version)
         mouseSpeed = stored("mouseSpeed", .fast)
         instructions = defaults.string(forKey: "instructions") ?? ""
+        customWords = defaults.string(forKey: "customWords") ?? ""
         overlayColor = stored("overlayColor", .cyan)
         shortcut = defaults.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
         onboarded = defaults.bool(forKey: "onboarded")

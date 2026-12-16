@@ -24,6 +24,12 @@ public final class UserInputTap {
         return types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
     }()
 
+    /// Modifier bits that count as real modifier key presses (ignores non-modifier
+    /// flags such as `maskNonCoalesced` or device-dependent low bits).
+    public static let modifierMask: CGEventFlags = [
+        .maskAlphaShift, .maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn,
+    ]
+
     /// Reduce a CGEvent to what the arbiter needs. Pure; tests feed synthetic events.
     public static func observe(_ type: CGEventType, _ event: CGEvent, time: Double) -> ObservedInput? {
         let kind: ObservedInput.Kind
@@ -39,7 +45,9 @@ public final class UserInputTap {
         default: return nil
         }
         let code = (kind == .keyDown || kind == .keyUp) ? UInt16(event.getIntegerValueField(.keyboardEventKeycode)) : nil
-        return ObservedInput(kind: kind, keyCode: code, userData: event.getIntegerValueField(.eventSourceUserData), time: time)
+        let mods: UInt64? = kind == .flagsChanged ? event.flags.intersection(Self.modifierMask).rawValue : nil
+        return ObservedInput(kind: kind, keyCode: code, userData: event.getIntegerValueField(.eventSourceUserData),
+                             time: time, modifierFlags: mods)
     }
 
     /// Feed one event through the arbiter (also used by tests).

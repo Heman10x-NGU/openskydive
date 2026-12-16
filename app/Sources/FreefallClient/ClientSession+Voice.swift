@@ -70,10 +70,13 @@ extension ClientSession {
     func finalPayload(_ text: String, context: VoiceContext, ax: AXResult?) -> InputTextFinal {
         let mapping = ax.flatMap { prefetched.removeValue(forKey: $0.query_id) }
         let fits = mapping != nil && (mapping == latest || mapping == capturer?.expectedMapping)
+        let selected = context.focused.role == "AXSecureTextField"
+            ? nil : AXSearch.cleanSelectedText(context.focused.selectedText)
         return InputTextFinal(text: text, focusedIsText: context.focused.isTextField, focusedRole: context.focused.role,
                               appName: context.app?.name ?? "", appPID: context.app?.pid,
                               axSnapshot: fits ? ax : nil, display: captureDisplay,
-                              focusedIsAddressBar: context.focused.isAddressBar)
+                              focusedIsAddressBar: context.focused.isAddressBar,
+                              selectedText: selected)
     }
 
     // MARK: - ChatGPT sign-in (the answers arrive in `events.auth`)

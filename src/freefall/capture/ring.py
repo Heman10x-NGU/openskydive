@@ -14,6 +14,29 @@ class FrameRing:
         self._lock = threading.Lock()
         self._seq = 0
         self.last_changed_t: float | None = None
+        self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
+
+    @staticmethod
+    def _resolve_waiter(fut: asyncio.Future[None]) -> None:
+        if not fut.done():
+            fut.set_result(None)
+
+    def _wake_waiters_locked(self) -> None:
+        if not self._waiters:
+            return
+        waiters = self._waiters
+        self._waiters = []
+        for loop, fut in waiters:
+            if not fut.done():
+                try:
+                    loop.call_soon_threadsafe(self._resolve_waiter, fut)
+                except RuntimeError:
+                    pass
+
+    def notify(self) -> None:
+        """Wake active async waiters (e.g. after an in-place frame metadata update)."""
+        with self._lock:
+            self._wake_waiters_locked()
 
     def push(self, frame: Frame, *, seq: int | None = None) -> Frame:
         with self._lock:
@@ -22,6 +45,7 @@ class FrameRing:
             self._frames.append(frame)
             if frame.changed:
                 self.last_changed_t = frame.t
+            self._wake_waiters_locked()
         return frame
 
     def latest(self, n: int = 1) -> list[Frame]:
@@ -52,9 +76,22 @@ class FrameRing:
                 for f in self._frames:
                     if predicate(f):
                         return f
-            if loop.time() >= deadline:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return None
+                fut: asyncio.Future[None] = loop.create_future()
+                entry = (loop, fut)
+                self._waiters.append(entry)
+            try:
+                await asyncio.wait_for(fut, timeout=remaining)
+            except TimeoutError:
                 return None
-            await asyncio.sleep(poll)
+            finally:
+                with self._lock:
+                    try:
+                        self._waiters.remove(entry)
+                    except ValueError:
+                        pass
 
     async def wait_first(self, timeout: float = 5.0) -> Frame | None:
         return await self.wait_for(lambda f: True, timeout)

@@ -297,4 +297,112 @@ import Testing
         #expect(ClientSession.callout(.label(x: 1, y: 2, text: "Hi"))?.shape == "label")
         #expect(ClientSession.callout(.move(x: 1, y: 2)) == nil)
     }
+
+    // MARK: Background axType
+
+    @Test func axTypeAvoidsDuplicatesAndStrayLeadingNewlines() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+
+        // 1) Empty AXTextArea reporting "\n" via AXValue fallback must NOT prepend a stray leading newline,
+        //    and trailing "\n" readback must NOT trigger a nil fallback to pid-events (which duplicates text).
+        #expect(Executor.appendedValue(before: "\n", inserting: "Hello") == "Hello")
+        #expect(Executor.appendedValue(before: "\r\n", inserting: "Hello") == "Hello")
+        #expect(Executor.appendedValue(before: "Line 1\n", inserting: "Line 2") == "Line 1\nLine 2")
+
+        var valueSetCalls: [String] = []
+        var notesBuffer = "\n"
+        let notesOps = Executor.AXTextFieldOps(
+            isSecure: false,
+            value: { notesBuffer },
+            selectedText: { nil },
+            isSettable: { $0 == kAXValueAttribute },
+            set: { attr, val in
+                if attr == kAXValueAttribute, let s = val as? String {
+                    valueSetCalls.append(s)
+                    notesBuffer = s + "\n"  // rich text areas keep a trailing newline
+                    return .success
+                }
+                return .attributeUnsupported
+            },
+            summary: { ["role": "AXTextArea"] }
+        )
+        let notesOut = ex.axType("Hello", field: notesOps, planned: [])
+        #expect(notesOut?.ok == true && notesOut?.via == "ax-value")
+        #expect(valueSetCalls == ["Hello"])
+        #expect(notesBuffer == "Hello\n")
+
+        // 2) AXSelectedText succeeding with smart-quote normalization must NOT fall through to AXValue
+        var setLog: [String] = []
+        var smartBuffer = "Say "
+        let smartOps = Executor.AXTextFieldOps(
+            isSecure: false,
+            value: { smartBuffer },
+            selectedText: { "" },
+            isSettable: { $0 == kAXSelectedTextAttribute || $0 == kAXValueAttribute },
+            set: { attr, val in
+                setLog.append(attr)
+                if attr == kAXSelectedTextAttribute, let s = val as? String {
+                    smartBuffer += s.replacingOccurrences(of: "'", with: "’")
+                    return .success
+                }
+                return .success
+            },
+            summary: { ["role": "AXTextArea"] }
+        )
+        let smartOut = ex.axType("don't", field: smartOps, planned: [])
+        #expect(smartOut?.ok == true && smartOut?.via == "ax-insert")
+        #expect(setLog == [kAXSelectedTextAttribute])
+        #expect(smartBuffer == "Say don’t")
+
+        // 3) Replacing an identical selection ("hello" selected, typing "hello") must NOT duplicate via AXValue
+        var sameLog: [String] = []
+        var sameBuffer = "hello"
+        let sameOps = Executor.AXTextFieldOps(
+            isSecure: false,
+            value: { sameBuffer },
+            selectedText: { "hello" },
+            isSettable: { $0 == kAXSelectedTextAttribute || $0 == kAXValueAttribute },
+            set: { attr, val in
+                sameLog.append(attr)
+                if attr == kAXValueAttribute, let s = val as? String { sameBuffer = s }
+                return .success
+            },
+            summary: { ["role": "AXTextField"] }
+        )
+        let sameOut = ex.axType("hello", field: sameOps, planned: [])
+        #expect(sameOut?.ok == true && sameOut?.via == "ax-insert")
+        #expect(sameLog == [kAXSelectedTextAttribute])
+        #expect(sameBuffer == "hello")
+
+        // 4) Secure text field must succeed on AXSelectedText without reading value/selection or duplicating
+        var secureRead = false
+        var secureLog: [String] = []
+        let secureOps = Executor.AXTextFieldOps(
+            isSecure: true,
+            value: { secureRead = true; return "" },
+            selectedText: { secureRead = true; return "" },
+            isSettable: { $0 == kAXSelectedTextAttribute || $0 == kAXValueAttribute },
+            set: { attr, _ in secureLog.append(attr); return .success },
+            summary: { ["role": "AXSecureTextField"] }
+        )
+        let secureOut = ex.axType("hunter2", field: secureOps, planned: [])
+        #expect(secureOut?.ok == true && secureOut?.via == "ax-insert")
+        #expect(!secureRead && secureLog == [kAXSelectedTextAttribute] && secureOut?.observed["value"] == nil)
+
+        // 5) Silent no-op on AXSelectedText still falls back to AXValue cleanly
+        var fallbackBuffer = "hi"
+        let fallbackOps = Executor.AXTextFieldOps(
+            isSecure: false,
+            value: { fallbackBuffer },
+            selectedText: { "" },
+            isSettable: { $0 == kAXSelectedTextAttribute || $0 == kAXValueAttribute },
+            set: { attr, val in
+                if attr == kAXValueAttribute, let s = val as? String { fallbackBuffer = s }
+                return .success
+            },
+            summary: { ["role": "AXTextField"] }
+        )
+        let fallbackOut = ex.axType(" there", field: fallbackOps, planned: [])
+        #expect(fallbackOut?.ok == true && fallbackOut?.via == "ax-value" && fallbackBuffer == "hi there")
+    }
 }

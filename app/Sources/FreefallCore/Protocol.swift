@@ -245,8 +245,10 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
     public var display: UInt32?
     /// True when the focused element is a browser address bar or search field.
     public var focused_is_address_bar: Bool?
+    /// Text currently highlighted in the focused element (capped to 400 chars; nil when empty or secure).
+    public var selected_text: String?
     public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil,
-                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil) {
+                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil) {
         self.text = text
         focused_is_text = focusedIsText
         focused_role = focusedRole
@@ -255,6 +257,7 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
         ax_snapshot = axSnapshot
         self.display = display
         focused_is_address_bar = focusedIsAddressBar
+        selected_text = selectedText
     }
 }
 
@@ -316,11 +319,14 @@ public struct ClientState: Codable, Equatable, Sendable {
     public var frontmost_app: String?
     public var pointer: Point
     public var ax_focus: Focus?
-    public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil) {
+    public var custom_words: [String: String]?
+    public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
+                customWords: [String: String]? = nil) {
         self.held = held
         self.frontmost_app = frontmostApp
         self.pointer = Point(x: pointerX, y: pointerY)
         self.ax_focus = axFocus.map { Focus(role: $0.role, title: $0.title) }
+        self.custom_words = customWords.map(CustomWords.sanitize)
     }
 }
 

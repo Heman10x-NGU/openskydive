@@ -221,6 +221,33 @@ private struct VoicePane: View {
             }
             VoiceModelView(voice: state.voice)
         }
+        Card {
+            HStack(alignment: .lastTextBaseline) {
+                RowLabel(title: "Custom words", note: "Fix names or jargon your speech model mishears, one per line.")
+                Spacer()
+                Text("\(CustomWords.parse(state.customWords).count) / \(CustomWords.maxEntries)")
+                    .font(Sky.data).foregroundStyle(Sky.ink2)
+            }
+            ZStack(alignment: .topLeading) {
+                if state.customWords.isEmpty {
+                    Text("Diya = Dia\nKivi = Kivi")
+                        .font(Sky.body)
+                        .foregroundStyle(Sky.ink2.opacity(0.6))
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 8)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $state.customWords)
+                    .font(Sky.body)
+                    .scrollContentBackground(.hidden)
+                    .scrollIndicators(.never)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 3)
+            }
+            .frame(height: 92)
+            .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+            .accessibilityLabel("Custom words")
+        }
     }
 }
 

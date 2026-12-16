@@ -99,11 +99,13 @@ class FrameGuard:
         return bool(self.tripped)
 
     def learn(self, size, rects) -> None:
-        r = _rects(rects)
-        if r and isinstance(size, (list, tuple)) and len(size) == 2:
-            self.by_size[(int(size[0]), int(size[1]))] = r
-            if self.unknown == tuple(size):
-                self.unknown = None
+        if not isinstance(size, (list, tuple)) or len(size) != 2:
+            return
+        key = (int(size[0]), int(size[1]))
+        r = _rects(rects or [])
+        self.by_size[key] = r
+        if r and self.unknown == key:
+            self.unknown = None
 
     def __call__(self, jpeg: bytes) -> bool:
         if self.tripped:
@@ -111,7 +113,7 @@ class FrameGuard:
             return False
         with Image.open(BytesIO(jpeg)) as im:
             size = im.size
-            rects = self.by_size.get(size) or self.any_size
+            rects = self.by_size[size] if size in self.by_size else self.any_size
             frac = _lit_outside_rects(im.convert("L"), rects) if rects else 1.0
         ok = bool(rects) and frac <= self.limit
         if len(self.log) < 64:

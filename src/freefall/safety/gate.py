@@ -26,17 +26,23 @@ from ..decide.base import Answer, Decider
 from ..decide.local import LocalDecider
 from ..types import Frame
 
+_PIPE_INTERPRETERS = (
+    r"(?:(?:/[^\s|]*/)?(?:env\s+)?)?"
+    r"(?:(?:ba|z|da|k)?sh|python\d*(?:\.\d+)?|node|perl|ruby|php|osascript)\b"
+)
 DENY_TEXT = re.compile(
     r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
-    r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)",
+    rf"(?:curl|wget)[^|]*\|\s*{_PIPE_INTERPRETERS}|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I,
 )
 # Covers every word LocalDecider.RISKY flags (DENY_TEXT has the shell ones), so a
 # decider that scores a button low never drops a confirmation the built-in rules ask for.
 RISKY_LABEL = re.compile(
-    r"\b(delete|remove|erase|trash|send|sent|submit|buy|purchase|pay|payment|checkout|check\s+out|"
-    r"order|transfer|wire|publish|post|comment|tweet|confirm|unsubscribe|uninstall|format|quit|reset|"
-    r"merge\s+(?:pull\s+request|pr)|(?:squash|rebase)\s+and\s+merge|"
+    r"\b(delete|deleting|remove|removing|erase|erasing|trash|send|sent|sending|"
+    r"submit|submitting|buy|buying|purchase|purchasing|pay|paying|payment|checkout|check\s+out|"
+    r"order|transfer|transferring|wire|wiring|publish|publishing|post|posting|comment|tweet|tweeting|"
+    r"confirm|unsubscribe|unsubscribing|uninstall|uninstalling|format|formatting|quit|reset|resetting|"
+    r"merging|merge\s+(?:pull\s+request|pr)|(?:squash|rebase)\s+and\s+merge|"
     r"drop\s+table|permanently|sign\s*out|log\s*out)\b",
     re.I,
 )
@@ -48,13 +54,16 @@ SAFE_COMMENT_PROMPT_RE = re.compile(
     re.I,
 )
 _COMMENT_ONLY_RE = re.compile(r"^\s*(?:(?:add|leave|write)\s+a\s+)?comment(?:\s+(?:box|field|here))?\s*[.…]*\s*$", re.I)
+# A bare "Formatting" toolbar/menu button opens text styling controls (Notes, Docs, Mail);
+# destructive labels like "Formatting disk" or "Confirm formatting" still match RISKY_LABEL.
+_SAFE_FORMATTING_LABEL_RE = re.compile(r"^\s*formatting\s*$", re.I)
 
 
 def is_risky_label(label: str, role: str = "") -> bool:
     """True if clicking a control with `label` (and optional AX `role`) is risky."""
     if not label:
         return False
-    if SAFE_COMMENT_PROMPT_RE.match(label):
+    if SAFE_COMMENT_PROMPT_RE.match(label) or _SAFE_FORMATTING_LABEL_RE.match(label):
         return False
     if role in TEXT_FIELD_ROLES and _COMMENT_ONLY_RE.match(label):
         return False

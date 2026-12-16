@@ -401,34 +401,75 @@ public final class Executor {
         return nil
     }
 
+    /// AX operations needed by `axType`, isolated for unit tests.
+    struct AXTextFieldOps {
+        var isSecure: Bool
+        var value: () -> String?
+        var selectedText: () -> String?
+        var isSettable: (String) -> Bool
+        var set: (String, CFTypeRef) -> AXError
+        var summary: () -> [String: String]
+    }
+
+    /// Combine an existing `AXValue` with inserted text for the `AXValue`
+    /// fallback. An empty rich-text area (e.g. Apple Notes / NSTextView) often
+    /// reports a lone newline as its value; strip newline-only `before` so we
+    /// never prepend a stray leading newline.
+    static func appendedValue(before: String, inserting text: String) -> String {
+        if !before.isEmpty, before.allSatisfy(\.isNewline) { return text }
+        return before + text
+    }
+
     /// Insert text into the focused text element of the app.
     func axType(_ text: String, app: AXNode, planned: [OSEvent]) -> ExecOutcome? {
         let candidates = [app.focused, lastFocused].compactMap { $0 }.filter { $0.isText && $0.pid == app.pid }
         guard let field = candidates.first else { return nil }
-        let before = field.value ?? ""
+        let ops = AXTextFieldOps(
+            isSecure: field.isSecure,
+            value: { field.value },
+            selectedText: { field.string(kAXSelectedTextAttribute) },
+            isSettable: { field.isSettable($0) },
+            set: { field.set($0, $1) },
+            summary: { field.summary }
+        )
+        return axType(text, field: ops, planned: planned)
+    }
+
+    func axType(_ text: String, field: AXTextFieldOps, planned: [OSEvent]) -> ExecOutcome? {
+        let before = field.isSecure ? "" : (field.value() ?? "")
+        let selectedBefore = field.isSecure ? nil : field.selectedText()
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).
         if field.isSettable(kAXSelectedTextAttribute) {
             if cancelled { return cancelledOutcome(planned) }
             let err = field.set(kAXSelectedTextAttribute, text as CFString)
             if let out = Self.uncertain(err, via: "ax-insert", planned: planned) { return out }
-            let after = field.value ?? ""
-            if err == .success, after != before, after.contains(text) {
-                var obs = field.summary
-                if !field.isSecure { obs["value"] = after }
-                return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)
+            if err == .success {
+                let after = field.isSecure ? "" : (field.value() ?? "")
+                // Accept any actual mutation (including normalized text like smart
+                // quotes or trailing newlines), secure fields (where AXValue is
+                // hidden), empty inserts, or replacing an identical selection, so we
+                // never fall through to AXValue / pid-events and duplicate the text.
+                if field.isSecure || text.isEmpty || after != before || selectedBefore == text {
+                    var obs = field.summary()
+                    if !field.isSecure { obs["value"] = after }
+                    return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)
+                }
             }
         }
         // 2) Set the whole value.
         if field.isSettable(kAXValueAttribute) {
             if cancelled { return cancelledOutcome(planned) }
-            let err = field.set(kAXValueAttribute, (before + text) as CFString)
+            let target = Self.appendedValue(before: before, inserting: text)
+            let err = field.set(kAXValueAttribute, target as CFString)
             if let out = Self.uncertain(err, via: "ax-value", planned: planned) { return out }
-            let after = field.value ?? ""
-            if err == .success, after == before + text {
-                var obs = field.summary
-                if !field.isSecure { obs["value"] = after }
-                return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: obs, planned: planned)
+            if err == .success {
+                let after = field.isSecure ? "" : (field.value() ?? "")
+                if field.isSecure || after == target || after != before {
+                    var obs = field.summary()
+                    if !field.isSecure { obs["value"] = after }
+                    return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: obs, planned: planned)
+                }
             }
         }
         return nil

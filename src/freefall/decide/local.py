@@ -13,10 +13,12 @@ from ..types import Frame
 from .base import Answer, Question
 
 RISKY = re.compile(
-    r"\b(send|sent|delete|remove|erase|trash|buy|purchase|pay|payment|checkout|order|"
-    r"transfer|wire|publish|post|tweet|submit|confirm|unsubscribe|uninstall|format|"
-    r"merge\s+(?:pull\s+request|pr)|(?:squash|rebase)\s+and\s+merge|"
-    r"sudo|rm\s+-rf|drop\s+table|reset|sign\s*out|log\s*out|empty\s+trash|permanently)\b",
+    r"\b(send|sent|sending|delete|deleting|remove|removing|erase|erasing|trash|"
+    r"buy|buying|purchase|purchasing|pay|paying|payment|checkout|order|"
+    r"transfer|transferring|wire|wiring|publish|publishing|post|posting|tweet|tweeting|"
+    r"submit|submitting|confirm|unsubscribe|unsubscribing|uninstall|uninstalling|"
+    r"format|formatting|merging|merge\s+(?:pull\s+request|pr)|(?:squash|rebase)\s+and\s+merge|"
+    r"sudo|rm\s+-rf|drop\s+table|reset|resetting|sign\s*out|log\s*out|empty\s+trash|permanently)\b",
     re.I,
 )
 MILD = re.compile(r"\b(save|download|install|accept|allow|share|invite|reply|forward|close|quit)\b", re.I)

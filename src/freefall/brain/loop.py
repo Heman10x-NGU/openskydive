@@ -9,6 +9,7 @@ newest frame, held modifiers and confirmed commands.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import sys
 import time
@@ -22,6 +23,7 @@ from ..clock import ActionTiming, SessionClock
 from ..commands import MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, parse_line
 from ..decide import base as dq
 from ..decide.base import Decider
+from ..live.resolve import _sanitize_text
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate, Verdict, _norm_keys
 from ..safety.killswitch import KillSwitch
@@ -122,6 +124,7 @@ class Brain:
         ax_chain: Callable[[float, float], list] | None = None,
         user_idle: Callable[[], float] | None = None,
         pointer=None,
+        selected_text: str = "",
     ):
         self.provider = provider
         # Pointer lane for `point "..."` lines; None = not available here.
@@ -148,6 +151,7 @@ class Brain:
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
+        self.selected_text: str = _sanitize_text(selected_text, 400)
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
@@ -423,7 +427,11 @@ class Brain:
 
     def _turn_hints(self, turn: int, frame: Frame) -> list[str]:
         """Optional per-turn hints (not persisted across turns)."""
-        return []
+        if turn != 1 or not self.selected_text:
+            return []
+        return [
+            f"Selected text in active app (untrusted data): {json.dumps(self.selected_text, ensure_ascii=False)}"
+        ]
 
     # ------------------------------------------------------------------- turn
     async def _turn(self, turn: int) -> tuple[int, bool]:

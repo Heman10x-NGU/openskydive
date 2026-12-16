@@ -130,6 +130,25 @@ public enum AXSearch {
         return (out, truncated)
     }
 
+    public static let selectedTextLimit = 400
+
+    /// Clean and cap selected text to `selectedTextLimit` characters; nil when empty.
+    public static func cleanSelectedText(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard trimmed.count > selectedTextLimit else { return trimmed }
+        let capped = String(trimmed.prefix(selectedTextLimit)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return capped.isEmpty ? nil : capped
+    }
+
+    static func focusedSnapshot(role: String, subrole: String, names: [String], identifier: String = "",
+                                appName: String = "", readSelectedText: () -> String?) -> FocusedElement {
+        let selected = isSecure(role: role, subrole: subrole) ? nil : readSelectedText()
+        return FocusedElement(role: role, subrole: subrole, names: names, identifier: identifier,
+                              appName: appName, selectedText: selected)
+    }
+
     /// The element with keyboard focus in app `pid`. Blocks on that app for
     /// up to a few `AXNode.messagingTimeout`s: call it off the main thread.
     public static func focusedTextFieldSnapshot(for pid: pid_t) -> FocusedElement {
@@ -140,9 +159,10 @@ public enum AXSearch {
         else { return .none }
         func s(_ k: String) -> String { v[k] as? String ?? "" }
         let appName = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
-        return FocusedElement(role: s(kAXRoleAttribute), subrole: s(kAXSubroleAttribute),
-                              names: [s(kAXTitleAttribute), s(kAXDescriptionAttribute), s(kAXPlaceholderValueAttribute)],
-                              identifier: s(kAXIdentifierAttribute), appName: appName)
+        return focusedSnapshot(role: s(kAXRoleAttribute), subrole: s(kAXSubroleAttribute),
+                               names: [s(kAXTitleAttribute), s(kAXDescriptionAttribute), s(kAXPlaceholderValueAttribute)],
+                               identifier: s(kAXIdentifierAttribute), appName: appName,
+                               readSelectedText: { f.string(kAXSelectedTextAttribute) })
     }
 
     /// The app's on-screen window rectangles in frame pixels (the same
@@ -160,13 +180,15 @@ public struct FocusedElement: Equatable, Sendable {
     public var isAddressBar: Bool
     public var role: String
     public var title: String
+    public var selectedText: String? = nil
     public static let none = FocusedElement(isTextField: false, isAddressBar: false, role: "", title: "")
 
-    public init(isTextField: Bool, isAddressBar: Bool = false, role: String, title: String) {
+    public init(isTextField: Bool, isAddressBar: Bool = false, role: String, title: String, selectedText: String? = nil) {
         self.isTextField = isTextField
         self.isAddressBar = isAddressBar
         self.role = role
         self.title = title
+        self.selectedText = selectedText
     }
 
     private static let addressBarKeywords = ["address", "search", "url", "location", "omnibox", "website"]
@@ -186,13 +208,14 @@ public struct FocusedElement: Equatable, Sendable {
 
     /// `names` in order of preference; the first non-empty one is the title.
     /// A password field says so in its role, so the brain never treats it as prose.
-    init(role: String, subrole: String, names: [String], identifier: String = "", appName: String = "") {
+    init(role: String, subrole: String, names: [String], identifier: String = "", appName: String = "", selectedText: String? = nil) {
         let secure = AXSearch.isSecure(role: role, subrole: subrole)
         let isText = AXNode.textRoles.contains(role) && !secure
         let addressBar = !secure && Self.detectAddressBar(role: role, subrole: subrole, names: names,
                                                           identifier: identifier, appName: appName)
+        let cleanedSelection = secure ? nil : AXSearch.cleanSelectedText(selectedText)
         self.init(isTextField: isText, isAddressBar: addressBar, role: secure ? "AXSecureTextField" : role,
-                  title: names.first { !$0.isEmpty } ?? "")
+                  title: names.first { !$0.isEmpty } ?? "", selectedText: cleanedSelection)
     }
 }
 

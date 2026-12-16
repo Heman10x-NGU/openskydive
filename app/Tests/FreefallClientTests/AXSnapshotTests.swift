@@ -106,6 +106,51 @@ import Testing
         #expect(s.finalPayload("hello", context: notes, ax: nil).focused_is_address_bar == false)
     }
 
+    @MainActor @Test func selectedTextCapturedOnNonEditableCappedAndSkippedOnPasswords() {
+        // Non-editable element (e.g. GitHub PR diff / webpage / Terminal) still captures selected text
+        let webDiff = AXSearch.focusedSnapshot(
+            role: "AXWebArea", subrole: "", names: ["Pull Request #42"], appName: "Dia",
+            readSelectedText: { "  func calculateTax() -> Int  \n" }
+        )
+        #expect(!webDiff.isTextField && webDiff.selectedText == "func calculateTax() -> Int")
+
+        // Password fields (both subrole and role) must NEVER even invoke readSelectedText
+        var readCalled = false
+        let secureSubrole = AXSearch.focusedSnapshot(
+            role: "AXTextField", subrole: "AXSecureTextField", names: ["Password"], appName: "Google Chrome",
+            readSelectedText: { readCalled = true; return "super-secret" }
+        )
+        let secureRole = AXSearch.focusedSnapshot(
+            role: "AXSecureTextField", subrole: "", names: ["Password"], appName: "1Password",
+            readSelectedText: { readCalled = true; return "super-secret" }
+        )
+        #expect(!readCalled)
+        #expect(secureSubrole.selectedText == nil && secureRole.selectedText == nil)
+        // Defense-in-depth on direct FocusedElement init
+        let directSecure = FocusedElement(role: "AXTextField", subrole: "AXSecureTextField", names: ["Password"], selectedText: "leak")
+        #expect(directSecure.selectedText == nil)
+
+        // 400-character cap and whitespace-only -> nil
+        let longText = String(repeating: "x", count: 550)
+        let capped = FocusedElement(role: "AXStaticText", subrole: "", names: [], selectedText: "  \(longText)  ")
+        #expect(capped.selectedText?.count == 400)
+        let blank = FocusedElement(role: "AXWebArea", subrole: "", names: [], selectedText: "   \n\t  ")
+        #expect(blank.selectedText == nil)
+
+        // Wire payload includes selected_text when present and omits when empty/secure
+        let s = ClientSession(config: SessionConfig())
+        let ctxWithSel = VoiceContext(app: BoundApp(pid: 12, name: "Dia"), focused: webDiff)
+        let payloadWithSel = s.finalPayload("explain this", context: ctxWithSel, ax: nil)
+        #expect(payloadWithSel.selected_text == "func calculateTax() -> Int")
+        let ctxBlank = VoiceContext(app: BoundApp(pid: 12, name: "Dia"), focused: blank)
+        #expect(s.finalPayload("scroll down", context: ctxBlank, ax: nil).selected_text == nil)
+        let ctxManualSecure = VoiceContext(
+            app: BoundApp(pid: 12, name: "Dia"),
+            focused: FocusedElement(isTextField: false, role: "AXSecureTextField", title: "Password", selectedText: "secret")
+        )
+        #expect(s.finalPayload("hi", context: ctxManualSecure, ax: nil).selected_text == nil)
+    }
+
     @Test func trackerRemembersTheLastAppThatIsNotUs() {
         var front: BoundApp? = BoundApp(pid: 10, name: "Notes")
         var dead: Set<pid_t> = []

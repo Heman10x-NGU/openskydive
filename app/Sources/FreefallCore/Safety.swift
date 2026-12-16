@@ -44,12 +44,15 @@ public struct ObservedInput: Equatable, Sendable {
     /// kCGEventSourceUserData of the event; Freefall tags its own events.
     public var userData: Int64
     public var time: Double
+    /// Masked modifier bits for `.flagsChanged` events; nil for other event kinds.
+    public var modifierFlags: UInt64?
 
-    public init(kind: Kind, keyCode: UInt16? = nil, userData: Int64 = 0, time: Double) {
+    public init(kind: Kind, keyCode: UInt16? = nil, userData: Int64 = 0, time: Double, modifierFlags: UInt64? = nil) {
         self.kind = kind
         self.keyCode = keyCode
         self.userData = userData
         self.time = time
+        self.modifierFlags = modifierFlags
     }
 
     public var isOurs: Bool { userData == Freefall.eventTag }
@@ -66,16 +69,28 @@ public struct ObservedInput: Equatable, Sendable {
 public struct InputArbiter: Sendable {
     public enum Decision: Equatable, Sendable { case ignore, interrupt, killAll }
 
+    /// Real modifier bits matching CGEventFlags: alphaShift, shift, control, alternate, command, secondaryFn.
+    public static let modifierFlagsMask: UInt64 = 0x0001_0000 | 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | 0x0010_0000 | 0x0080_0000
+
     public var killSwitch = KillSwitch()
     public var moveThreshold = 3
     public var moveWindow = 0.25
     private var moves: [Double] = []
+    private var lastModifierFlags: UInt64 = 0
     public private(set) var lastUserInput: Double?
 
     public init() {}
 
     public mutating func observe(_ e: ObservedInput, agentBusy: Bool) -> Decision {
         if e.isOurs { return .ignore }
+        if e.kind == .flagsChanged, let flags = e.modifierFlags {
+            let masked = flags & Self.modifierFlagsMask
+            let added = masked & ~lastModifierFlags
+            lastModifierFlags = masked
+            // Ignore no-op or release-only flagsChanged events (e.g. Karabiner-Elements
+            // emitting synthetic untagged flagsChanged with flags == [] on app switch).
+            guard added != 0 else { return .ignore }
+        }
         if e.kind == .keyDown, e.keyCode == Keys.escapeKeyCode {
             lastUserInput = e.time
             if killSwitch.onEscape(at: e.time) { return .killAll }

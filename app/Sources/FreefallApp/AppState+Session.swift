@@ -100,6 +100,7 @@ extension AppState {
     private func openSession() {
         let s = ClientSession(config: sessionConfig(), overlay: overlay)
         s.customInstructions = instructions
+        s.customWords = CustomWords.parse(customWords)
         s.executor.onBeforeDriveKeyInput = { [weak self] in
             // Called from the input queue, which main never waits for.
             let lend = { MainActor.assumeIsolated { self?.lendKeys() ?? () } }
