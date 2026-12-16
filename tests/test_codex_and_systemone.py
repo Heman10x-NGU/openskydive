@@ -47,6 +47,14 @@ def note(kind, value):
 def out(**m):
     sys.stdout.write(json.dumps(m) + "\n"); sys.stdout.flush()
 note("start", {"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd(), "cwd_files": os.listdir(".")})
+reject = set(plan.get("reject_config_keys") or [])
+for idx, arg in enumerate(sys.argv[1:]):
+    if arg == "-c" and idx + 1 < len(sys.argv[1:]):
+        key = sys.argv[1:][idx + 1].split("=", 1)[0].strip()
+        if key in reject:
+            sys.stderr.write(f"Error: unknown configuration field `{key}` for -c/--config. Use a dedicated flag or set the key in config.toml.\n")
+            sys.stderr.flush()
+            sys.exit(1)
 threads = 0
 for line in sys.stdin:
     m = json.loads(line)
@@ -161,6 +169,7 @@ def codex(tmp_path, monkeypatch):
     script.chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setattr(codex_sub, "EXTRA_PATHS", ())  # where the real CLI could be found
+    monkeypatch.setattr(codex_sub, "_UNSUPPORTED_LOCKDOWN_KEYS", set())
     monkeypatch.setattr(codex_sub.webbrowser, "open", lambda url: pytest.fail("opened a real browser"))
     home = tmp_path / "codex-home"
     monkeypatch.setenv("OPENSKYDIVE_CODEX_HOME", str(home))
@@ -373,6 +382,24 @@ def test_codex_crash_is_reported_and_the_next_turn_restarts_it(codex):
 
     assert run(go()).startswith("click 406 345")
     assert len(codex.log("start")) == 2
+
+
+def test_codex_drops_removed_lockdown_key_and_retries(codex, monkeypatch):
+    monkeypatch.setattr(
+        codex_sub,
+        "LOCKDOWN",
+        (*codex_sub.LOCKDOWN, "features.removed_in_future_cli=false"),
+    )
+    codex.plan(reject_config_keys=["features.removed_in_future_cli"])
+
+    status = run(chatgpt_status(Config()))
+    assert status["signed_in"] is True
+    assert status["error"] is None
+    assert "features.removed_in_future_cli" in codex_sub._UNSUPPORTED_LOCKDOWN_KEYS
+    starts = codex.log("start")
+    assert len(starts) == 2
+    assert "features.removed_in_future_cli=false" in starts[0]["argv"]
+    assert "features.removed_in_future_cli=false" not in starts[1]["argv"]
 
 
 # -------------------------------------------------------------- codex: errors

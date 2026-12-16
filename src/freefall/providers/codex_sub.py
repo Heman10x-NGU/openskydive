@@ -13,11 +13,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
 import shutil
 import time
 import webbrowser
+from collections import deque
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -28,6 +30,8 @@ from PIL import Image
 from ..commands import NORM1000
 from ..config import DEFAULT_MODELS
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+
+log = logging.getLogger(__name__)
 
 AUTH_ORIGIN = "https://auth.openai.com/"
 MAX_EDGE = 1024
@@ -55,7 +59,7 @@ EXTRA_PATHS = (
     "~/.bun/bin",
 )
 
-# Every key was checked with `codex app-server --strict-config` (0.177.4).
+# Every key was checked with `codex app-server --stdio` (0.178.0).
 # skills.include_instructions: without it ~/.agents/skills enters the prompt
 # even with an isolated CODEX_HOME. agents.enabled: about 10 KB per request.
 LOCKDOWN = (
@@ -82,12 +86,15 @@ LOCKDOWN = (
     "features.shell_snapshot=false",
     "features.model_catalog_in_context=false",
     "features.daemon_auto_start=false",
-    "features.defer_async_user_messaging=false",
     "features.deferred_tool_world_state=false",
     "skills.bundled.enabled=false",
     "include_permissions_instructions=false",
     "include_environment_context=false",
 )
+
+_UNKNOWN_CONFIG_RE = re.compile(r"unknown configuration field [`'\"]([^`'\"]+)[`'\"]", re.I)
+_UNSUPPORTED_LOCKDOWN_KEYS: set[str] = set()
+_MAX_LOCKDOWN_RETRIES = 8
 
 # Anything else is a tool. Codex still offers the model an `exec` tool that no
 # flag removes, so a turn that starts one is interrupted.
@@ -219,7 +226,9 @@ class AppServer:
         self._calls: dict[int, asyncio.Future] = {}
         self._queues: dict[str, asyncio.Queue] = {}  # thread id or "login" -> events
         self._warm: dict[tuple[str, str], asyncio.Task] = {}  # (model, instructions) -> fresh thread id
+        self._stderr_lines: deque[str] = deque(maxlen=20)
         self._reader = asyncio.create_task(self._read())
+        self._stderr_reader = asyncio.create_task(self._read_stderr())
 
     @classmethod
     async def start(cls, config: Any) -> "AppServer":
@@ -228,31 +237,52 @@ class AppServer:
         try:
             _private_dir(home)
             workspace = _private_dir(home / "workspace")  # stays empty
-            proc = await asyncio.create_subprocess_exec(
-                binary, "app-server", "--stdio", *(arg for flag in LOCKDOWN for arg in ("-c", flag)),
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-                env=child_env(home),
-                cwd=workspace,
-                limit=LINE_LIMIT,
-            )
         except OSError as exc:
             raise ProviderError(f"Could not start Codex: {exc.strerror or type(exc).__name__}") from exc
-        server = cls(proc, workspace)
-        try:
-            await server.request("initialize", {
-                "clientInfo": {"name": "openskydive", "title": "OpenSkydive", "version": "0.1.0"},
-                "capabilities": {"experimentalApi": True},
-            })
-            server.send({"method": "initialized", "params": {}})
-            await server.read_account()
-        except BaseException:
-            server.kill()
-            raise
-        if server.signed_in:
-            _spawn(server.read_limits())
-        return server
+
+        for _ in range(_MAX_LOCKDOWN_RETRIES + 1):
+            flags = [f for f in LOCKDOWN if f.split("=", 1)[0].strip() not in _UNSUPPORTED_LOCKDOWN_KEYS]
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    binary, "app-server", "--stdio", *(arg for flag in flags for arg in ("-c", flag)),
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=child_env(home),
+                    cwd=workspace,
+                    limit=LINE_LIMIT,
+                )
+            except OSError as exc:
+                raise ProviderError(f"Could not start Codex: {exc.strerror or type(exc).__name__}") from exc
+            server = cls(proc, workspace)
+            try:
+                await server.request("initialize", {
+                    "clientInfo": {"name": "openskydive", "title": "OpenSkydive", "version": "0.1.0"},
+                    "capabilities": {"experimentalApi": True},
+                })
+                server.send({"method": "initialized", "params": {}})
+                await server.read_account()
+            except BaseException:
+                # Drain any immediate stderr before killing so we can detect removed -c keys.
+                try:
+                    await asyncio.wait_for(asyncio.shield(server._stderr_reader), timeout=0.25)
+                except (TimeoutError, asyncio.CancelledError):
+                    pass
+                stderr_text = "\n".join(server._stderr_lines)
+                await server.aclose()
+                unknown = [m.group(1).strip() for m in _UNKNOWN_CONFIG_RE.finditer(stderr_text)]
+                newly_dropped = [k for k in unknown if k and k not in _UNSUPPORTED_LOCKDOWN_KEYS]
+                if newly_dropped:
+                    _UNSUPPORTED_LOCKDOWN_KEYS.update(newly_dropped)
+                    log.warning("Codex CLI rejected unknown config keys %s; retrying without them", newly_dropped)
+                    continue
+                if stderr_text:
+                    log.warning("Codex app-server failed to start: %s", stderr_text)
+                raise
+            if server.signed_in:
+                _spawn(server.read_limits())
+            return server
+        raise ProviderError("Codex stopped unexpectedly. Try again.")
 
     # -------------------------------------------------------------- transport
     def send(self, message: dict) -> None:
@@ -277,6 +307,17 @@ class AppServer:
             return await asyncio.wait_for(asyncio.shield(future), timeout)
         except TimeoutError as exc:
             raise ProviderError(f"Codex did not answer {method} within {timeout:.0f} s") from exc
+
+    async def _read_stderr(self) -> None:
+        if self.proc.stderr is None:
+            return
+        try:
+            while line := await self.proc.stderr.readline():
+                text = line.decode("utf-8", errors="replace").strip()
+                if text:
+                    self._stderr_lines.append(text[:400])
+        except (ValueError, OSError):
+            pass
 
     async def _read(self) -> None:
         assert self.proc.stdout is not None
@@ -342,7 +383,8 @@ class AppServer:
     async def aclose(self) -> None:
         self.kill()
         self._reader.cancel()
-        await asyncio.gather(self._reader, return_exceptions=True)
+        self._stderr_reader.cancel()
+        await asyncio.gather(self._reader, self._stderr_reader, return_exceptions=True)
         await self.proc.wait()
 
     # ---------------------------------------------------------------- account
