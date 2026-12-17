@@ -50,7 +50,7 @@ def cfg_with(monkeypatch, **env):
 
 def test_anthropic_stream(mock, monkeypatch):
     seen = mock(lambda r: sse([
-        {"type": "message_start", "message": {"usage": {"input_tokens": 2, "cache_read_input_tokens": 9, "cache_creation_input_tokens": 1}}},
+        {"type": "message_start", "message": {"usage": {"speed": "fast", "input_tokens": 2, "cache_read_input_tokens": 9, "cache_creation_input_tokens": 1}}},
         {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "click 1 "}},
         {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "2\n"}},
         {"type": "message_delta", "usage": {"output_tokens": 4}},
@@ -63,6 +63,7 @@ def test_anthropic_stream(mock, monkeypatch):
     assert body["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
     assert body["stream"] is True
     assert body["messages"][0]["content"][0]["type"] == "image"
+    assert p.timing.speed == "fast"
     assert p.timing.input_tokens == 12 and p.timing.first_token_at is not None
 
 
@@ -74,6 +75,35 @@ def test_claude_5_5_works_at_medium_effort_with_room_to_think(mock, monkeypatch,
     assert body["output_config"] == {"effort": "medium"}
     assert body["max_tokens"] >= 4000  # thinking counts, and a short cap would cut the commands off
     assert "thinking" not in body  # Opus 5.5 refuses to have it switched off
+
+
+def test_opus_5_5_runs_in_fast_mode_unless_it_is_turned_off(mock, monkeypatch):
+    seen = mock(lambda r: sse([{"type": "message_stop"}]))
+    cfg = cfg_with(monkeypatch, ANTHROPIC_API_KEY="k")
+    collect(get_provider("anthropic:claude-opus-5-5", cfg))
+    collect(get_provider("anthropic:claude-sonnet-5-5", cfg))  # has no fast mode, and refuses the field
+    cfg.claude_fast = False
+    collect(get_provider("anthropic:claude-opus-5-5", cfg))
+    assert [json.loads(r.content).get("speed") for r in seen] == ["fast", None, None]
+
+
+def test_opus_goes_on_at_normal_speed_when_fast_mode_is_refused(mock, monkeypatch):
+    def answer(request):
+        if json.loads(request.content).get("speed"):
+            return httpx.Response(429, json={"error": {"message": "fast mode rate limit"}})
+        return sse([{"type": "content_block_delta", "delta": {"type": "text_delta", "text": "click 1 2\n"}}, {"type": "message_stop"}])
+
+    seen = mock(answer)
+    p = get_provider("anthropic:claude-opus-5-5", cfg_with(monkeypatch, ANTHROPIC_API_KEY="k"))
+    assert "".join(collect(p)) == "click 1 2\n"
+    assert len(seen) == 2
+
+
+def test_a_wrong_key_is_asked_once(mock, monkeypatch):
+    seen = mock(lambda r: httpx.Response(401, json={"error": {"message": "invalid x-api-key"}}))
+    with pytest.raises(ProviderError, match="401"):
+        collect(get_provider("anthropic:claude-opus-5-5", cfg_with(monkeypatch, ANTHROPIC_API_KEY="k")))
+    assert len(seen) == 1
 
 
 def test_older_claude_models_get_no_effort(mock, monkeypatch):
