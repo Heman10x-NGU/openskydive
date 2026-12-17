@@ -4,7 +4,7 @@ Skydrift can see your screen and control your mouse and keyboard. Treat it like 
 
 ## Reporting a vulnerability
 
-Report privately: [open a private security advisory](https://github.com/Heman10x-NGU/openskydive/security/advisories/new) on this repository. Do not open a public issue for vulnerabilities. We aim to reply within 7 days.
+Report privately: [open a private security advisory](https://github.com/Heman10x-NGU/skydrift-openskydive/security/advisories/new) on this repository. Do not open a public issue for vulnerabilities. We aim to reply within 7 days.
 
 ## What the project does to protect you
 

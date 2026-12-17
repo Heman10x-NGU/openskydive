@@ -41,6 +41,6 @@
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Skydrift uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard.</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>GNU AGPL-3.0-or-later</string>
+	<string>MIT License</string>
 </dict>
 </plist>

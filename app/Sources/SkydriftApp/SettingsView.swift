@@ -317,7 +317,7 @@ private struct OverlayPane: View {
     @ObservedObject var state: AppState
     @State private var server = ""
 
-    private static let decisionDocs = URL(string: "https://github.com/Heman10x-NGU/openskydive/blob/main/docs/decision-models.md")!
+    private static let decisionDocs = URL(string: "https://github.com/Heman10x-NGU/skydrift-openskydive/blob/main/docs/decision-models.md")!
 
     var body: some View {
         Card {

@@ -4,9 +4,9 @@
 </picture>
 
 <p align="center">
-  <a href="https://github.com/Heman10x-NGU/openskydive/stargazers"><img src="https://img.shields.io/github/stars/Heman10x-NGU/openskydive?style=flat&color=4FA3DC&label=stars" alt="GitHub stars"></a>
+  <a href="https://github.com/Heman10x-NGU/skydrift-openskydive/stargazers"><img src="https://img.shields.io/github/stars/Heman10x-NGU/skydrift-openskydive?style=flat&color=4FA3DC&label=stars" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-4FA3DC?style=flat" alt="macOS 14 or later">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-4FA3DC?style=flat" alt="License: AGPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4FA3DC?style=flat" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/telemetry-none-4FA3DC?style=flat" alt="No telemetry">
 </p>
 
@@ -35,7 +35,7 @@
 You need macOS 14 or later, Python 3.11 or later (or [uv](https://docs.astral.sh/uv/)), and Apple's Command Line Tools (`xcode-select --install`). An Apple Silicon Mac is best.
 
 ```bash
-git clone https://github.com/Heman10x-NGU/openskydive.git && cd openskydive
+git clone https://github.com/Heman10x-NGU/skydrift-openskydive.git && cd skydrift-openskydive
 make app
 open app/build/Skydrift.app
 ```
@@ -105,12 +105,12 @@ Keep the app open, and ask your agent to use Skydrift. [Every model and setting]
 
 ## Status
 
-This is version 0.1.0. You build it from source, and there is no ready-made download yet. If something breaks, [open an issue](https://github.com/Heman10x-NGU/openskydive/issues). `.venv/bin/skydrift log` shows what happened in your last session.
+This is version 0.1.0. You build it from source, and there is no ready-made download yet. If something breaks, [open an issue](https://github.com/Heman10x-NGU/skydrift-openskydive/issues). `.venv/bin/skydrift log` shows what happened in your last session.
 
 To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `make test`. More detail is in [decision models](docs/decision-models.md) and [latency](docs/latency.md).
 
 ## License
 
-[AGPL-3.0](LICENSE). Notices for third-party code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Skydrift is an independent project and is not affiliated with OpenAI.
+[MIT](LICENSE). Notices for third-party code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Skydrift is an independent project and is not affiliated with OpenAI.
 
-<p align="center"><b>If you like the repo, <a href="https://github.com/Heman10x-NGU/openskydive">give it a star ⭐</a></b><br>It helps other people find it.</p>
+<p align="center"><b>If you like the repo, <a href="https://github.com/Heman10x-NGU/skydrift-openskydive">give it a star ⭐</a></b><br>It helps other people find it.</p>
