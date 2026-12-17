@@ -287,6 +287,15 @@ def test_tier0_12_shortcuts_tiling_open_app_and_micro_repeat():
         assert res is not None and res.commands[0].verb == "press", text
         assert res.commands[0].args["keys"] == expected_keys, text
 
+    # Naming the page zooms far enough to see it, and "more" goes on from there
+    for text in ("zoom in on this paper", "can you zoom in on this research paper?", "zoom into the page"):
+        assert [c.args["keys"] for c in fp.match(text).commands] == [["cmd", "="]] * 3, text
+    assert fp.match("more").commands[0].args["keys"] == ["cmd", "="]
+    assert fp.match("reset zoom").commands[0].args["keys"] == ["cmd", "0"]
+    # A part of the page has to be found first, which needs the planner
+    assert fp.match("zoom in on the abstract") is None
+    assert fp.match("zoom in on the first figure") is None
+
     # Micro-repeat for zoom/font
     assert fp.match("zoom in").commands[0].args["keys"] == ["cmd", "="]
     assert fp.match("more").commands[0].args["keys"] == ["cmd", "="]

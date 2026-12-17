@@ -251,6 +251,7 @@ STATIC_SHORTCUTS: list[tuple[re.Pattern[str], list[str]]] = [
     (re.compile(r"^go\s+forward$", re.I), ["cmd", "]"]),
     (re.compile(r"^(?:open\s+)?find(?:\s+(?:on|in)\s+(?:the\s+)?page)?$", re.I), ["cmd", "f"]),
     (re.compile(r"^copy(?:\s+(?:that|this|it))?$", re.I), ["cmd", "c"]),
+    (re.compile(r"^reset\s+(?:the\s+)?zoom$", re.I), ["cmd", "0"]),
     (re.compile(r"^undo(?:\s+(?:that|it))?$", re.I), ["cmd", "z"]),
     (re.compile(r"^(?:reload|refresh)(?:\s+(?:the\s+)?page)?$", re.I), ["cmd", "r"]),
 ]
@@ -259,6 +260,13 @@ ZOOM_IN_RE = re.compile(
     r"^(?:zoom\s+in|(?:make\s+(?:the\s+)?)?(?:font|text)\s+bigger|bigger\s+(?:font|text)|increase\s+(?:font|text)(?:\s+size)?)$",
     re.I,
 )
+# "zoom in on this paper": one step is hard to see, so it takes three.
+ZOOM_PAGE_RE = re.compile(
+    r"^zoom\s+in(?:\s+on|to)\s+(?:this|the|that)\s+(?:research\s+)?"
+    r"(?:paper|page|pdf|article|document|website|site|text)$",
+    re.I,
+)
+ZOOM_PAGE_STEPS = 3
 ZOOM_OUT_RE = re.compile(
     r"^(?:zoom\s+out|(?:make\s+(?:the\s+)?)?(?:font|text)\s+smaller|smaller\s+(?:font|text)|decrease\s+(?:font|text)(?:\s+size)?)$",
     re.I,
@@ -760,6 +768,13 @@ class FastPath:
             )
 
         # 5. Zoom / font size shortcuts
+        if ZOOM_PAGE_RE.match(norm):
+            self.last_repeatable = (now, "zoom", {"dir": 1})
+            return FastPathResult(
+                kind="command",
+                commands=[_press_cmd(["cmd", "="], app=app) for _ in range(ZOOM_PAGE_STEPS)],
+                meta={"rule": "shortcut", "action": "zoom_in"},
+            )
         if ZOOM_IN_RE.match(norm):
             rkind = "zoom" if "zoom" in norm.lower() else "font"
             self.last_repeatable = (now, rkind, {"dir": 1})

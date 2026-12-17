@@ -249,6 +249,14 @@ def test_codex_streams_text_from_an_isolated_locked_down_process(codex, monkeypa
     assert codex.sent("turn/interrupt") == []
 
 
+def test_codex_asks_for_fast_mode_unless_it_is_turned_off(codex):
+    run(collect(get_provider("codex", Config())))
+    run(collect(get_provider("codex", Config(codex_fast=False))))
+    fast, standard = codex.sent("turn/start")
+    assert fast["params"]["serviceTierForTurn"] == "priority"
+    assert "serviceTierForTurn" not in standard["params"]
+
+
 def test_codex_refuses_the_users_own_codex_home(codex, monkeypatch):
     monkeypatch.setenv("SKYDRIFT_CODEX_HOME", "~/.codex")
     with pytest.raises(ProviderError, match="own Codex home"):
