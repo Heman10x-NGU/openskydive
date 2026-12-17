@@ -14,7 +14,7 @@ if let i = argv.firstIndex(of: "--shot"), i + 1 < argv.count {
     MainActor.assumeIsolated { Shots.run(name: argv[i + 1], argv: argv) }
 } else if let i = argv.firstIndex(of: "--shots") {
     MainActor.assumeIsolated { Shots.runAll(into: i + 1 < argv.count ? argv[i + 1] : "/tmp/skydrift-ui-shots") }
-} else {
+} else if MainActor.assumeIsolated({ SingleCopy.start() }) {
     let delegate = MainActor.assumeIsolated { AppDelegate() }
     app.delegate = delegate
     withExtendedLifetime(delegate) { app.run() }
