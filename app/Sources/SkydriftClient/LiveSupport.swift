@@ -80,7 +80,13 @@ public enum AXSearch {
         wakeLock.unlock()
         guard !known else { return }
         // An app that did not answer in time is asked again next time.
-        guard AXNode.application(pid: pid).set("AXManualAccessibility", kCFBooleanTrue) != .cannotComplete else { return }
+        let app = AXNode.application(pid: pid)
+        guard app.set("AXManualAccessibility", kCFBooleanTrue) != .cannotComplete else { return }
+        // Without this one Dia reads its pages out, but gives every word the size zero,
+        // so nothing can be highlighted. It answers with an error and does it anyway.
+        if BrowserApps.isBrowser(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "") {
+            _ = app.set("AXEnhancedUserInterface", kCFBooleanTrue)
+        }
         wakeLock.lock()
         woken.append(id)
         if woken.count > 64 { woken.removeFirst() }
