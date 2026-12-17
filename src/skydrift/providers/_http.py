@@ -89,7 +89,9 @@ async def sse_json(
             timing.mark_headers()
         if resp.status_code >= 400:
             body = await resp.aread()
-            raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}")
+            error = ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}")
+            error.status = resp.status_code
+            raise error
         async for line in resp.aiter_lines():
             if not line or line.startswith(":"):
                 continue

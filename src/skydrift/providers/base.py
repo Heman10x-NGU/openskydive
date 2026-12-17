@@ -36,6 +36,8 @@ __all__ = [
 class ProviderError(RuntimeError):
     """Raised for HTTP or protocol errors. Message must not contain secrets."""
 
+    status: int | None = None  # the HTTP status, when the server gave one
+
 
 @dataclass
 class StreamTiming:
@@ -47,6 +49,7 @@ class StreamTiming:
     done_at: float | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    speed: str | None = None  # what the server says it ran at: "fast" or "standard"
 
     def mark_headers(self) -> None:
         if self.headers_at is None:
