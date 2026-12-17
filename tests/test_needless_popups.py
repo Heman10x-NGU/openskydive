@@ -7,8 +7,8 @@ import asyncio
 
 import pytest
 
-from freefall.commands import Command, parse_line
-from freefall.safety.gate import SafetyGate
+from skydrift.commands import Command, parse_line
+from skydrift.safety.gate import SafetyGate
 
 from test_safety_tasks_capture import FakeDecider
 

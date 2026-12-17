@@ -9,15 +9,15 @@ import time
 
 import pytest
 
-from freefall.brain.prompt import SYSTEM_PROMPT
-from freefall.commands import grid_to_frame, parse_line
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.fastpath import FastPath
-from freefall.providers.fake import FakeProvider
-from freefall.server.dispatch import WireGate, display_id, stale
-from freefall.server.session import HEADER, Session
-from freefall.types import Frame
+from skydrift.brain.prompt import SYSTEM_PROMPT
+from skydrift.commands import grid_to_frame, parse_line
+from skydrift.config import Config
+from skydrift.decide.fake import FakeDecider
+from skydrift.fastpath import FastPath
+from skydrift.providers.fake import FakeProvider
+from skydrift.server.dispatch import WireGate, display_id, stale
+from skydrift.server.session import HEADER, Session
+from skydrift.types import Frame
 from test_review_fixes import BUTTON, REAL, jpeg, next_command, next_event, planner
 from test_tier0_and_safety import run, ws_client, ws_send, ws_until
 
@@ -205,7 +205,7 @@ def test_the_turn_after_open_app_gets_a_frame_of_the_new_display(monkeypatch):
             shown.append(([f.meta["display"] for f in images], messages[-1].content))
             yield turns[min(len(shown), 2) - 1]
 
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Planner())
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *_: Planner())
 
     async def go():
         async with ws_client(capabilities=["live"]) as (ws, s):
@@ -280,7 +280,7 @@ def test_a_turn_with_several_frames_shows_one_display_only(monkeypatch):
             shown.append([(f.seq, f.meta["display"]) for f in images])
             yield 'done "ok"\n'
 
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Planner())
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *_: Planner())
 
     async def go():
         async with ws_client(Config(provider="fake", decider="fake", frames_per_turn=4), capabilities=["live"]) as (ws, s):
@@ -359,7 +359,7 @@ def snapshot(title="Reply", **kw):
 ])
 def test_ax_clicks_need_a_frame_of_their_display(monkeypatch, title, decider, ax_display, arrives, clicks):
     seen = planner(monkeypatch, 'done "ok"\n')
-    monkeypatch.setattr("freefall.server.session.get_decider", lambda *_: decider)
+    monkeypatch.setattr("skydrift.server.session.get_decider", lambda *_: decider)
 
     async def go():
         async with ws_client() as (ws, s):

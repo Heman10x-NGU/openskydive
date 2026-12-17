@@ -13,8 +13,8 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
-LIFELINE = "OPENSKYDIVE_EXIT_WITH_PARENT"
-SERVE = [sys.executable, "-m", "freefall.cli", "serve", "--port", "0", "--provider", "fake:demo"]
+LIFELINE = "SKYDRIFT_EXIT_WITH_PARENT"
+SERVE = [sys.executable, "-m", "skydrift.cli", "serve", "--port", "0", "--provider", "fake:demo"]
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ def home():
 
 
 def brain_env(home, lifeline):
-    env = {**os.environ, "HOME": home, "FREEFALL_DECIDER": "local", "PYTHONUNBUFFERED": "1"}
+    env = {**os.environ, "HOME": home, "SKYDRIFT_DECIDER": "local", "PYTHONUNBUFFERED": "1"}
     env.pop(LIFELINE, None)
     return {**env, LIFELINE: "1"} if lifeline else env
 
@@ -34,7 +34,7 @@ def until_ready(stdout):
     lines = []
     for line in stdout:
         lines.append(line)
-        if "OPENSKYDIVE_READY" in line:
+        if "SKYDRIFT_READY" in line:
             return lines
     raise AssertionError(f"brain never got ready: {lines}")
 
@@ -54,7 +54,7 @@ def brain(home, *, lifeline=True, stdin=subprocess.PIPE):
 
 
 def sockets(home):
-    return sorted(p.name for p in Path(home, ".openskydive").glob("*.sock"))
+    return sorted(p.name for p in Path(home, ".skydrift").glob("*.sock"))
 
 
 def test_end_of_file_on_stdin_stops_the_brain_and_removes_its_sockets(home):
@@ -104,7 +104,7 @@ def alive(pid):
 
 def test_an_active_link_to_another_brain_survives(home):
     with brain(home) as (first, _), brain(home):  # the second brain takes over the link
-        active = Path(home, ".openskydive", "control-active.sock")
+        active = Path(home, ".skydrift", "control-active.sock")
         target = os.readlink(active)
         first.stdin.close()
         first.wait(2)

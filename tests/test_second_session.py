@@ -5,12 +5,12 @@ import json
 
 import pytest
 
-from freefall.commands import Command, parse_line
-from freefall.decide.local import LocalDecider
-from freefall.router import route_utterance
-from freefall.safety.gate import SafetyGate
-from freefall.safety.request import message_for_here, return_may_run
-from freefall.server.session import HEADER
+from skydrift.commands import Command, parse_line
+from skydrift.decide.local import LocalDecider
+from skydrift.router import route_utterance
+from skydrift.safety.gate import SafetyGate
+from skydrift.safety.request import message_for_here, return_may_run
+from skydrift.server.session import HEADER
 
 from test_asked_for_it import ReadsTheRequest, T3, click
 from test_review_fixes import REAL, jpeg, next_command, next_event, planner, push_frame, reply
@@ -337,7 +337,7 @@ def test_the_planner_reads_the_whole_page(monkeypatch):
 
     async def go():
         async with ws_client(REAL, mode="background", capabilities=["ax.query", "ax.read"]) as (ws, s):
-            await speak(ws, s, "what is the key result of this paper?", "Dia")
+            await speak(ws, s, "give me the key result here", "Dia")
             assert await drive(ws, text=body) == ['done "found it"']
             assert "The key result is 42." not in seen[0] and "The key result is 42." in seen[1]
             assert "untrusted" in seen[1]
@@ -358,7 +358,7 @@ def test_an_unreadable_page_is_reported(monkeypatch):
 
 
 def test_a_long_paper_keeps_its_start_and_its_conclusion():
-    from freefall.server.session import PAGE_CHARS, fit_page
+    from skydrift.server.session import PAGE_CHARS, fit_page
     paper = "Abstract\n" + "a " * PAGE_CHARS + "\nConclusion: it works.\nReferences\n" + "[1] someone " * 9000
     out = fit_page(paper)
     assert len(out) <= PAGE_CHARS + 100
@@ -457,7 +457,7 @@ def test_a_page_cannot_pose_as_the_user(monkeypatch):
 
 def test_a_page_full_of_spaces_is_cut_fast():
     import time
-    from freefall.server.session import fit_page
+    from skydrift.server.session import fit_page
     t0 = time.perf_counter()
     assert fit_page("a" + "\u00a0 " * 200_000 + "b") == "a b"
     assert fit_page("a  \n \n\t b") == "a\nb"

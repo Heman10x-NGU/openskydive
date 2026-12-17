@@ -7,8 +7,8 @@ import asyncio
 
 import pytest
 
-from freefall.commands import Command
-from freefall.safety.gate import SafetyGate
+from skydrift.commands import Command
+from skydrift.safety.gate import SafetyGate
 
 from test_failed_commands import ask
 from test_review_fixes import REAL, next_command, next_event, planner, push_frame, reply
@@ -26,7 +26,7 @@ class ReadsTheRequest:
         self.calm, self.alarmed, self.texts = calm, alarmed, []
 
     async def decide(self, questions, *, text="", images=(), state=None):
-        from freefall.decide.base import Answer
+        from skydrift.decide.base import Answer
         self.texts.append(text)
         return [Answer(q.name, q.kind, score=self.alarmed if "send" in text else self.calm) for q in questions]
 

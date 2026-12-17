@@ -1,0 +1,458 @@
+import SkydriftClient
+import SkydriftCore
+import SwiftUI
+
+/// A sidebar with five panes. Every control here changes something real, at once.
+struct SettingsView: View {
+    enum Pane: String, CaseIterable, Identifiable {
+        case general = "General", voice = "Voice", models = "Models", overlay = "Overlay & safety", system = "System"
+
+        var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .general: return "slider.horizontal.3"
+            case .voice: return "mic"
+            case .models: return "cpu"
+            case .overlay: return "viewfinder"
+            case .system: return "gearshape"
+            }
+        }
+    }
+
+    static let size = CGSize(width: 680, height: 480)
+
+    @ObservedObject var state: AppState
+    var openHistory: () -> Void = {}
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            SettingsSidebar(pane: $state.settingsPane)
+                .toolbar(removing: .sidebarToggle)
+                .navigationSplitViewColumnWidth(min: 184, ideal: 184, max: 184)
+        } detail: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(state.settingsPane.rawValue).font(Sky.title).foregroundStyle(Sky.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, Sky.Space.l + Sky.Space.xs)
+                    .padding(.top, Sky.Space.xs)
+                ScrollView {
+                    VStack(spacing: Sky.Space.m) {
+                        switch state.settingsPane {
+                        case .general: GeneralPane(state: state, openHistory: openHistory)
+                        case .voice: VoicePane(state: state)
+                        case .models: ModelsPane(state: state)
+                        case .overlay: OverlayPane(state: state)
+                        case .system: SystemPane(state: state)
+                        }
+                    }
+                    .padding(.horizontal, Sky.Space.l + Sky.Space.xs)
+                    .padding(.vertical, Sky.Space.m)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Sky.panel)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .font(Sky.body)
+        .tint(Sky.live)
+        .buttonStyle(SkyButton())
+        .frame(minWidth: 640, idealWidth: Self.size.width, minHeight: 440, idealHeight: Self.size.height)
+        .onAppear {
+            state.permissions.watch()
+            state.refreshAccount()
+        }
+        .onDisappear { state.permissions.unwatch() }
+    }
+}
+
+/// The list of panes. Drawn here because the system's selection takes the
+/// accent color of the Mac.
+private struct SettingsSidebar: View {
+    @Binding var pane: SettingsView.Pane
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(SettingsView.Pane.allCases) { item in
+                let on = item == pane
+                Button { pane = item } label: {
+                    HStack(spacing: Sky.Space.s) {
+                        Image(systemName: item.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? Sky.live : Sky.ink2).frame(width: 20)
+                        Text(item.rawValue).font(on ? Sky.strong : Sky.body).foregroundStyle(Sky.ink).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Sky.Space.s)
+                    .frame(height: 30)
+                    .background { if on { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.selected) } }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(Pressable())
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, Sky.Space.s)
+        .background { Sky.raised.ignoresSafeArea() }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear { focused = true }
+        .onMoveCommand(perform: move)
+    }
+
+    private func move(_ direction: MoveCommandDirection) {
+        let all = SettingsView.Pane.allCases
+        guard let i = all.firstIndex(of: pane) else { return }
+        switch direction {
+        case .up: pane = all[max(0, i - 1)]
+        case .down: pane = all[min(all.count - 1, i + 1)]
+        default: break
+        }
+    }
+}
+
+// MARK: - Parts
+
+/// A setting's name with one line about what it does now.
+struct RowLabel: View {
+    let title: String
+    var note: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(Sky.body).foregroundStyle(Sky.ink)
+            if let note { Text(note).font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+}
+
+/// A setting on one row, its control centered on the right.
+struct SettingRow<Control: View>: View {
+    let title: String
+    var note: String?
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: Sky.Space.l) {
+            RowLabel(title: title, note: note).layoutPriority(1)
+            Spacer(minLength: 0)
+            control
+        }
+        .frame(minHeight: 26)
+    }
+}
+
+/// Settings that belong together.
+private struct Card<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Sky.Space.m) { content }
+            .padding(.horizontal, Sky.Space.l)
+            .padding(.vertical, Sky.Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .skyCard()
+    }
+}
+
+// MARK: - Panes
+
+private struct GeneralPane: View {
+    @ObservedObject var state: AppState
+    let openHistory: () -> Void
+    @State private var confirmsReset = false
+
+    var body: some View {
+        Card {
+            SettingRow(title: "Mouse speed", note: state.mouseSpeed == .fast ? "In Drive, the pointer jumps straight to its target."
+                       : "In Drive, the pointer glides, so you can follow it.") {
+                SkySegments("Mouse speed", selection: $state.mouseSpeed, options: [(.fast, "Fast"), (.slow, "Slow")])
+            }
+        }
+        Card {
+            HStack(alignment: .lastTextBaseline) {
+                RowLabel(title: "Custom instructions", note: "Sent with each request, for example “Answer in German”.")
+                Spacer()
+                Text("\(state.instructions.count) / \(AppState.instructionLimit)").font(Sky.data).foregroundStyle(Sky.ink2)
+            }
+            TextEditor(text: $state.instructions)
+                .font(Sky.body)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 3)
+                .frame(height: 112)
+                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+                .accessibilityLabel("Custom instructions")
+        }
+        Card {
+            SettingRow(title: "Memory", note: "Your past tasks, kept on this Mac.") {
+                HStack(spacing: Sky.Space.s) {
+                    Button("History…", action: openHistory)
+                    Button("Reset Memory…") { confirmsReset = true }
+                }
+            }
+        }
+        .confirmationDialog("Reset memory?", isPresented: $confirmsReset) {
+            Button("Reset Memory", role: .destructive) { state.resetMemory() }
+        } message: {
+            Text("This deletes your task history and starts a fresh session. You cannot undo it.")
+        }
+    }
+}
+
+private struct VoicePane: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        Card {
+            SettingRow(title: "Activation", note: state.activation == .handsFree ? "Tap once to talk, again to turn it off."
+                       : "Hold the shortcut while you talk. Best in noisy rooms.") {
+                SkySegments("Activation", selection: $state.activation, options: [(.handsFree, "Hands-free"), (.holdToTalk, "Hold to talk")])
+            }
+            Hairline()
+            SettingRow(title: "Shortcut", note: "Works in every app.") { ShortcutRecorder(shortcut: $state.shortcut) }
+            if state.shortcutTaken { Warning("Another app uses this shortcut. Choose a different one.") }
+        }
+        Card {
+            SettingRow(title: "Speech model", note: state.voiceModelVersion == .unified ? "Most accurate for English." : "25 European languages.") {
+                SkySegments("Speech model", selection: $state.voiceModelVersion, options: [(.unified, "English"), (.v3, "Multilingual")])
+            }
+            VoiceModelView(voice: state.voice)
+        }
+        Card {
+            HStack(alignment: .lastTextBaseline) {
+                RowLabel(title: "Custom words", note: "Fix names or jargon your speech model mishears, one per line.")
+                Spacer()
+                Text("\(CustomWords.parse(state.customWords).count) / \(CustomWords.maxEntries)")
+                    .font(Sky.data).foregroundStyle(Sky.ink2)
+            }
+            ZStack(alignment: .topLeading) {
+                if state.customWords.isEmpty {
+                    Text("linear = Linear\nfigma = Figma")
+                        .font(Sky.body)
+                        .foregroundStyle(Sky.ink2.opacity(0.6))
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 8)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $state.customWords)
+                    .font(Sky.body)
+                    .scrollContentBackground(.hidden)
+                    .scrollIndicators(.never)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 3)
+            }
+            .frame(height: 92)
+            .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+            .accessibilityLabel("Custom words")
+        }
+    }
+}
+
+private struct ModelsPane: View {
+    @ObservedObject var state: AppState
+    @State private var model = ""
+    @State private var install: BrainLaunch.Install?
+
+    private var usesChatGPT: Bool { state.brainChoice == BrainCatalog.chatGPT }
+
+    var body: some View {
+        Card {
+            SettingRow(title: "Service") {
+                SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
+                        options: BrainCatalog.all.map { ($0.id, $0.name) })
+            }
+            Hairline()
+            if usesChatGPT {
+                ChatGPTSetup(state: state)
+                if let models = state.account?.models, !models.isEmpty {
+                    Hairline()
+                    SettingRow(title: "Model") {
+                        SkyMenu("Model", selection: Binding(get: { state.model(for: state.brainChoice) }, set: { state.pick(model: $0, for: state.brainChoice) }),
+                                options: models.map { ($0, $0) })
+                    }
+                }
+            } else {
+                if state.brainChoice.id != "ollama", !state.brainChoice.scripted {
+                    SettingRow(title: "Model") {
+                        TextField("Model", text: $model, prompt: Text(state.brainChoice.defaultModel))
+                            .onSubmit { state.pick(model: model, for: state.brainChoice) }
+                            .skyField()
+                            .frame(width: 220)
+                    }
+                    Hairline()
+                }
+                BrainSetup(state: state, brain: state.brainChoice)
+            }
+        }
+        .onAppear {
+            load()
+            install = BrainProcess.readInstall()
+        }
+        .onChange(of: state.brainID) { _, _ in load() }
+        if state.brainID != "gemini" {
+            Card {
+                RowLabel(title: "Live video key")
+                KeyField(state: state, account: AppState.liveKey, hint: "Gemini has a free tier: aistudio.google.com/apikey")
+            }
+        }
+        Card {
+            SettingRow(title: "Use it from your own agent", note: "Copy a command, paste it in Terminal, then ask that agent to use Skydrift. It runs on the plan you already have.") {
+                HStack(spacing: Sky.Space.s) {
+                    ForEach(BrainLaunch.Agent.allCases, id: \.self) { agent in
+                        let command = BrainLaunch.mcpCommand(for: agent, install: install)
+                        CopyButton(text: command, title: agent.name).help(command)
+                    }
+                }
+            }
+        }
+    }
+
+    private func load() { model = state.model(for: state.brainChoice) }
+}
+
+private struct OverlayPane: View {
+    @ObservedObject var state: AppState
+    @State private var server = ""
+
+    private static let decisionDocs = URL(string: "https://github.com/Heman10x-NGU/openskydive/blob/main/docs/decision-models.md")!
+
+    var body: some View {
+        Card {
+            SettingRow(title: "Ask before risky steps",
+                       note: state.asksFirst ? "Waits for your click before it sends, posts, buys, or deletes."
+                           : "Off: it sends, posts, buys, and deletes without asking. Press Esc twice to stop it.") {
+                Toggle("Ask before risky steps", isOn: $state.asksFirst)
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+            }
+        }
+        Card {
+            SettingRow(title: "Overlay color", note: "Boxes and captions drawn over other apps.") {
+                SkyMenu("Overlay color", selection: $state.overlayColor, options: OverlayColor.allCases.map { ($0, $0.name) })
+            }
+            CalloutSample(color: state.overlayColor)
+                .frame(maxWidth: .infinity)
+                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+        }
+        Card {
+            SettingRow(title: "Decision model", note: "Checks that each step is safe, helps choose what to click, and filters out speech that is not for Skydrift.") {
+                SkyMenu("Decision model", selection: Binding(get: { state.decider }, set: {
+                    state.decider = $0
+                    state.restartBrain()
+                }), options: DecisionModel.allCases.map { ($0, $0.name) })
+            }
+            if state.decider == .server {
+                SettingRow(title: "Address") {
+                    TextField("Address", text: $server, prompt: Text(DecisionModel.defaultServer)).onSubmit {
+                        guard let url = DecisionModel.serverURL(server) else { return }
+                        state.deciderServer = url
+                        state.restartBrain()
+                    }
+                    .skyField()
+                    .frame(width: 240)
+                }
+                if DecisionModel.serverURL(server) == nil { Warning("Enter an address such as \(DecisionModel.defaultServer)") }
+                DecisionServerRow(state: state)
+            }
+            if let account = state.decider.keyAccount {
+                KeyField(state: state, account: account, hint: "Screenshots go to this service. Without a key, the built-in rules decide.")
+            }
+            Hairline()
+            Link("Compare the models", destination: Self.decisionDocs)
+                .buttonStyle(Pressable()).font(Sky.body).foregroundStyle(Sky.live)
+        }
+        .onAppear { server = state.deciderServer }
+    }
+}
+
+/// Whether the local decision server runs, and how to install it. Once it is
+/// installed, Skydrift starts it by itself.
+private struct DecisionServerRow: View {
+    /// What to ask, and how often the user asked again.
+    private struct Probe: Equatable {
+        var server: String
+        var attempt: Int
+    }
+
+    @ObservedObject var state: AppState
+    @State private var attempt = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Sky.Space.s) {
+            HStack(spacing: Sky.Space.s) {
+                HStack(spacing: Sky.Space.s) {
+                    Circle().fill(running ? Sky.running : Sky.ink2.opacity(0.5)).frame(width: 8, height: 8)
+                    Text(words).font(Sky.body).foregroundStyle(running ? Sky.ink : Sky.ink2).lineLimit(1).truncationMode(.middle).help(words)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                Button("Refresh") { attempt += 1 }
+            }
+            if state.deciderHealth == .notRunning, DecisionModel.startsWithCommand(state.deciderServer) {
+                CommandRow(command: DecisionModel.serverCommand)
+                Text("Run this in Terminal, in the Skydrift folder. Until it runs, the built-in rules decide.").font(Sky.small).foregroundStyle(Sky.ink2)
+            }
+        }
+        .task(id: Probe(server: state.deciderServer, attempt: attempt)) { await state.checkDecider() }
+    }
+
+    private var running: Bool {
+        if case .running = state.deciderHealth { return true }
+        return false
+    }
+
+    private var words: String {
+        switch state.deciderHealth {
+        case .running(let model?): return "Running: \(model)"
+        case .running(nil): return "Running"
+        case .notRunning where DecisionModel.startsWithCommand(state.deciderServer) && !state.deciderProcess.installed:
+            return "Not installed. Run: \(DecisionModel.serverCommand)"
+        case .notRunning: return "Not running"
+        case .starting: return "Starting"
+        case .unknown: return "Cannot check this address without https"
+        case nil: return "Checking"
+        }
+    }
+}
+
+private struct SystemPane: View {
+    @ObservedObject var state: AppState
+    @State private var brainURL = ""
+
+    var body: some View {
+        Card {
+            ForEach(PermissionsModel.Kind.allCases) { kind in
+                PermissionRow(kind: kind, permissions: state.permissions)
+                if kind != PermissionsModel.Kind.allCases.last { Hairline() }
+            }
+            if !state.permissions.granted.contains(.accessibility) || !state.permissions.granted.contains(.screen) {
+                Hairline()
+                PermissionRescueRow(permissions: state.permissions)
+            }
+        }
+        Card {
+            SettingRow(title: "Brain address") {
+                TextField("Brain address", text: $brainURL, prompt: Text(Skydrift.defaultBrainURL)).onSubmit {
+                    let url = brainURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    state.brainURL = url.isEmpty ? Skydrift.defaultBrainURL : url
+                    brainURL = state.brainURL
+                    state.restartBrain()
+                }
+                .skyField()
+                .frame(width: 240)
+            }
+            Hairline()
+            SettingRow(title: "Start the brain with Skydrift") {
+                Toggle("Start the brain with Skydrift", isOn: $state.autoStartBrain)
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+            }
+            if let note = state.brainNote { Text(note).font(Sky.small).foregroundStyle(Sky.ink2) }
+        }
+        .onAppear { brainURL = state.brainURL }
+        Card {
+            SettingRow(title: "Version") { Text(Skydrift.version).font(Sky.data).foregroundStyle(Sky.ink2).textSelection(.enabled) }
+        }
+    }
+}

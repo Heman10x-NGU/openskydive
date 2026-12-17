@@ -18,16 +18,16 @@ from websockets.asyncio.client import connect, unix_connect
 from websockets.asyncio.server import unix_serve
 from websockets.exceptions import ConnectionClosedError
 
-from freefall import server
-from freefall.commands import Command, Rejected, grid_to_frame, parse_line
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.fastpath import FastPath
-from freefall.live.resolve import exact_click_command, match_exact, spoken_name
-from freefall.providers.fake import FakeProvider
-from freefall.router import clean_dictation, is_addressed_to_agent, route_utterance
-from freefall.safety.gate import SafetyGate
-from freefall.server import Hub
+from skydrift import server
+from skydrift.commands import Command, Rejected, grid_to_frame, parse_line
+from skydrift.config import Config
+from skydrift.decide.fake import FakeDecider
+from skydrift.fastpath import FastPath
+from skydrift.live.resolve import exact_click_command, match_exact, spoken_name
+from skydrift.providers.fake import FakeProvider
+from skydrift.router import clean_dictation, is_addressed_to_agent, route_utterance
+from skydrift.safety.gate import SafetyGate
+from skydrift.server import Hub
 
 
 def run(coro):
@@ -63,7 +63,7 @@ async def ws_client(cfg=None, mode="dry-run", capabilities=None):
                 modes=["dry-run", "background", "drive"],
                 capabilities=capabilities or ["ax.query"],
             )
-            await ws_until(ws, "session.created", brain="freefall/0.2")
+            await ws_until(ws, "session.created", brain="skydrift/0.2")
             await ws_until(ws, "computer.label.updated", label="Listening")
             s = next(iter(hub.sessions))
             yield ws, s
@@ -507,14 +507,14 @@ def test_barge_in_resume_and_preference_over_ws(monkeypatch):
             await hold_task.wait()
             yield 'done "finished"'
 
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: SlowPlanner())
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *_: SlowPlanner())
 
     async def go():
         async with ws_client() as (ws, s):
             # Seed one frame so Vision task can run
             from io import BytesIO
             from PIL import Image
-            from freefall.server.session import HEADER
+            from skydrift.server.session import HEADER
 
             buf = BytesIO()
             Image.new("RGB", (128, 96), "white").save(buf, "JPEG")
@@ -556,7 +556,7 @@ def test_tier1_ax_choice_fallback_on_fuzzy_click():
         cfg = Config(provider="fake", decider="fake", stt="fake:search")
         async with ws_client(cfg=cfg) as (ws, s):
             # Configure FakeDecider to pick option 2 via Tier 1 choice
-            from freefall.server import session as sess_mod
+            from skydrift.server import session as sess_mod
 
             orig = sess_mod.get_decider
             dec = FakeDecider({"target": "2. Send Feedback button"})
@@ -593,13 +593,13 @@ def test_auth_chatgpt_rpc_import_error_and_success(monkeypatch):
     async def go():
         async with ws_client() as (ws, s):
             # 1. Missing codex_sub -> graceful ImportError fallback
-            monkeypatch.setitem(sys.modules, "freefall.providers.codex_sub", None)
+            monkeypatch.setitem(sys.modules, "skydrift.providers.codex_sub", None)
             await ws_send(ws, "auth.chatgpt.status")
             resp = await ws_until(ws, "auth.chatgpt.status")
             assert resp == {"installed": False, "signed_in": False, "error": "codex adapter unavailable"}
 
             # 2. Present codex_sub -> dispatches cleanly with cfg
-            mod = types.ModuleType("freefall.providers.codex_sub")
+            mod = types.ModuleType("skydrift.providers.codex_sub")
 
             async def fake_status(cfg):
                 assert cfg is s.cfg
@@ -611,7 +611,7 @@ def test_auth_chatgpt_rpc_import_error_and_success(monkeypatch):
 
             mod.chatgpt_status = fake_status
             mod.chatgpt_login = fake_login
-            monkeypatch.setitem(sys.modules, "freefall.providers.codex_sub", mod)
+            monkeypatch.setitem(sys.modules, "skydrift.providers.codex_sub", mod)
 
             await ws_send(ws, "auth.chatgpt.status")
             st = await ws_until(ws, "auth.chatgpt.status")
@@ -637,7 +637,7 @@ def test_ws_launch_auth_and_ephemeral_port_ready(monkeypatch, capsys):
                 return Path(directory) / f"control-{port}.sock"
 
             monkeypatch.setattr(server, "socket_path", fake_socket_path)
-            monkeypatch.setenv("OPENSKYDIVE_TOKEN", "secret-launch-token-123")
+            monkeypatch.setenv("SKYDRIFT_TOKEN", "secret-launch-token-123")
 
             task = asyncio.create_task(server.serve("127.0.0.1", 0, Config()))
             try:
@@ -648,7 +648,7 @@ def test_ws_launch_auth_and_ephemeral_port_ready(monkeypatch, capsys):
                 assert seen_ports and seen_ports[0] > 0
                 port = seen_ports[0]
                 out = capsys.readouterr().out
-                assert f"OPENSKYDIVE_READY port={port}" in out
+                assert f"SKYDRIFT_READY port={port}" in out
 
                 uri = f"ws://127.0.0.1:{port}/v1/session"
 
@@ -672,7 +672,7 @@ def test_ws_launch_auth_and_ephemeral_port_ready(monkeypatch, capsys):
                 ) as ws:
                     await ws_send(ws, "session.create", mode="dry-run", modes=["dry-run"])
                     created = await ws_until(ws, "session.created")
-                    assert created["brain"] == "freefall/0.2"
+                    assert created["brain"] == "skydrift/0.2"
             finally:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
@@ -681,8 +681,8 @@ def test_ws_launch_auth_and_ephemeral_port_ready(monkeypatch, capsys):
 
 
 def test_planner_click_enriches_label_from_cached_ax_before_safety_gate():
-    from freefall.server.dispatch import WireGate
-    from freefall.server.session import Session
+    from skydrift.server.dispatch import WireGate
+    from skydrift.server.session import Session
 
     s = Session(Config())
     s.last_ax_app = "Mail"
@@ -701,7 +701,7 @@ def test_planner_click_enriches_label_from_cached_ax_before_safety_gate():
 
 
 def test_models_that_point_on_the_grid():
-    from freefall.commands import NORM1000, PIXELS, model_space
+    from skydrift.commands import NORM1000, PIXELS, model_space
 
     assert model_space("qwen3-vl:2b") == NORM1000
     assert model_space("qwen3vl:8b") == NORM1000
@@ -713,11 +713,11 @@ def test_models_that_point_on_the_grid():
 
 def test_mcp_bridge_discovers_ephemeral_active_socket(monkeypatch):
     import tempfile
-    import freefall.mcp as mcp_mod
+    import skydrift.mcp as mcp_mod
 
     async def go():
         with tempfile.TemporaryDirectory(prefix="osd-mcp-") as directory:
-            monkeypatch.delenv("FREEFALL_PORT", raising=False)
+            monkeypatch.delenv("SKYDRIFT_PORT", raising=False)
             monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / f"control-{port}.sock")
             monkeypatch.setattr(mcp_mod, "active_socket_path", lambda: Path(directory) / "control-active.sock")
             monkeypatch.setattr(mcp_mod, "socket_path", lambda port: Path(directory) / f"control-{port}.sock")

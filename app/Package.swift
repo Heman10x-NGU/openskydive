@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// Freefall macOS client. Builds with Command Line Tools only (no Xcode):
+// Skydrift macOS client. Builds with Command Line Tools only (no Xcode):
 //   swift build && swift test
 import Foundation
 import PackageDescription
@@ -17,13 +17,13 @@ let testSwift: [SwiftSetting] = v5 + (hasCLTTesting
 let testLink: [LinkerSetting] = hasCLTTesting ? [.unsafeFlags(["-F", cltFrameworks, "-Xlinker", "-rpath", "-Xlinker", cltFrameworks])] : []
 
 let package = Package(
-    name: "Freefall",
+    name: "Skydrift",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "FreefallCore", targets: ["FreefallCore"]),
-        .library(name: "FreefallClient", targets: ["FreefallClient"]),
-        .executable(name: "FreefallApp", targets: ["FreefallApp"]),
-        .executable(name: "freefall-client", targets: ["freefall-client"]),
+        .library(name: "SkydriftCore", targets: ["SkydriftCore"]),
+        .library(name: "SkydriftClient", targets: ["SkydriftClient"]),
+        .executable(name: "SkydriftApp", targets: ["SkydriftApp"]),
+        .executable(name: "skydrift-client", targets: ["skydrift-client"]),
         .executable(name: "FixtureApp", targets: ["FixtureApp"]),
     ],
     dependencies: [
@@ -31,12 +31,12 @@ let package = Package(
     ],
     targets: [
         // Pure Foundation: protocol, parser, mapping, event planning, kill switch.
-        .target(name: "FreefallCore", swiftSettings: v5),
+        .target(name: "SkydriftCore", swiftSettings: v5),
         // macOS frameworks: capture, audio, executor, input tap, overlay, session.
         .target(
-            name: "FreefallClient",
+            name: "SkydriftClient",
             dependencies: [
-                "FreefallCore",
+                "SkydriftCore",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             swiftSettings: v5,
@@ -49,16 +49,16 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "FreefallApp",
-            dependencies: ["FreefallCore", "FreefallClient"],
+            name: "SkydriftApp",
+            dependencies: ["SkydriftCore", "SkydriftClient"],
             swiftSettings: v5,
             linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("Security")]
         ),
-        .executableTarget(name: "freefall-client", dependencies: ["FreefallCore", "FreefallClient"], swiftSettings: v5),
+        .executableTarget(name: "skydrift-client", dependencies: ["SkydriftCore", "SkydriftClient"], swiftSettings: v5),
         .executableTarget(name: "FixtureApp", swiftSettings: v5),
-        .testTarget(name: "FreefallCoreTests", dependencies: ["FreefallCore"], swiftSettings: testSwift, linkerSettings: testLink),
+        .testTarget(name: "SkydriftCoreTests", dependencies: ["SkydriftCore"], swiftSettings: testSwift, linkerSettings: testLink),
         .testTarget(
-            name: "FreefallClientTests", dependencies: ["FreefallCore", "FreefallClient", "FreefallApp"],
+            name: "SkydriftClientTests", dependencies: ["SkydriftCore", "SkydriftClient", "SkydriftApp"],
             swiftSettings: testSwift, linkerSettings: testLink),
     ]
 )

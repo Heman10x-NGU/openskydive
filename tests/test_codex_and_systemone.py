@@ -17,25 +17,25 @@ import httpx
 import pytest
 from PIL import Image
 
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.bench_live import CountingDecider
-from freefall.brain import Brain, BrainConfig
-from freefall.capture.ring import FrameRing
-from freefall.cli import _vendor_has_key
-from freefall.clock import SessionClock
-from freefall.commands import NORM1000, PIXELS, coordinate_space
-from freefall.config import Config
-from freefall.decide import get_decider
-from freefall.decide.base import Question
-from freefall.decide.fake import FakeDecider
-from freefall.providers import codex_sub, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.providers.codex_sub import chatgpt_login, chatgpt_status
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.types import Frame
+from skydrift.act.executor import Executor
+from skydrift.act.quartz import DryRunBackend
+from skydrift.bench_live import CountingDecider
+from skydrift.brain import Brain, BrainConfig
+from skydrift.capture.ring import FrameRing
+from skydrift.cli import _vendor_has_key
+from skydrift.clock import SessionClock
+from skydrift.commands import NORM1000, PIXELS, coordinate_space
+from skydrift.config import Config
+from skydrift.decide import get_decider
+from skydrift.decide.base import Question
+from skydrift.decide.fake import FakeDecider
+from skydrift.providers import codex_sub, get_provider
+from skydrift.providers.base import Message, ProviderError
+from skydrift.providers.codex_sub import chatgpt_login, chatgpt_status
+from skydrift.providers.fake import FakeProvider
+from skydrift.safety.gate import SafetyGate
+from skydrift.safety.killswitch import KillSwitch
+from skydrift.types import Frame
 
 FAKE_CODEX = r'''
 import json, os, sys
@@ -172,7 +172,7 @@ def codex(tmp_path, monkeypatch):
     monkeypatch.setattr(codex_sub, "_UNSUPPORTED_LOCKDOWN_KEYS", set())
     monkeypatch.setattr(codex_sub.webbrowser, "open", lambda url: pytest.fail("opened a real browser"))
     home = tmp_path / "codex-home"
-    monkeypatch.setenv("OPENSKYDIVE_CODEX_HOME", str(home))
+    monkeypatch.setenv("SKYDRIFT_CODEX_HOME", str(home))
     fake = FakeCodex(home)
     fake.plan()
     return fake
@@ -217,7 +217,7 @@ def test_codex_streams_text_from_an_isolated_locked_down_process(codex, monkeypa
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CODEX_API_KEY", "DEEPSEEK_API_KEY"):
         monkeypatch.setenv(name, "sk-leak")
     provider = get_provider("codex", Config())
-    assert provider.name == "codex:gpt-6.3-astra"
+    assert provider.name == "codex:gpt-6.1-terra"
     assert run(collect(provider)) == 'click 406 345\ntype "hello"\ndone "ok"'
     assert provider.timing.first_token_at is not None and provider.timing.done_at is not None
 
@@ -250,15 +250,15 @@ def test_codex_streams_text_from_an_isolated_locked_down_process(codex, monkeypa
 
 
 def test_codex_refuses_the_users_own_codex_home(codex, monkeypatch):
-    monkeypatch.setenv("OPENSKYDIVE_CODEX_HOME", "~/.codex")
+    monkeypatch.setenv("SKYDRIFT_CODEX_HOME", "~/.codex")
     with pytest.raises(ProviderError, match="own Codex home"):
         run(collect(get_provider("codex", Config())))
 
 
 def test_codex_home_from_config(codex, monkeypatch, tmp_path):
-    monkeypatch.delenv("OPENSKYDIVE_CODEX_HOME")
+    monkeypatch.delenv("SKYDRIFT_CODEX_HOME")
     assert codex_sub.codex_home(Config(codex_home=str(tmp_path / "x"))) == (tmp_path / "x").resolve()
-    assert codex_sub.codex_home(Config()).parts[-2:] == (".openskydive", "codex-home")
+    assert codex_sub.codex_home(Config()).parts[-2:] == (".skydrift", "codex-home")
 
 
 def test_missing_codex_cli(codex, monkeypatch, tmp_path):
@@ -638,7 +638,7 @@ def ask(spec, cfg=None, **kw):
             return httpx.Response(200, json=REPLY)
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-            with patch("freefall.decide.systemone.client", side_effect=lambda base: http) as pool:
+            with patch("skydrift.decide.systemone.client", side_effect=lambda base: http) as pool:
                 decider = get_decider(spec, cfg or Config())
                 result = await decider.decide(QUESTIONS, text="hi", **kw)
                 pool.assert_called_once_with(decider.base_url)
@@ -651,7 +651,8 @@ def ask(spec, cfg=None, **kw):
 
 @pytest.fixture
 def no_keys(monkeypatch):
-    for name in ("SYSTEMONE_API_KEY", "TYPESAFE_API_KEY", "FREEFALL_SYSTEMONE_BASE_URL"):
+    for name in ("SYSTEMONE_API_KEY", "TYPESAFE_API_KEY", "SUBQ_API_KEY", "SKYDRIFT_SYSTEMONE_BASE_URL",
+                 "SKYDRIFT_SUBQ_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -714,11 +715,67 @@ def test_cli_accepts_keyless_codex_and_local_decider(no_keys):
     assert _vendor_has_key(cfg, "systemone:https://decide.example.com")
 
 
+# ---------------------------------------------------------------- SubQ Snap
+def ask_subq(spec="subq", statuses=(200,), **kw):
+    """Every request SubQ would get, answered with `statuses` in turn."""
+    seen, left = [], list(statuses)
+
+    async def go():
+        def handle(request):
+            seen.append(request)
+            code = left.pop(0)
+            return httpx.Response(code, json=REPLY if code == 200 else {"detail": {"error_type": "x", "message": "y"}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            with patch("skydrift.decide.systemone.client", side_effect=lambda base: http), \
+                    patch("skydrift.decide.subq.RETRY_AFTER_S", 0):
+                decider = get_decider(spec, Config())
+                return decider, await decider.decide(QUESTIONS, text="hi", **kw)
+
+    try:
+        return *asyncio.run(go()), seen
+    except Exception as exc:
+        return None, exc, seen
+
+
+def test_subq_sends_pictures_in_its_own_shape(no_keys, monkeypatch):
+    monkeypatch.setenv("SUBQ_API_KEY", "sq")
+    f = frame(40, 40)
+    decider, (done, target, risk), (request,) = ask_subq(images=[f])
+    assert str(request.url) == "https://api.subq.ai/v1/systemone"
+    assert request.headers["authorization"] == "Bearer sq"
+    body = json.loads(request.content)
+    assert body["model"] == "subq-snap-1.3" and body["images"] == [{"mediaType": "image/jpeg", "base64": f.b64()}]
+    assert decider.supports_images and decider.name == "subq:subq-snap-1.3"
+    assert (done.probability, target.choice, risk.score) == (0.97, "a", 1.4)
+    assert get_decider("subq:subq-snap-latest", Config()).model == "subq-snap-latest"
+
+
+def test_subq_uses_only_its_own_key(no_keys, monkeypatch):
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts")
+    monkeypatch.setenv("SYSTEMONE_API_KEY", "so")
+    _, error, seen = ask_subq(images=[frame(40, 40)])
+    assert "SUBQ_API_KEY" in str(error) and not seen  # no screenshot leaves without a key
+    assert not _vendor_has_key(Config(), "subq")
+    monkeypatch.setenv("SUBQ_API_KEY", "sq")
+    assert _vendor_has_key(Config(), "subq:subq-snap-1.3")
+    assert ask("systemone:https://decide.example.com")[2].headers["authorization"] == "Bearer so"
+
+
+@pytest.mark.parametrize("statuses,tries,works", [
+    ((429, 200), 2, True), ((529, 200), 2, True), ((503, 503), 2, False), ((401,), 1, False), ((422,), 1, False),
+])
+def test_subq_asks_a_busy_server_once_more(no_keys, monkeypatch, statuses, tries, works):
+    monkeypatch.setenv("SUBQ_API_KEY", "sq")
+    decider, _, seen = ask_subq(statuses=statuses)
+    assert len(seen) == tries and (decider is not None) is works
+
+
 # --------------------------------------------------------- supports_images
 def test_which_deciders_can_see(no_keys):
     cfg = Config()
     sees = lambda spec: getattr(get_decider(spec, cfg), "supports_images", False)  # noqa: E731
-    assert sees("openai:gpt-6-luna") and sees("typesafe:jev-latest") and sees("structured:openrouter:x/y")
+    assert sees("openai:gpt-6-luna") and sees("typesafe:jev-latest") and sees("subq") and sees("structured:openrouter:x/y")
     assert not sees("local") and not sees("fake") and not sees("opendecider")
     assert FakeDecider({"step_done": 1}).supports_images and not FakeDecider({"risk": 1}).supports_images
     assert FakeDecider(supports_images=True).supports_images

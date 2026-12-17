@@ -8,27 +8,27 @@ There is no single end-to-end measurement from the end of live microphone speech
 
 | Stage | Status |
 |---|---|
-| On-device speech end-of-utterance wait & Parakeet v2 transcription (synthetic `say` clips) | [Measured](#on-device-voice-parakeet-v2) (`n=5` per clip) |
+| On-device speech end-of-utterance wait & Parakeet Unified transcription (synthetic `say` clips) | [Measured](#on-device-voice-parakeet-unified) (`n=5` per clip) |
 | Transcript → command sent to the app (offline brain & WebSocket) | [Measured](#the-brain-without-a-model) (`n=20`) |
 | Transcript → real action posted to FixtureApp (Tier 0 & AX prefetch) | [Measured](#live-routes) (`n=20`) |
 | Transcript → first verified action via ChatGPT Plus (`codex:`) | [Measured](#live-routes) (`n=3`) |
 | Ollama (`ollama:qwen3-vl:2b`) and Gemini Live (`gemini-live:gemini-4-live`) | Pending live run |
 | Live microphone acoustics + target app final redraw | Not measured (depends on mic & app) |
 
-## On-device voice (Parakeet v2)
+## On-device voice (Parakeet Unified)
 
-Measured with `app/build/freefall-client bench-voice --runs 5 --version v2 --out docs/benchmarks/voice-v2.jsonl` using macOS `say` (`Samantha`) clips padded with 1.5 s of silence and varied start offsets across the 256 ms Silero chunk boundary.
+Measured on 2026-12-17, when the app moved to this model, with `app/build/skydrift-client bench-voice --runs 5 --version unified --out docs/benchmarks/voice-unified.jsonl` using macOS `say` (`Samantha`) clips padded with 1.5 s of silence and varied start offsets across the 256 ms Silero chunk boundary.
 
-Even though the pause setting is `0.38 s` in 256 ms Silero steps, the real measured wait from the last audible sound to Silero's `.ended` event is **~657–669 ms median** (`554–771 ms` range, depending on chunk alignment and speech tail). Parakeet TDT 0.6B v2 itself transcribes on the Neural Engine in **39–52 ms**.
+Even though the pause setting is `0.38 s` in 256 ms Silero steps, the real measured wait from the last audible sound to Silero's `.ended` event is **~657–669 ms median** (`554–771 ms` range, depending on chunk alignment and speech tail). Parakeet Unified 0.6B transcribes on the Neural Engine in **34–45 ms**. The model it replaced, Parakeet TDT 0.6B v2, took 38–50 ms on the same clips the same day.
 
 | Clip | Audio (s) | Endpoint wait median (ms) | Endpoint wait max (ms) | Transcribe median (ms) | Transcribe max (ms) | Exact words |
 |---|---:|---:|---:|---:|---:|---:|
-| Short (`"scroll down"`) | 0.96 | 657 | 759 | 39.0 | 39.5 | 5/5 |
-| Medium (`"click the search box..."`) | 2.37 | 669 | 771 | 43.1 | 43.9 | 5/5 |
-| Long (`"please open Safari..."`) | 6.02 | 657 | 760 | 51.9 | 54.3 | 5/5 |
+| Short (`"scroll down"`) | 0.96 | 657 | 759 | 34.5 | 36.6 | 5/5 |
+| Medium (`"click the search box..."`) | 2.37 | 669 | 771 | 37.7 | 37.9 | 5/5 |
+| Long (`"please open Safari..."`) | 5.76 | 656 | 758 | 45.0 | 45.2 | 5/5 |
 
-- One-time CoreML model load at startup: `15,070 ms` (runs in the background; does not block typing or UI).
-- Raw samples: [benchmarks/voice-v2.jsonl](benchmarks/voice-v2.jsonl).
+- Model load: `111 ms` once macOS has prepared the model for this Mac. The first load after the download takes longer and runs in the background.
+- Raw samples: [benchmarks/voice-unified.jsonl](benchmarks/voice-unified.jsonl).
 
 ## The brain without a model
 
@@ -61,7 +61,7 @@ Raw samples: [benchmarks/offline-tier0.jsonl](benchmarks/offline-tier0.jsonl).
 
 ## Live routes
 
-Measured against the release build of `FixtureApp.app` and `freefall-client` in background mode at commit `f72478e`. For clicks and vision turns, the harness reads FixtureApp's label afterwards and counts a run only when the right item opened.
+Measured against the release build of `FixtureApp.app` and `skydrift-client` in background mode at commit `f72478e`. For clicks and vision turns, the harness reads FixtureApp's label afterwards and counts a run only when the right item opened.
 
 | Route | Median (ms) | p95 (ms) | Min (ms) | Max (ms) | n | Clock |
 |---|---:|---:|---:|---:|---:|---|
@@ -93,7 +93,7 @@ The live and voice routes need the release build (`make app`), plus Accessibilit
 ```bash
 make app
 .venv/bin/python scripts/bench.py --live --runs 20 --out docs/benchmarks/live.jsonl
-app/build/freefall-client bench-voice --runs 5 --version v2 --out docs/benchmarks/voice-v2.jsonl
+app/build/skydrift-client bench-voice --runs 5 --version unified --out docs/benchmarks/voice-unified.jsonl
 ```
 
 Model routes spend quota or API credit, so each one runs only when named (default 3 model runs; pass `--runs 1` so Tier 0 isn't repeated 20 times):

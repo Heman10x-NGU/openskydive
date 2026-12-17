@@ -1,0 +1,190 @@
+import AppKit
+import Combine
+import SkydriftClient
+import SwiftUI
+
+/// The shell: menu-bar icon, menus, the shortcut and the windows.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+    let state = AppState()
+    private lazy var popover = PopoverController(state: state, open: { [weak self] in self?.show($0) })
+    private var statusItem: NSStatusItem?
+    private var windows: [AppWindow: NSWindow] = [:]
+    private var hotkey: Hotkey?
+    private var changes: Set<AnyCancellable> = []
+    private var icon: PillState.Icon?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        NSApp.appearance = NSAppearance(named: .aqua)  // light sky blue, also on a dark Mac
+        NSApp.mainMenu = mainMenu()
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.target = self
+        item.button?.action = #selector(statusItemClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        statusItem = item
+
+        let overlay = state.overlay
+        overlay.pill.onToggle = { [weak self] in self?.state.toggle() }
+        overlay.pill.menu = { [weak self] in self?.contextMenu() }
+        overlay.show()
+        overlay.add(popover.panel)
+        overlay.model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.updateIcon() }.store(in: &changes)
+        state.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.state.syncPill() }.store(in: &changes)
+        state.$shortcut.sink { [weak self] in self?.register($0) }.store(in: &changes)
+        updateIcon()
+
+        if state.onboarded { state.connect() } else { show(.onboarding) }
+    }
+
+    /// Opened again from Finder or the Dock: a hidden menu-bar icon must not lock the user out.
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { show(state.onboarded ? .settings : .onboarding) }
+        return true
+    }
+
+    /// Runs for every way to quit, at once, whatever the brain is doing.
+    func applicationWillTerminate(_ n: Notification) { state.shutDown() }
+
+    // MARK: - Icon and shortcut
+
+    private func updateIcon() {
+        let pill = state.overlay.model.pill
+        guard pill.icon != icon else { return }
+        icon = pill.icon
+        statusItem?.button?.image = StatusIcon.image(pill.icon)
+        let words: [PillState.Icon: String] = [.off: "off", .on: "on", .confirming: "waiting for your answer", .stopped: "stopped"]
+        statusItem?.button?.setAccessibilityLabel("Skydrift, \(words[pill.icon] ?? "")")
+    }
+
+    private func register(_ shortcut: Shortcut) {
+        hotkey = nil  // free the old one first
+        hotkey = Hotkey(shortcut, down: { [weak self] in self?.state.shortcutDown() }, up: { [weak self] in self?.state.shortcutUp() })
+        let taken = hotkey == nil
+        if state.shortcutTaken != taken { state.shortcutTaken = taken }
+        state.overlay.pill.hint = taken ? "Turn on" : "Turn on, \(shortcut.text)"
+    }
+
+    @objc private func statusItemClicked() {
+        guard let item = statusItem, let button = item.button else { return }
+        let e = NSApp.currentEvent
+        if e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true {
+            popover.close()
+            item.menu = contextMenu()
+            button.performClick(nil)  // returns when the menu closes
+            item.menu = nil
+        } else {
+            popover.toggle(below: button)
+        }
+    }
+
+    // MARK: - Menus
+
+    /// The same items in every state; also on a right click on the pill.
+    private func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        let toggle = menu.addItem(withTitle: state.isOn ? "Turn Off" : "Turn On", action: #selector(toggleOn), keyEquivalent: state.shortcut.menuKey)
+        toggle.keyEquivalentModifierMask = state.shortcut.flags
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        let permissions = menu.addItem(withTitle: "Permissions…", action: #selector(openPermissions), keyEquivalent: "")
+        state.permissions.refresh()
+        if state.permissions.missing { permissions.badge = NSMenuItemBadge(string: "!") }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Skydrift", action: #selector(quit), keyEquivalent: "q")
+        menu.items.forEach { $0.target = self }
+        return menu
+    }
+
+    private func mainMenu() -> NSMenu {
+        let bar = NSMenu()
+        func add(_ title: String, _ build: (NSMenu) -> Void) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            build(menu)
+            item.submenu = menu
+            bar.addItem(item)
+        }
+        add("Skydrift") { m in
+            m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+            m.addItem(.separator())
+            m.addItem(withTitle: "Quit Skydrift", action: #selector(quit), keyEquivalent: "q").target = self
+        }
+        add("Edit") { m in
+            m.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+            m.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+            m.addItem(.separator())
+            m.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+            m.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+            m.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+            m.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        }
+        add("Window") { m in
+            m.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        }
+        return bar
+    }
+
+    /// Quit and the rest stay enabled in every state.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { true }
+
+    @objc private func toggleOn() { state.toggle() }
+    @objc private func openSettings() { show(.settings) }
+    @objc private func openPermissions() {
+        state.onboardingStep = 0
+        show(.onboarding)
+    }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    // MARK: - Windows
+
+    /// Only ever called from a click of the user, or the first launch.
+    func show(_ name: AppWindow) {
+        popover.close()
+        let w = windows[name] ?? name.make(state: state, open: { [weak self] in self?.show($0) }, close: { [weak self] in self?.windows[name]?.close() })
+        if windows[name] == nil {
+            w.delegate = self
+            w.center()
+            windows[name] = w
+        }
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// A closed window is made again when it is needed, so its views stop polling.
+    func windowWillClose(_ n: Notification) {
+        guard let w = n.object as? NSWindow, let name = windows.first(where: { $0.value === w })?.key else { return }
+        windows[name] = nil
+        DispatchQueue.main.async { withExtendedLifetime(w) {} }  // it is still closing
+    }
+}
+
+enum AppWindow: String {
+    case onboarding, settings, history
+
+    @MainActor
+    func make(state: AppState, open: @escaping (AppWindow) -> Void, close: @escaping () -> Void) -> NSWindow {
+        let view: AnyView
+        let title: String
+        switch self {
+        case .onboarding: (view, title) = (AnyView(OnboardingView(state: state, finish: close)), "Welcome to Skydrift")
+        case .settings: (view, title) = (AnyView(SettingsView(state: state, openHistory: { open(.history) })), "Settings")
+        case .history: (view, title) = (AnyView(HistoryView(state: state)), "History")
+        }
+        let w = NSWindow(contentViewController: NSHostingController(rootView: view))
+        w.styleMask = [.titled, .closable]
+        w.title = title
+        if self != .history {
+            // The title bar takes the color of the page.
+            w.titlebarAppearsTransparent = true
+            w.backgroundColor = NSColor(Sky.panel)
+        }
+        if self == .settings {
+            // The sidebar runs up to the window buttons; the pane draws its own title.
+            w.styleMask.formUnion([.miniaturizable, .resizable, .fullSizeContentView])
+            w.titleVisibility = .hidden
+            w.setContentSize(SettingsView.size)
+        }
+        w.isReleasedWhenClosed = false
+        return w
+    }
+}

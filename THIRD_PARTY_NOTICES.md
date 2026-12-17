@@ -1,13 +1,13 @@
 # Third-party notices
 
-OpenSkydive incorporates MIT-licensed code from Freefall. The Mac app also
+Skydrift incorporates MIT-licensed code from Freefall. The Mac app also
 links FluidAudio and downloads two speech models the first time you turn on
 voice. This file lists each third-party component with its license.
 
 ## Freefall
 
 - Source: https://github.com/walidboulanouar/freefall
-- Used for: the Python brain (`src/freefall/`), the macOS client (`app/`), tests and build scripts.
+- Used for: the Python brain (`src/skydrift/`), the macOS client (`app/`), tests and build scripts.
 
 ```
 MIT License
@@ -60,7 +60,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 ```
 
 FluidAudio's repository also has text-to-speech word lists under other licenses,
-GPL-3.0 among them. OpenSkydive does not use them, and `OpenSkydive.app` does not
+GPL-3.0 among them. Skydrift does not use them, and `Skydrift.app` does not
 contain those resource files.
 
 ## NemoTextProcessing (text-processing-rs)
@@ -104,14 +104,21 @@ The binary also statically links:
 - flate2, https://github.com/rust-lang/flate2-rs: MIT or Apache License 2.0. Copyright (c) Alex Crichton and the flate2 contributors.
 - Further Rust packages that those two need (such as `nom`, `miniz_oxide`, `bitflags`, and `anyhow`), under MIT, Apache License 2.0, or both. See [THIRD-PARTY-LICENSES.md](https://github.com/FluidInference/text-processing-rs/blob/main/THIRD-PARTY-LICENSES.md) in that project.
 
-## NVIDIA Parakeet TDT 0.6B
+## NVIDIA Parakeet Unified 0.6B (English)
 
-- Model: "Parakeet TDT 0.6B" by NVIDIA, v2 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) and v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+- Model: "Parakeet Unified EN 0.6B" by NVIDIA, https://huggingface.co/nvidia/parakeet-unified-en-0.6b
+- License: NVIDIA Open Model License, https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/. Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
+- Changes: FluidInference converted the model to Core ML. The app downloads the converted files from https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml, whose page states CC BY 4.0. Skydrift makes no further changes.
+- Used for: turning English speech into text. The model is not part of this repository or of the app file.
+
+## NVIDIA Parakeet TDT 0.6B v3 (multilingual)
+
+- Model: "Parakeet TDT 0.6B v3" by NVIDIA, https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
 - License: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
-- Changes: FluidInference converted the model to Core ML. The app downloads the converted files from https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml or https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml. OpenSkydive makes no further changes.
-- Used for: turning speech into text. The model is not part of this repository or of the app file.
+- Changes: FluidInference converted the model to Core ML. The app downloads the converted files from https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml. Skydrift makes no further changes.
+- Used for: turning speech into text when you choose Multilingual. The model is not part of this repository or of the app file.
 
-NVIDIA provides the model as is, without warranties, and does not endorse OpenSkydive.
+NVIDIA provides the model as is, without warranties, and does not endorse Skydrift.
 
 ## Silero VAD
 

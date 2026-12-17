@@ -8,16 +8,16 @@ import pytest
 from websockets.exceptions import ConnectionClosedOK
 from websockets.frames import Close
 
-from freefall.commands import NORM1000, Command, parse_line
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.decide.local import LocalDecider
-from freefall.fastpath import FastPath
-from freefall.providers import codex_sub
-from freefall.router import route_utterance
-from freefall.safety.gate import SafetyGate, is_risky_label
-from freefall.server.session import AX_HINT_HEADER, AX_HINT_MAX_CHARS, Session
-from freefall.types import Frame
+from skydrift.commands import NORM1000, Command, parse_line
+from skydrift.config import Config
+from skydrift.decide.fake import FakeDecider
+from skydrift.decide.local import LocalDecider
+from skydrift.fastpath import FastPath
+from skydrift.providers import codex_sub
+from skydrift.router import route_utterance
+from skydrift.safety.gate import SafetyGate, is_risky_label
+from skydrift.server.session import AX_HINT_HEADER, AX_HINT_MAX_CHARS, Session
+from skydrift.types import Frame
 from test_codex_and_systemone import codex, until  # noqa: F401
 from test_multi_display import D1, D2, answer, show
 from test_review_fixes import REAL, jpeg, next_command, planner
@@ -318,7 +318,7 @@ def test_ax_hints_injected_only_on_vision_turn_1(monkeypatch):
                 yield 'done "ok"\n'
 
     p = TwoTurnPlanner()
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_a, **_k: p)
+    monkeypatch.setattr("skydrift.server.session.get_provider", lambda *_a, **_k: p)
 
     async def go():
         async with ws_client(REAL, mode="dry-run", capabilities=["live"]) as (ws, s):

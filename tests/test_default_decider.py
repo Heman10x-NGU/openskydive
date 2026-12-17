@@ -11,22 +11,22 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from freefall.cli import _decider_down, serve_notes
-from freefall.commands import Command
-from freefall.config import Config
-from freefall.decide import base as dq, get_decider
-from freefall.decide.base import Answer
-from freefall.decide.fake import FakeDecider
-from freefall.decide.jev import wire_questions
-from freefall.decide.local import LocalDecider
-from freefall.decide.openai_decisions import question as openai_question
-from freefall.decide.structured import StructuredDecider
-from freefall.decide.systemone import SystemOneDecider, calibrate_risk
-from freefall.live.agent import LiveAgent
-from freefall.live.resolve import Resolver, choose_element, spoken_name
-from freefall.providers._http import client, is_loopback
-from freefall.router import is_addressed_to_agent, route_utterance
-from freefall.safety.gate import SafetyGate, describe_action
+from skydrift.cli import _decider_down, serve_notes
+from skydrift.commands import Command
+from skydrift.config import Config
+from skydrift.decide import base as dq, get_decider
+from skydrift.decide.base import Answer
+from skydrift.decide.fake import FakeDecider
+from skydrift.decide.jev import wire_questions
+from skydrift.decide.local import LocalDecider
+from skydrift.decide.openai_decisions import question as openai_question
+from skydrift.decide.structured import StructuredDecider
+from skydrift.decide.systemone import SystemOneDecider, calibrate_risk
+from skydrift.live.agent import LiveAgent
+from skydrift.live.resolve import Resolver, choose_element, spoken_name
+from skydrift.providers._http import client, is_loopback
+from skydrift.router import is_addressed_to_agent, route_utterance
+from skydrift.safety.gate import SafetyGate, describe_action
 from test_tier0_and_safety import run
 
 
@@ -82,13 +82,13 @@ def test_a_refused_connection_falls_back_at_once(dead_port):
 ])
 def test_only_a_server_on_this_mac_is_probed(monkeypatch, spec, probed):
     seen = []
-    monkeypatch.setattr("freefall.cli._port_open", lambda *at: seen.append(at))
+    monkeypatch.setattr("skydrift.cli._port_open", lambda *at: seen.append(at))
     down = _decider_down(Config(decider=spec))
     assert seen == ([probed] if probed else []) and bool(down) is bool(probed)
 
 
 def test_serve_keeps_a_server_that_may_start_later(monkeypatch):
-    monkeypatch.setattr("freefall.cli._port_open", lambda *_: False)
+    monkeypatch.setattr("skydrift.cli._port_open", lambda *_: False)
     cfg = Config(provider="fake:demo")
     (note,) = serve_notes(cfg)
     assert "make decider" in note and cfg.decider == Config().decider
@@ -97,7 +97,7 @@ def test_serve_keeps_a_server_that_may_start_later(monkeypatch):
 def test_a_proxy_never_sees_a_local_model(monkeypatch):
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:3128")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
-    monkeypatch.setattr("freefall.providers._http._clients", {})
+    monkeypatch.setattr("skydrift.providers._http._clients", {})
     assert not client("http://127.0.0.1:8000")._mounts and not client("http://localhost:11434/v1")._mounts
     assert client("https://api.example.com")._mounts
     assert is_loopback("http://[::1]:1") and not is_loopback("http://127.0.0.1.evil.example")
@@ -161,7 +161,7 @@ def test_only_the_risk_question_is_calibrated(monkeypatch):
     async def go():
         transport = httpx.MockTransport(lambda _: httpx.Response(200, json=reply))
         async with httpx.AsyncClient(transport=transport) as http:
-            monkeypatch.setattr("freefall.decide.systemone.client", lambda _: http)
+            monkeypatch.setattr("skydrift.decide.systemone.client", lambda _: http)
             return await SystemOneDecider().decide([dq.risk(), dq.Question("urgency", "score", "?", levels=2)])
 
     risk, urgency = run(go())

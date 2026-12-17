@@ -3,14 +3,14 @@ import asyncio
 
 import pytest
 
-from freefall.brain.prompt import build_context
-from freefall.config import Config
-from freefall.decide.base import Answer
-from freefall.fastpath import FastPath
-from freefall.router import is_addressed_to_agent, route_utterance
-from freefall.server import session as session_module
-from freefall.types import DisplayGeometry, Frame
-from freefall.providers.fake import FakeProvider
+from skydrift.brain.prompt import build_context
+from skydrift.config import Config
+from skydrift.decide.base import Answer
+from skydrift.fastpath import FastPath
+from skydrift.router import is_addressed_to_agent, route_utterance
+from skydrift.server import session as session_module
+from skydrift.types import DisplayGeometry, Frame
+from skydrift.providers.fake import FakeProvider
 from test_review_fixes import next_event, push_frame, reply
 from test_tier0_and_safety import run, ws_client, ws_send, ws_until
 

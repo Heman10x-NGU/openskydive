@@ -1,0 +1,47 @@
+# Models and plans
+
+| What you have | Setting | What you need |
+|---|---|---|
+| ChatGPT Plus, $20 a month | `codex:` | [Codex CLI](https://developers.openai.com/codex/cli/), then sign in to ChatGPT from the app (stored in isolated `~/.skydrift/codex-home`, shows live quota) |
+| Claude Max, Ultra, or Team | `anthropic:claude-opus-5-5` | An [API key](https://platform.claude.com/settings/keys). These plans include [monthly API credits](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) |
+| Claude Pro or Max | [Your own agent](#your-own-agent) | [Claude Code](https://claude.com/claude-code) |
+| Google Antigravity | [Your own agent](#your-own-agent) | The [Antigravity CLI](https://antigravity.google/docs/mcp) |
+| DeepSeek Flash | `deepseek:` | `DEEPSEEK_API_KEY` |
+| Google Gemini | `gemini:<model>` | `GEMINI_API_KEY` |
+| Gemini Live: continuous voice and screen | `gemini-live:gemini-4-live` | `GEMINI_API_KEY` |
+| OpenRouter | `openrouter:<model>` | `OPENROUTER_API_KEY` |
+| OpenAI API | `openai:<model>` | `OPENAI_API_KEY` |
+| Anthropic API | `anthropic:<model>` | `ANTHROPIC_API_KEY` |
+| Nothing, 100% local | `ollama:qwen3-vl:2b` | [Ollama](https://ollama.com/) and `ollama pull qwen3-vl:2b` |
+
+The planner must accept images. LM Studio, vLLM, and any OpenAI-compatible server also work, with `lmstudio:`, `vllm:`, and `openai-compatible:`. To try a setting from the terminal without sending any input:
+
+```bash
+.venv/bin/skydrift run --provider ollama:qwen3-vl:2b --decider local --text "open Safari"
+```
+
+## Your own agent
+
+Claude Code, Codex, and Antigravity can each use Skydrift as a tool over MCP (the Model Context Protocol, a standard way to give an agent tools). The agent plans on your plan, and Skydrift sees the screen and acts. You stay signed in to the agent, and Skydrift never sees that login.
+
+`make app` installs the `skydrift` command inside this folder, so give the agent the full path. Run the line for your agent from this folder, or copy it from **Settings > Model**:
+
+```bash
+claude mcp add skydrift -- "$PWD/.venv/bin/skydrift" mcp
+```
+
+```bash
+codex mcp add skydrift -- "$PWD/.venv/bin/skydrift" mcp
+```
+
+```bash
+agy mcp add skydrift "$PWD/.venv/bin/skydrift" mcp
+```
+
+On its own, the MCP server only plans: it stays in dry run and sends no input. When `Skydrift.app` is running, `skydrift mcp` automatically finds the app's active local control socket (`~/.skydrift/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. A task runs in the app's current mode unless the call names another one. If you run a brain manually on a fixed port, pass `-e SKYDRIFT_PORT=<port>`.
+
+## Why there is no "sign in with Claude" or "sign in with Google" button
+
+Anthropic and Google don't allow another app to run on a personal Claude or Antigravity login, and Google has suspended accounts for it. With the commands above, the vendor's own program uses your login, and Skydrift is only a tool it calls.
+
+To use Claude or Gemini inside the app, add an API key in **Settings > Model**.
