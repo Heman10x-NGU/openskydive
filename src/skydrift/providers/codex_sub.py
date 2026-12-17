@@ -47,6 +47,7 @@ MISSING_CLI = (
 )
 SIGNED_OUT = "Not signed in to ChatGPT. Sign in with ChatGPT in Settings."
 TOOL_BLOCKED = "Unexpected tool invocation blocked"
+FAST_TIER = "priority"  # what Codex calls its Fast mode on the wire
 
 # A Mac app launched from Finder has a minimal PATH, so look where npm and
 # Homebrew put `codex` (and the `node` it needs) as well.
@@ -623,6 +624,7 @@ class CodexProvider:
                     {"type": "text", "text": text, "text_elements": []},
                 ],
                 "effort": "low",
+                **({"serviceTierForTurn": FAST_TIER} if getattr(self._config, "codex_fast", True) else {}),
             })
             turn.begin(server, thread_id, started, events)
             try:
