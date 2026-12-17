@@ -73,7 +73,7 @@ def test_a_browser_that_cannot_split_goes_to_the_planner(monkeypatch):
 
 
 def test_the_errors_can_be_retried_and_the_planner_knows_the_lines():
-    assert {"text_not_found", "no_split"} <= dispatch.RETRY_ERRORS
+    assert {"text_not_found", "no_word_places", "no_split"} <= dispatch.RETRY_ERRORS
     prompt = system_prompt()
     for words in ('highlight "', "open_beside", "arxiv.org", "Internet Archive"):
         assert words in prompt

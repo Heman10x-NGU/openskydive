@@ -96,6 +96,11 @@ make_app() {
   cp "$plist" "$app/Contents/Info.plist"
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$icon" ]; then cp "$icon" "$app/Contents/Resources/AppIcon.icns"; fi
+  if [ "$name" = Skydrift ]; then
+    # The licenses of the code inside ask for their text to travel with every copy.
+    mkdir "$app/Contents/Resources/Legal"
+    cp -R ../LICENSE ../THIRD_PARTY_NOTICES.md ../licenses "$app/Contents/Resources/Legal/"
+  fi
   if [ "$name" = Skydrift ] && [ "${SKYDRIFT_STANDALONE:-}" = 1 ]; then
     scripts/embed-python.sh "$app"
     # Everything inside is signed before the app around it.

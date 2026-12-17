@@ -32,6 +32,18 @@
 
 ## Quick start
 
+### Download the app
+
+You need an Apple Silicon Mac with macOS 14 or later.
+
+1. Download [Skydrift.dmg](https://github.com/Heman10x-NGU/skydrift-openskydive/releases/latest/download/Skydrift.dmg), open it, and drag Skydrift into Applications.
+2. Open Skydrift. Your Mac blocks it the first time, because Apple has not checked this app.
+3. Go to System Settings > Privacy & Security, scroll down, and click **Open Anyway**.
+
+If you prefer not to do that, build it yourself.
+
+### Build it yourself
+
 You need macOS 14 or later, Python 3.11 or later (or [uv](https://docs.astral.sh/uv/)), and Apple's Command Line Tools (`xcode-select --install`). An Apple Silicon Mac is best.
 
 ```bash
@@ -40,13 +52,15 @@ make app
 open app/build/Skydrift.app
 ```
 
+### The first run
+
 Three screens help you allow the permissions, download the two local models (about 2.2 GB), and connect your AI plan. Then press <kbd>⌃</kbd><kbd>Space</kbd> and talk.
 
 Press <kbd>Esc</kbd> twice to stop everything.
 
 `make app` creates a signing certificate on your Mac once, so it may ask for your Mac password. To look around first without a key or any permission, run `make demo`.
 
-To put Skydrift on another Apple Silicon Mac, run `make dmg` (it needs uv). It builds `app/build/Skydrift.dmg`, an installer that carries its own Python. Apple has not checked this app, so another Mac warns you the first time you open it.
+To build the installer yourself, run `make dmg` (it needs uv). It writes `app/build/Skydrift.dmg`, which carries its own Python.
 
 ## How it works
 
@@ -105,7 +119,7 @@ Keep the app open, and ask your agent to use Skydrift. [Every model and setting]
 
 ## Status
 
-This is version 0.1.0. You build it from source, and there is no ready-made download yet. If something breaks, [open an issue](https://github.com/Heman10x-NGU/skydrift-openskydive/issues). `.venv/bin/skydrift log` shows what happened in your last session.
+This is version 0.1.0. If something breaks, [open an issue](https://github.com/Heman10x-NGU/skydrift-openskydive/issues). `.venv/bin/skydrift log` shows what happened in your last session.
 
 To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `make test`. More detail is in [decision models](docs/decision-models.md) and [latency](docs/latency.md).
 

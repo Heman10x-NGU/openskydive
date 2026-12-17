@@ -110,6 +110,9 @@ extension Executor {
     static let wordsFresh = 5.0
     /// The page moves to the first words; the next ones stay where they are.
     static let scrollSettle = 0.35
+    /// A browser asked for the first time needs about two seconds to work out where its words stand.
+    static let placesWait = 4.0
+    static let placesPoll = 0.2
 
     private func highlight(_ text: String, note: String?) -> ExecOutcome {
         guard let pid = targetPID(at: nil) else { return failed("no_target_app") }
@@ -122,6 +125,15 @@ extension Executor {
             let now = AXSearch.pageWords(pid: pid)
             pages = (pid, uptime(), now)
             found = find(text, in: now, pid: pid, note: note)
+            if found == nil, now.contains(where: { !$0.words.places(of: text).isEmpty }) {
+                let start = uptime()
+                while found == nil, !cancelled, uptime() - start < Self.placesWait {
+                    pause(Self.placesPoll)
+                    found = find(text, in: now, pid: pid, note: note)
+                }
+                if cancelled { return cancelledOutcome([]) }
+                if found == nil { return failed("no_word_places: this browser does not tell where its words stand, so nothing on this page can be highlighted") }
+            }
         }
         guard let (mark, shape) = found else { return failed("text_not_found: the page in front does not show these exact words; copy 4 to 15 words from it") }
         if cancelled { return cancelledOutcome([]) }

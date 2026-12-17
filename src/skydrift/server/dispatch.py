@@ -27,7 +27,7 @@ NO_SPLIT = "no_split"  # its error (before the ":") for a browser that opened no
 RETRY_ERRORS = frozenset({
     APP_NOT_INSTALLED, "ax_uncertain", "bad_app_name", "bad_command", "bad_url", "no_frame_mapping", "no_screen",
     "no_target_app", "no_window", "off_target_window", "open_failed", "open_timeout", "own_control", "target_changed",
-    "tile_failed", "no_page_text", "no_canvas", "clipboard_failed", "text_not_found", NO_SPLIT,
+    "tile_failed", "no_page_text", "no_canvas", "clipboard_failed", "text_not_found", "no_word_places", NO_SPLIT,
 })
 # The ones that say for sure that nothing was clicked.
 MISSED_CLICK = frozenset({

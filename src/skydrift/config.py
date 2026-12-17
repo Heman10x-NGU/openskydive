@@ -100,6 +100,10 @@ class Config:
 
     # ChatGPT Plus sign-in used by `codex:` (SKYDRIFT_CODEX_HOME wins). Never ~/.codex.
     codex_home: str = "~/.skydrift/codex-home"
+    # ChatGPT fast mode: about twice as quick here, and it uses the plan's limit 2.5 times as fast.
+    codex_fast: bool = True
+    # Claude fast mode, for Opus 5.5 on an API key: quicker answers at twice the price.
+    claude_fast: bool = True
 
     # storage
     runs_dir: str = "runs"
