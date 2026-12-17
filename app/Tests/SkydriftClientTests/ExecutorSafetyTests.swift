@@ -197,7 +197,40 @@ import Testing
         #expect(seen.first == text && board.string(forType: .string) == "my own words")
         let down = try #require(poster.log.first { $0.0.kind == .mouseDown }?.0)
         #expect(abs((down.x ?? 0) - 700) < 2 && abs((down.y ?? 0) - 800) < 2)
-        #expect(poster.log.contains { $0.0.kind == .keyDown && $0.0.key == "v" })
+        // What was there goes first.
+        #expect(poster.log.filter { $0.0.kind == .keyDown && !["cmd", "shift"].contains($0.0.key) }.map(\.0.key) == ["a", "delete", "v", "2", "escape"])
+
+        // Beside a paper, the click lands in the half with the drawing.
+        ex.canvasFrame = { _ in CGRect(x: 800, y: 0, width: 200, height: 1000) }
+        let half = poster.log.count
+        #expect(ex.execute(.pasteDrawing(text: text), mapping: nil).ok)
+        #expect(abs((poster.log[half...].first { $0.0.kind == .mouseDown }?.0.x ?? 0) - 880) < 2)
+    }
+
+    // MARK: open_beside
+
+    @Test func aPageOpensInTheSplitViewOfTheBrowser() {
+        let poster = RecordingPoster(), ex = drive(poster), page = Command.openBeside(url: "https://excalidraw.com")
+        var now = 0.0, waits = 0
+        ex.uptime = { now }
+        ex.pause = { now += $0 }
+        ex.bind(to: 4242)
+        ex.splitOpen = { _ in nil }
+        #expect(ex.execute(page, mapping: nil).error?.hasPrefix("no_split") == true)
+        ex.splitOpen = { _ in true }
+        ex.splitReady = { _ in false }
+        #expect(ex.execute(page, mapping: nil).error?.hasPrefix("no_split") == true && poster.log.isEmpty)  // never types blind
+        ex.splitReady = { _ in
+            waits += 1
+            return waits > 3
+        }
+        #expect(ex.execute(page, mapping: nil).ok)
+        #expect(poster.log.compactMap(\.0.text).joined().contains("excalidraw.com") && poster.log.contains { $0.0.key == "return" })
+    }
+
+    @Test func onlyMenuItemsThatOpenASplitCount() {
+        for yes in ["Open Split Pane", "Add Split View", "New Split View"] { #expect(SplitView.opensSplit(title: yes)) }
+        for no in ["Close Split Pane", "Split", "Focus Next Split", "Open File…", "Separate Split View"] { #expect(!SplitView.opensSplit(title: no)) }
     }
 
     @Test func onlyExcalidrawTextIsADrawing() {

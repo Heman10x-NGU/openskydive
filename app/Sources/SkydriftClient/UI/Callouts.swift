@@ -42,10 +42,10 @@ enum CalloutLayout {
         return moved.enumerated().min { (overlap($0.element), $0.offset) < (overlap($1.element), $1.offset) }!.element
     }
 
-    /// Captions in drawing order, each avoiding the ones before it.
+    /// Captions in drawing order, each avoiding the ones before it and every target.
     static func captions(_ callouts: [(size: CGSize, target: CGRect)], visible: CGRect) -> [Caption] {
         callouts.reduce(into: []) { done, c in
-            done.append(place(c.size, at: c.target, visible: visible, others: done.map(\.frame)))
+            done.append(place(c.size, at: c.target, visible: visible, others: done.map(\.frame) + callouts.map(\.target).filter { $0 != c.target }))
         }
     }
 
@@ -133,19 +133,24 @@ extension View {
     }
 }
 
-/// A `box` around its target.
+/// A `box` around its target: a light tint with a thin rounded frame.
 struct BoxView: View {
     let rect: CGRect  // screen-local, already outset
     let color: OverlayColor
-    @State private var spread: CGFloat = 6
+    static let radius: CGFloat = 8, fill = 0.12
+    @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Rectangle().strokeBorder(color.color.opacity(0.4), lineWidth: 1)
-            .calloutStroke(CornerBrackets(spread: reduceMotion ? 0 : spread), color, width: color.stroke)
+        let shape = RoundedRectangle(cornerRadius: min(Self.radius, rect.height / 3), style: .continuous)
+        shape.fill(color.color.opacity(Self.fill))
+            .overlay { shape.strokeBorder(color.color, lineWidth: color.stroke) }
+            .shadow(color: .black.opacity(0.28), radius: 5, y: 1)
             .frame(width: rect.width, height: rect.height)
+            .scaleEffect(shown || reduceMotion ? 1 : 1.04)
+            .opacity(shown ? 1 : 0)
             .position(x: rect.midX, y: rect.midY)
-            .onAppear { withAnimation(Sky.Motion.callout) { spread = 0 } }
+            .onAppear { withAnimation(.easeOut(duration: 0.18)) { shown = true } }
     }
 }
 

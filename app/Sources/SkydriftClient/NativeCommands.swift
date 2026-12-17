@@ -5,7 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// Commands the client runs itself instead of posting input events:
-/// `copy_region`, `tile`, `open_app`, `open_url` and `paste_drawing`.
+/// `copy_region`, `tile`, `open_app`, `open_url`, `open_beside`, `highlight` and `paste_drawing`.
 extension Executor {
     /// Nil for every other command.
     func native(_ cmd: Command, mapping: Mapping?) -> ExecOutcome? {
@@ -19,8 +19,12 @@ extension Executor {
             return openApp(name)
         case .openURL(let url, let app):
             return openURL(url, app: app)
+        case .openBeside(let url):
+            return openBeside(url)
         case .pasteDrawing(let text):
             return pasteDrawing(text)
+        case .highlight(let text, let note):
+            return highlight(text, note: note)
         default:
             return nil
         }
@@ -41,7 +45,7 @@ extension Executor {
         return ExecOutcome(ok: true, via: "clipboard", postedAt: clock.now(), observed: ["size": "\(crop.width)x\(crop.height)"])
     }
 
-    /// Where in the window the canvas is clicked: below the welcome text in its
+    /// Where in the drawing page the canvas is clicked: below the welcome text in its
     /// middle, above the buttons at its bottom edge.
     static let canvasPoint = (x: 0.4, y: 0.8)
     /// Excalidraw ignores a paste unless its canvas has the pointer and the focus.
@@ -53,7 +57,9 @@ extension Executor {
         if AXSearch.raiseCanvas(pid: pid) { pause(Self.pasteSettle) }
         guard let window = frontWindow(pid), let display = DisplayPicker.owner(of: window, displays: displays()) else { return failed("no_window") }
         let mapping = Displays.mapping(for: display)
-        guard let at = mapping.toShot(window.minX + window.width * Self.canvasPoint.x, window.minY + window.height * Self.canvasPoint.y) else {
+        // In a split view the drawing has only a part of the window.
+        let canvas = canvasFrame(pid).map { $0.intersection(window) }.flatMap { $0.isEmpty ? nil : $0 } ?? window
+        guard let at = mapping.toShot(canvas.minX + canvas.width * Self.canvasPoint.x, canvas.minY + canvas.height * Self.canvasPoint.y) else {
             return failed("no_window")
         }
         let epoch = self.epoch
@@ -63,8 +69,10 @@ extension Executor {
         guard pasteboard.setString(text, forType: .string) else { return failed("clipboard_failed") }
         defer { before.restore(to: pasteboard) }
         let t = clock.now()
-        // Paste, fit the new shapes (still selected) to the window, and let go of them.
-        let steps: [Command] = [.click(x: at.x, y: at.y, button: .left, count: 1), .press(keys: ["cmd", "v"]),
+        // Clear the canvas (cmd+z brings the old drawing back), paste, fit the
+        // new shapes (still selected) to the window, and let go of them.
+        let steps: [Command] = [.click(x: at.x, y: at.y, button: .left, count: 1), .press(keys: ["cmd", "a"]), .press(keys: ["delete"]),
+                                .press(keys: ["cmd", "v"]),
                                 .press(keys: ["shift", "2"]), .press(keys: ["escape"])]
         for step in steps {
             let out = execute(step, mapping: mapping, epoch: epoch)
@@ -72,6 +80,74 @@ extension Executor {
             pause(Self.pasteSettle)
         }
         return ExecOutcome(ok: true, via: "clipboard", postedAt: t)
+    }
+
+    private func openBeside(_ urlString: String) -> ExecOutcome {
+        guard let url = SafeURL.validate(urlString) else { return failed("bad_url") }
+        guard let pid = targetPID(at: nil) else { return failed("no_target_app") }
+        let epoch = self.epoch
+        if cancelled { return cancelledOutcome([]) }
+        let t = clock.now()
+        guard splitOpen(pid) == true else { return failed("no_split: this app cannot open a split view now") }
+        let start = uptime()
+        while !splitReady(pid) {
+            if cancelled { return cancelledOutcome([]) }
+            guard uptime() - start < SplitView.fieldWait else { return failed("no_split: the split view showed no empty address field") }
+            pause(Self.windowPoll)
+        }
+        for step in [Command.type(text: url.absoluteString), .press(keys: ["return"])] {
+            let out = execute(step, mapping: nil, epoch: epoch)
+            guard out.ok else { return out }
+            pause(Self.addressSettle)
+        }
+        return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: ["url": url.absoluteString])
+    }
+
+    /// The suggestions under an address field follow the typed text this late, seconds.
+    static let addressSettle = 0.3
+
+    /// Several highlights in a row read the page once.
+    static let wordsFresh = 5.0
+    /// The page moves to the first words; the next ones stay where they are.
+    static let scrollSettle = 0.35
+
+    private func highlight(_ text: String, note: String?) -> ExecOutcome {
+        guard let pid = targetPID(at: nil) else { return failed("no_target_app") }
+        var found: (TextMark, TextMark.Shape)?
+        if let p = pages, p.pid == pid, uptime() - p.read < Self.wordsFresh {
+            found = find(text, in: p.pages, pid: pid, note: note)
+            if let (mark, shape) = found, !mark.isInFront(shape) { found = nil }  // the user went to another tab
+        }
+        if found == nil {
+            let now = AXSearch.pageWords(pid: pid)
+            pages = (pid, uptime(), now)
+            found = find(text, in: now, pid: pid, note: note)
+        }
+        guard let (mark, shape) = found else { return failed("text_not_found: the page in front does not show these exact words; copy 4 to 15 words from it") }
+        if cancelled { return cancelledOutcome([]) }
+        var place = shape
+        if shape.lines.isEmpty, uptime() - lastMark > Self.wordsFresh {
+            mark.scrollIntoView()
+            pause(Self.scrollSettle)
+            place = mark.shape() ?? shape
+        }
+        lastMark = uptime()
+        onHighlight?(mark, place)
+        return ExecOutcome(ok: true, via: "overlay", postedAt: clock.now(), observed: ["in_view": String(!place.lines.isEmpty)])
+    }
+
+    /// Words that stand in view win over the same words further away.
+    private func find(_ text: String, in pages: [(page: AXNode, words: PageWords<AXNode>)], pid: pid_t, note: String?) -> (TextMark, TextMark.Shape)? {
+        var first: (TextMark, TextMark.Shape)?
+        for p in pages {
+            for spans in p.words.places(of: text).prefix(12) {
+                let mark = TextMark(spans: spans, page: p.page, pid: pid, note: note)
+                guard let shape = mark.shape() else { continue }
+                if !shape.lines.isEmpty { return (mark, shape) }
+                first = first ?? (mark, shape)
+            }
+        }
+        return first
     }
 
     private func tile(_ layout: TileLayout) -> ExecOutcome {

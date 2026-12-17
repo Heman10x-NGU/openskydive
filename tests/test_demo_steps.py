@@ -85,10 +85,20 @@ def test_post_it_sends_only_a_post_that_was_just_filled_in():
     assert lines("post it", fp=fp) is None
 
 
+@pytest.mark.parametrize("said", [
+    "split the window and open Excalidraw", "split this tab and open Excalidraw", "Split the screen in half and open excalibur on the right side",
+    "split this tab from the top right add button and open Excalidraw", "Can you split this tab and then open Excalidraw?",
+    "open a split tab with Excalidraw", "open a split tab in my Arc browser and open Excalidraw", "open Excalidraw in a split view",
+    "open excalidraw.com beside this", "open Excalidraw next to this page", "Open Excalidraw side by side"])
+@pytest.mark.parametrize("app", ["Dia", "Arc"])
+def test_a_browser_with_a_split_view_uses_it(said, app):
+    assert lines(said, app=app) == ['open_beside "https://excalidraw.com"']
+
+
 def test_split_puts_a_new_window_on_the_right():
-    assert lines("split the window and open Excalidraw") == [
+    assert lines("split the window and open Excalidraw", app="Google Chrome") == [
         "tile left", "press cmd+n", "wait 500", 'open_url "https://excalidraw.com"', "wait 500", "tile right"]
-    assert lines("Split the screen in half and open excalibur on the right side") == lines("split the window and open Excalidraw")
+    assert lines("split this tab and explain it") is None
     assert lines("split the screen with youtube", app="Notes") == [
         "tile left", "wait 500", 'open_url "https://www.youtube.com"', "wait 500", "tile right"]
     assert lines("split the bill with Sam") is None

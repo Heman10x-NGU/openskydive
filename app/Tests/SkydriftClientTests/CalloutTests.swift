@@ -47,6 +47,12 @@ import Testing
         for (i, a) in all.enumerated() { for b in all[(i + 1)...] { #expect(!a.frame.intersects(b.frame)) } }
     }
 
+    @Test func captionsKeepOffTheOtherTargets() {
+        let lines = (0..<3).map { CGRect(x: 100, y: 200 + CGFloat($0) * 40, width: 300, height: 30) }
+        let all = CalloutLayout.captions(lines.map { (size, $0) }, visible: screen)
+        for c in all { for t in lines { #expect(!c.frame.intersects(t)) } }
+    }
+
     @Test func aTargetThatFillsTheScreenStillGetsItsCaption() {
         #expect(screen.insetBy(dx: 8, dy: 8).contains(place(screen).frame))
     }

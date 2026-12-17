@@ -35,7 +35,7 @@ from .diagram import parse_diagram
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
     "wait", "inspect", "say", "done", "task", "note", "point",
-    "box", "label", "copy_region", "tile", "open_app", "open_url", "read_page", "diagram",
+    "box", "label", "copy_region", "tile", "open_app", "open_url", "open_beside", "read_page", "diagram", "highlight",
 }
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -44,7 +44,7 @@ VERB_ALIASES = {
     "finish": "done", "write": "type",
 }
 # Commands that change the outside world (used by safety and timing).
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open_url", "diagram"}
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open_url", "open_beside", "diagram"}
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 COORDINATE_VERBS = POINTER | {"box", "label", "copy_region"}
 STRING_VERBS = {"type", "say", "done", "note", "point"}
@@ -53,6 +53,7 @@ FORBIDDEN_APP_SUBSTRINGS = ("/", "\\", "://", "..", ";", "|", "$", "`")
 MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
+MIN_HIGHLIGHT_CHARS = 4
 MAX_APP_NAME_CHARS = 128
 MAX_URL_CHARS = 2_048
 
@@ -433,6 +434,21 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         if name is None:
             return bad('open_app needs a clean application name')
         return Command("open_app", {"app": name}, raw, index, app=name)
+
+    if verb == "open_beside":
+        url = validate_url(_unquote(rest))
+        if url is None:
+            return None if m.group(1)[0].isupper() else bad('open_beside needs "https://..."')
+        return Command("open_beside", {"url": url}, f'open_beside "{url}"', index)
+
+    if verb == "highlight":
+        parts = _split_open_url_args(rest)
+        if parts is None or not (1 <= len(parts) <= 2) or not all(quoted for _, quoted in parts):
+            return None if m.group(1)[0].isupper() else bad('highlight needs "exact words from the page" ["short note"]')
+        words, note = parts[0][0].strip(), parts[1][0].strip() if len(parts) == 2 else ""
+        if not MIN_HIGHLIGHT_CHARS <= len(words) <= MAX_TYPE_CHARS:
+            return bad("highlight needs 4 to 15 words copied from the page")
+        return Command("highlight", {"text": words, **({"note": note[:MAX_POINT_CHARS]} if note else {})}, raw, index)
 
     if verb == "open_url":
         parts = _split_open_url_args(rest)

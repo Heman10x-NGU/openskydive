@@ -405,15 +405,17 @@ class SafetyGate:
                 self.focused_is_address_bar = False
             return
         self._nav_stage = 0
-        if cmd.verb in {"open_app", "open_url"}:
+        if cmd.verb in {"open_app", "open_url", "open_beside"}:
             self.focused_is_address_bar = False
 
     def rule_check(self, cmd: Command) -> Verdict | None:
         raw = cmd.raw or ""
         label = cmd.target_label or ""
+        if cmd.verb == "highlight":  # draws over words that are already on the page
+            return None
         if DENY_TEXT.search(raw) or (label and DENY_TEXT.search(label)):
             return Verdict("deny", "dangerous shell text")
-        if cmd.verb == "open_url":
+        if cmd.verb in {"open_url", "open_beside"}:
             url = cmd.args.get("url", "")
             if not isinstance(url, str) or validate_url(url) is None:
                 return Verdict("deny", "unsafe or invalid URL")

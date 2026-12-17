@@ -87,6 +87,14 @@ public final class BuddyModel: ObservableObject {
         var isCallout: Bool { shape == "box" || shape == "label" }
     }
 
+    /// Words of a page the agent marked.
+    struct Mark: Identifiable, Equatable {
+        var id: UUID
+        var note: String?
+        var shape: TextMark.Shape
+        var until: Double
+    }
+
     /// A short-lived message that replaces the pill's state.
     struct Notice: Equatable {
         var state: PillState
@@ -110,6 +118,9 @@ public final class BuddyModel: ObservableObject {
     @Published public private(set) var bubble: Bubble?
     @Published public private(set) var confirm: Confirm?
     @Published public private(set) var ink: [Ink] = []
+    @Published private(set) var marks: [Mark] = [] {
+        didSet { if marks.map(\.id) != oldValue.map(\.id) { onMarks?(Set(marks.map(\.id))) } }
+    }
     @Published private(set) var notice: Notice?
     @Published private(set) var heard: Heard?
     /// The words so far of a sentence the user has not finished.
@@ -138,6 +149,8 @@ public final class BuddyModel: ObservableObject {
     public var onConfirm: ((String, Bool) -> Void)?
     /// Something needs time to pass; `OverlayController` starts its timer.
     var onWake: (() -> Void)?
+    /// The marks still on screen, after one came or went.
+    var onMarks: ((Set<UUID>) -> Void)?
     /// The app the user looks at, remembered with each callout.
     var frontApp: () -> pid_t? = { Apps.lastNonSelfFrontmostApp?.pid }
 
@@ -283,6 +296,17 @@ public final class BuddyModel: ObservableObject {
         onWake?()
     }
 
+    func mark(_ m: Mark) {
+        marks.append(m)
+        calloutApp = frontApp()
+        onWake?()
+    }
+
+    func moveMark(_ id: UUID, to shape: TextMark.Shape?) {
+        guard let i = marks.firstIndex(where: { $0.id == id }) else { return }
+        if let shape { marks[i].shape = shape } else { marks.remove(at: i) }
+    }
+
     /// Move the agent's cursor to a global point. Nothing waits for it.
     public func fly(to target: CGPoint) {
         let start = followPointer && !showsCursor ? Displays.pointer : pose.tip
@@ -322,15 +346,18 @@ public final class BuddyModel: ObservableObject {
 
     public func clearCallouts() {
         ink = []
+        marks = []
         bubble = nil
     }
+
+    func dropMarks() { marks = [] }
 
     func removeInk(_ ids: Set<UUID>) { ink.removeAll { ids.contains($0.id) } }
 
     /// Screen callouts point at one app; another one in front makes them wrong.
     /// The answer card hangs from the pill and stays visible for its own timer.
     func appActivated(_ pid: pid_t, own: pid_t = ProcessInfo.processInfo.processIdentifier) {
-        if pid != own, pid != calloutApp { ink = [] }
+        if pid != own, pid != calloutApp { (ink, marks) = ([], []) }
     }
 
     // MARK: - Time
@@ -340,7 +367,7 @@ public final class BuddyModel: ObservableObject {
     /// How often `advance` is needed.
     var pace: Pace {
         if flight != nil { return .frames }
-        return confirm != nil || notice != nil || heard != nil || bubble != nil || !ink.isEmpty || stateReset != nil ? .ticks : .rest
+        return confirm != nil || notice != nil || heard != nil || bubble != nil || !ink.isEmpty || !marks.isEmpty || stateReset != nil ? .ticks : .rest
     }
 
     public func advance(pointer: CGPoint, now t: Double = BuddyModel.now) {
@@ -360,6 +387,7 @@ public final class BuddyModel: ObservableObject {
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
         let fade = Sky.Motion.fade(reduced: Sky.Motion.reduced)
         if let b = bubble, b.expired(at: t) { withAnimation(fade) { bubble = nil } }
+        if marks.contains(where: { $0.until < t }) { withAnimation(fade) { marks.removeAll { $0.until < t } } }
         if ink.contains(where: { $0.until < t }) { withAnimation(fade) { ink.removeAll { $0.until < t } } }
     }
 }

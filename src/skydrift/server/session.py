@@ -36,6 +36,7 @@ from ..live.resolve import (
     choose_element,
     words as ax_words,
 )
+from ..misheard import fix_names
 from ..providers import get_provider
 from ..providers._http import is_loopback
 from ..act.events import held_from_names
@@ -47,6 +48,7 @@ from ..types import Frame
 from .dispatch import (
     APP_NOT_INSTALLED,
     MISSED_CLICK,
+    NO_SPLIT,
     DryRunOnly,
     SessionBrain,
     WireGate,
@@ -110,6 +112,8 @@ ACTIONS = {
     "tile": "move the window",
     "open_app": "open that app",
     "open_url": "open that site",
+    "open_beside": "open that beside this page",
+    "highlight": "highlight that",
     "copy_region": "copy that region",
 }
 
@@ -300,6 +304,7 @@ class Session:
         # (frames masked and cropped to its windows). The pointer lane needs
         # it: it must never see the whole display.
         self.target_app = None
+        self.auto_confirm = False  # the user turned questions off: the app answers yes to each at once
         self.last_error = None
         self.capabilities = set()
         self.acted = []  # (t, verb, line) for every acknowledged mutating command
@@ -450,6 +455,7 @@ class Session:
             raise ValueError("invalid display")
         self.modes = MODES.intersection(modes) | {"dry-run"}
         self.consent = data.get("drive_consent") is True
+        self.auto_confirm = data.get("auto_confirm") is True
         self.mode = data.get("mode", "dry-run")
         self.validate_mode(self.mode)
         if data.get("displays"):
@@ -727,7 +733,7 @@ class Session:
         secure = d.get("focused_role") == SECURE_ROLE
         if secure:
             # The paused task or a later prompt may still name them.
-            self.telemetry.hide(d["text"], self.fastpath.apply_preferences(self.fastpath.apply_custom_words(d["text"])))
+            self.telemetry.hide(d["text"], self.fastpath.apply_preferences(self.fastpath.apply_custom_words(d["text"])), self._as_meant(d["text"]))
         else:
             self.telemetry.muted = False
         ax = d.get("ax_snapshot")
@@ -1112,9 +1118,9 @@ class Session:
                 res = await sink.execute(cmd, frame)
                 if res.error:
                     outcomes.append(f"{cmd.raw} (error: {res.error})")
-                    # A missing app goes to the planner instead (_process_utterance),
+                    # A missing app or split view goes to the planner instead (_process_utterance),
                     # and "cancelled" is the user's own takeover.
-                    if not (cmd.verb in ("open_app", "open_url") and res.error == APP_NOT_INSTALLED) and res.error != "cancelled" and error_code(res.error) not in handled:
+                    if not (cmd.verb in ("open_app", "open_url") and res.error == APP_NOT_INSTALLED) and error_code(res.error) != NO_SPLIT and res.error != "cancelled" and error_code(res.error) not in handled:
                         await self._command_failed(cmd, res.error)
                     break
                 outcomes.append(f"{cmd.raw} (ok)")
@@ -1311,9 +1317,9 @@ class Session:
                     return
                 if fp.kind == "command":
                     outcomes = await self._run_direct_commands(fp.commands, gen, request=rewritten)
-                    if not (outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})")):
+                    if not (outcomes and (outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})") or f"(error: {NO_SPLIT}" in outcomes[-1])):
                         return
-                    # No app has that name ("open Inbox"): the planner can look.
+                    # No app has that name ("open Inbox"), or no split view opened: the planner can look.
                     if gen == self.generation:
                         await self.start(rewritten, selected_text=selected_text, said=True)
                     return
@@ -1387,8 +1393,8 @@ class Session:
         return f"https://arxiv.org/{'html' if has_html else 'abs'}/{ids[nth]}"
 
     def _as_meant(self, text: str) -> str:
-        """The user's own word list, their preferences, and "at the rate" for @."""
-        return fix_at_sign(self.fastpath.apply_preferences(self.fastpath.apply_custom_words(text)))
+        """The user's own word list, their preferences, names heard wrong, and "at the rate" for @."""
+        return fix_names(fix_at_sign(self.fastpath.apply_preferences(self.fastpath.apply_custom_words(text))))
 
     def _still_typing(self, item: dict) -> bool:
         """These words began right after "type ..." ended, in the same app."""

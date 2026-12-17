@@ -106,6 +106,14 @@ public final class Executor {
     public var preferAX = true
     /// OS events actually posted (not planned), for proofs and tests.
     public private(set) var postedCount = 0
+    private let split = SplitView()
+    lazy var splitOpen: (pid_t) -> Bool? = { [split] in split.open(pid: $0) }
+    lazy var splitReady: (pid_t) -> Bool = { [split] in split.ready(pid: $0) }
+    var canvasFrame: (pid_t) -> CGRect? = AXSearch.canvasFrame(pid:)
+    /// Told where the words of a `highlight` stand. Runs on the executing thread.
+    var onHighlight: ((TextMark, TextMark.Shape) -> Void)?
+    var pages: (pid: pid_t, read: Double, pages: [(page: AXNode, words: PageWords<AXNode>)])?
+    var lastMark = -Double.infinity
     /// Element focused by the last background click, used by `type`.
     var lastFocused: AXNode?
     /// Drive mode with a target app: every on-screen window that can take the
@@ -219,6 +227,7 @@ public final class Executor {
         if case .openURL(let url, _) = cmd, SafeURL.validate(url) == nil {
             return ExecOutcome(ok: false, error: "bad_url", via: "none")
         }
+        if case .highlight = cmd {} else { pages = nil }  // anything else can change the page
         if mode != .dryRun, let out = native(cmd, mapping: mapping) { return out }
         var planHeld = held
         let planned: [OSEvent]

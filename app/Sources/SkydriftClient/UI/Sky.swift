@@ -56,6 +56,9 @@ public enum Sky {
     /// Callouts and answer cards sit on other apps, so their colors ignore the appearance.
     public static let captionPanel = Color(nsColor: NSColor(hex: 0x10171E))
     public static let captionInk = Color(nsColor: NSColor(hex: 0xE9F1F7))
+    /// Notes beside marked words: light, like a paper slip, on light and dark pages alike.
+    public static let notePanel = Color(nsColor: NSColor(hex: 0xEAF5FD))
+    public static let noteInk = Color(nsColor: NSColor(hex: 0x15232F))
     /// Subtle edge on dark overlay cards (`AnswerCard`, `CaptionView`), stronger with Increase Contrast.
     public static func captionBorder(increasedContrast: Bool = false) -> Color {
         Color(nsColor: NSColor(hex: 0xFFFFFF, alpha: increasedContrast ? 0.45 : 0.14))
@@ -135,7 +138,7 @@ public enum OverlayColor: String, CaseIterable, Identifiable, Sendable {
     }
 
     public var color: Color { Color(nsColor: NSColor(hex: hex)) }
-    /// Bracket stroke, points.
+    /// Stroke of a box, points.
     public var stroke: CGFloat { self == .highContrast ? 3 : 2 }
     /// The 1 pt outline around every stroke, so it reads on any app.
     var edge: Color { self == .highContrast ? .black : Sky.captionPanel.opacity(0.6) }

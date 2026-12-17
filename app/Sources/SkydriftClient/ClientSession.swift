@@ -132,6 +132,10 @@ public final class ClientSession {
         connection = BrainConnection(url: config.brainURL, token: config.brainToken)
         history = FrameHistory(staleMs: config.staleMs)
         executor.mouseSpeed = config.mouseSpeed
+        executor.onHighlight = { [weak self] mark, shape in DispatchQueue.main.async { self?.show(mark, shape) } }
+        overlay?.model.dropMarks()  // those of an earlier session: nothing moves them now
+        overlay?.model.onMarks = { [weak follower] in follower?.keep($0) }
+        follower.onMove = { [weak overlay] in overlay?.model.moveMark($0, to: $1) }
         if let overlay { executor.yieldOwnControls = { [weak overlay] in overlay?.yieldToAgentClick() ?? false } }
     }
 
@@ -219,6 +223,7 @@ public final class ClientSession {
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            o["auto_confirm"] = .bool(config.autoConfirm == true)
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
@@ -626,6 +631,14 @@ public final class ClientSession {
 
     /// How long `box` and `label` callouts stay up.
     static let calloutMs = 7000
+    /// How long marked words stay marked, seconds.
+    static let markFor = 300.0
+
+    private func show(_ mark: TextMark, _ shape: TextMark.Shape) {
+        guard let overlay else { return }
+        overlay.model.mark(.init(id: mark.id, note: mark.note, shape: shape, until: BuddyModel.now + Self.markFor))
+        follower.follow(mark, from: shape)
+    }
 
     /// `box` and `label` as ink; nil for other commands.
     static func callout(_ c: Command) -> InkDraw? {
@@ -789,6 +802,7 @@ public final class ClientSession {
         events.stopped()
     }
 
+    private let follower = MarkFollower()
     /// Turns the attached microphone off and drops an unfinished utterance.
     var stopVoice: (() -> Void)?
     /// Frame geometry each prefetched AX snapshot was mapped with, by query id.

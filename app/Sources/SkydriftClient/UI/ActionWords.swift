@@ -25,7 +25,9 @@ public enum ActionWords {
         case .tile: return "Moving the window"
         case .openApp(let name): return "Opening \(name)"
         case .openURL(let url, _): return "Opening \(SafeURL.host(of: url) ?? clipped(url))"
+        case .openBeside(let url): return "Opening \(SafeURL.host(of: url) ?? clipped(url)) beside this"
         case .pasteDrawing: return "Drawing"
+        case .highlight: return "Highlighting"
         case .say, .done, .note, .taskAdd, .taskActivate, .taskDone, .box, .label: return nil
         }
     }

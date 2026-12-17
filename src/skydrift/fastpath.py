@@ -29,7 +29,7 @@ NEGATION_RE = re.compile(
 
 POLITE_PREFIX_RE = re.compile(
     r"^\s*(?:(?:hey\s+(?:mac|skydive|skydrift)|skydive|skydrift)\s*,?\s*)?"
-    r"(?:(?:can\s+you|could\s+you|would\s+you|please)\s+)*",
+    r"(?:(?:can\s+you|could\s+you|would\s+you|please)\s+(?:or\s+(?=can\s+you|could\s+you))?)*",
     re.I,
 )
 POLITE_SUFFIX_RE = re.compile(r"(?:\s*,?\s*please)?\s*[.!?]*\s*$", re.I)
@@ -178,13 +178,14 @@ _ARXIV = (
     r"(?:\s+(?:from|by|at|of)\s+(?:the\s+)?cornell(?:\s+university)?)?"
 )
 _OPEN = r"(?:open(?:\s+up)?|go\s+to|navigate\s+to|visit|launch|pull\s+up|bring\s+up)"
-_PAPERS = r"(?:(?:some|the|latest|recent|new|newest|research|best|good|a)\s+)*papers?\s+(?:on|about|for|regarding)\s+"
-ARXIV_RE = re.compile(rf"^{_OPEN}\s+(?:the\s+)?{_ARXIV}$", re.I)
+_PAPERS = r"(?:(?:some|the|latest|recent|new|newest|research|best|good|a)\s+)*papers?\s+(?:on|about|for|regarding|(?<=research\spapers\s)in)\s+"
+ARXIV_RE = re.compile(rf"^{_OPEN}\s+(?:the\s+)?{_ARXIV}(?:\s+for\s+(?:my\s+)?(?:research\s+)?papers?)?$", re.I)
 ARXIV_SEARCH_RE = re.compile(
-    rf"^(?:{_OPEN}\s+{_ARXIV}(?:\s*[,.;]?\s*(?:and|then))+\s+(?:search|look|find)(?:\s+(?:it|there))?\s+(?:for\s+)?(?:{_PAPERS})?|"
+    rf"^(?:{_OPEN}\s+{_ARXIV}{_MID_BROWSER}(?:\s*[,.;]?\s*(?:and|then))+\s+(?:search|look|find)(?:\s+(?:it|there))?\s+(?:for\s+)?(?:{_PAPERS})?|"
     rf"search(?:\s+on|\s+in)?\s+{_ARXIV}\s+(?:for\s+)?(?:{_PAPERS})?|"
-    rf"(?:search|find|look\s+up|look\s+for|show|get)(?:\s+me)?(?:\s+for)?\s+{_PAPERS}(?!(?:my|this|that|it|here|sale)\b))"
-    rf"(?P<query>.+?)(?:\s+(?:on|in|from)\s+{_ARXIV})?$",
+    rf"(?:search|find|look\s+up|look\s+for|show|get)(?:\s+me)?(?:\s+for)?\s+{_PAPERS}(?!(?:my|this|that|it|here|sale|finder|downloads|documents|slack|notion|zotero|mail|gmail|dropbox|"
+    r"(?:the|a)\s+(?:\w+\s+)?(?:folder|drive|tab|window|browser|library|repo|inbox))\b))"
+    rf"(?P<query>.+?)(?:\s+papers?)?(?:\s+(?:on|in|from)\s+{_ARXIV})?$",
     re.I,
 )
 ARXIV_ID_RE = re.compile(r"\barXiv:(\d{4}\.\d{4,5})")
@@ -204,11 +205,21 @@ TWEET_RE = re.compile(
 NOT_VERBATIM_RE = re.compile(r"^(?:about|on|for|regarding|this|that|it|these|something|a|an|the|my|to|from|in|with|of)\b", re.I)
 POST_IT_RE = re.compile(r"^(?:post|send|publish|tweet)\s+(?:it|this|that|(?:the|this|that)\s+(?:tweet|post))$", re.I)
 TWEET_DRAFT_S = 180.0  # "post it" this soon after the words were filled in means that post
+_IN_BROWSER = r"(?:\s+(?:in|on)\s+(?:my\s+|the\s+)?(?:arc|dia)(?:\s+browser)?)?"
+_SPLIT_VIEW = r"split[\s-]+(?:tab|view|screen|window|pane)"
 SPLIT_RE = re.compile(
-    r"^split\s+(?:the\s+|this\s+|my\s+)?(?:window|screen|view)s?(?:\s+(?:in|into)\s+(?:half|two|2))?(?:\s*[,.;]?\s*(?:and|then|with))*\s+"
+    r"^(?:split\s+(?:the\s+|this\s+|my\s+)?(?:current\s+|browser\s+)?(?:window|screen|view|tab|page)s?|(?:open|make|create|add)\s+(?:up\s+)?a\s+(?:new\s+)?"
+    + _SPLIT_VIEW + r")" + _IN_BROWSER + r"(?:\s+(?:in|into)\s+(?:half|two|2))?"
+    r"(?:\s+(?:from|with|using|in|on)\s+the\s+(?:top\s+right\s+)?(?:corner\s+|add\s+|plus\s+)*(?:button|corner))?(?:\s*[,.;]?\s*(?:and|then|with))*\s+"
     r"(?:open(?:\s+up)?\s+)?(?P<target>.+?)(?:\s+(?:on|in|to)\s+(?:the\s+)?(?:right|other)(?:\s+(?:side|half|one))?|\s+next\s+to\s+it|\s+beside\s+it)?$",
     re.I,
 )
+# "open Excalidraw in a split view", "open Excalidraw beside this page"
+BESIDE_RE = re.compile(
+    r"^open\s+(?:up\s+)?(?P<target>.+?)\s+(?:(?:in|on|as)\s+(?:a\s+|the\s+)?(?:new\s+)?" + _SPLIT_VIEW + r"|(?:beside|next\s+to)\s+(?:this|it)(?:\s+(?:page|tab|paper|one))?|"
+    r"side\s+by\s+side)$", re.I,
+)
+SPLIT_BROWSERS = {"dia", "arc"}  # open_beside uses their own split view
 # Apps where cmd+n starts a new chat and Return sends it.
 _CHAT_APP = r"(?P<app>(?:t3\s+code|claude|chatgpt)(?:\s+\(beta\))?)"
 _NEW_CHAT = r"(?:open|start|create|make)\s+(?:up\s+)?a\s+new\s+(?:thread|chat|conversation)"
@@ -486,7 +497,8 @@ class FastPath:
 
     def _parse_split(self, norm: str) -> tuple[str, str | None] | None:
         """The site "split the window and open Excalidraw" puts beside this one."""
-        m = SPLIT_RE.match(self._strip_nav_leadin(norm))
+        said = self._strip_nav_leadin(norm)
+        m = SPLIT_RE.match(said) or BESIDE_RE.match(said)
         return self._parse_open_url(f"open {m['target']}") if m else None
 
     def _has_active_repeatable(self) -> bool:
@@ -522,8 +534,8 @@ class FastPath:
         stripped = APP_SUFFIX_RE.sub("", raw).strip()
         if stripped in BROWSER_ALIASES:
             return BROWSER_ALIASES[stripped]
-        if stripped.startswith("the "):
-            inner = stripped[4:].strip()
+        if stripped.startswith(("the ", "my ")):
+            inner = stripped.partition(" ")[2].strip()
             if inner in BROWSER_ALIASES:
                 return BROWSER_ALIASES[inner]
         return None
@@ -551,6 +563,10 @@ class FastPath:
             query = m["query"].strip().strip("\"'“”")
             if not query or SEARCH_FOLLOWUP_RE.search(query):
                 return None
+            if m["mid_browser"]:
+                browser = browser or self._resolve_browser_alias(m["mid_browser"])
+                if browser is None:
+                    return None
             url = arxiv_search_url(query)
             return (url, browser) if url is not None else None
         for pattern, template in (
@@ -795,6 +811,9 @@ class FastPath:
         # 9. This window on the left, a site in a new one on the right
         if beside := self._parse_split(norm):
             url, browser = beside
+            here = (app or "").strip().lower()
+            if here in SPLIT_BROWSERS and (browser or here).lower() == here:
+                return FastPathResult(kind="command", commands=[Command("open_beside", {"url": url}, raw=f'open_beside "{url}"')], meta={"rule": "split", "url": url})
             new_window = [_press_cmd(["cmd", "n"], app=app)] if is_browser_app(app) and browser in (None, app) else []
             pause = Command("wait", {"ms": NEW_WINDOW_MS}, raw=f"wait {NEW_WINDOW_MS}")
             return FastPathResult(

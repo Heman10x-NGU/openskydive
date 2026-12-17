@@ -44,6 +44,10 @@ public enum Command: Equatable, Sendable {
     case openURL(url: String, app: String?)
     /// Excalidraw clipboard text, pasted as one finished drawing. Only as a structured command.
     case pasteDrawing(text: String)
+    /// Marks words of the page in front, with an optional note beside them. Only as a structured command.
+    case highlight(text: String, note: String?)
+    /// Opens a page beside the one in front. Only as a structured command.
+    case openBeside(url: String)
 
     public var verb: String {
         switch self {
@@ -69,12 +73,14 @@ public enum Command: Equatable, Sendable {
         case .openApp: return "open_app"
         case .openURL: return "open_url"
         case .pasteDrawing: return "paste_drawing"
+        case .highlight: return "highlight"
+        case .openBeside: return "open_beside"
         }
     }
 
     /// Commands that change the outside world.
     public var isMutating: Bool {
-        ["click", "double", "drag", "type", "press", "hold", "scroll", "copy_region", "tile", "open_app", "open_url", "paste_drawing"].contains(verb)
+        ["click", "double", "drag", "type", "press", "hold", "scroll", "copy_region", "tile", "open_app", "open_url", "open_beside", "paste_drawing"].contains(verb)
     }
 
     /// The screenshot point a pointer command acts on (first point for drag).
@@ -425,6 +431,14 @@ public extension Command {
         case "paste_drawing":
             guard let text = args["text"]?.string, Drawing.isExcalidraw(text) else { return .rejected("bad_drawing") }
             return .command(.pasteDrawing(text: text))
+        case "highlight":
+            guard let text = args["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+                  text.count <= CommandParser.maxTypeChars else { return .rejected("highlight needs words from the page") }
+            let note = args["note"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return .command(.highlight(text: text, note: note.isEmpty ? nil : String(note.prefix(CommandParser.maxCaptionChars))))
+        case "open_beside":
+            guard let url = args["url"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), SafeURL.validate(url) != nil else { return .rejected("bad_url") }
+            return .command(.openBeside(url: url))
         default:
             return nil
         }

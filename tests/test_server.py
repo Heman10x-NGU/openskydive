@@ -416,3 +416,30 @@ def test_inspect_overlay_and_say():
             assert len(await result) == 2
 
     asyncio.run(run())
+
+
+def test_with_approvals_off_a_click_does_not_wait_for_a_risk_score():
+    """The score can only ask a question the app has been told to answer yes to."""
+    from skydrift.server.dispatch import WireGate
+
+    async def run():
+        for off in (True, False):
+            asked = []
+
+            class Remote(FakeDecider):
+                async def decide(self, questions, **kw):
+                    asked.append(questions[0].name)
+                    return await super().decide(questions, **kw)
+
+            s = Session(Config())
+            await s.create({"modes": ["background"], "mode": "background", **({"auto_confirm": True} if off else {})})
+            gate = WireGate(s, Remote())
+            await gate.assess(parse_line('click 5 5 "Add"'))
+            assert asked == ([] if off else ["risk"])
+            # The fixed rules still judge every command.
+            shell = parse_line('type "sudo rm -rf /"')
+            shell.app = "Terminal"
+            assert (await gate.assess(shell)).action != "allow"
+            s.tasks.close()
+
+    asyncio.run(run())

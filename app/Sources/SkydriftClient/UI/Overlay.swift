@@ -34,6 +34,7 @@ struct OverlayRootView: View {
             Color.clear
             CalloutsView(ink: model.ink.filter { screen.frame.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) },
                          origin: origin, visible: screen.visible, color: model.overlayColor)
+            MarksView(marks: model.marks.filter { screen.frame.contains(CGPoint(x: $0.shape.page.midX, y: $0.shape.page.midY)) }, origin: origin, color: model.overlayColor)
             if let bubble = model.bubble, let pill = model.pillRect, screen.frame.contains(CGPoint(x: pill.midX, y: pill.midY)) {
                 card(bubble.text, pill: pill)
             }

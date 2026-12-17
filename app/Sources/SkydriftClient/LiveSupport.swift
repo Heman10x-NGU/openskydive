@@ -55,8 +55,19 @@ public enum AXSearch {
         guard let a, let m = mapping else { return Snapshot() }
         wakeAccessibility(pid: a.processIdentifier)
         let deadline = Date().addingTimeInterval(timeBudget)
-        let out = collect(roots: AXNode.application(pid: a.processIdentifier).allWindows, mapping: m,
-                          read: Self.read, value: { $0.value }, expired: { Date() >= deadline })
+        let windows = AXNode.application(pid: a.processIdentifier).allWindows
+        // In a split view the tools of a drawing come before a long paper, which can use up the caps.
+        var canvas: AXNode?
+        if BrowserApps.isBrowser(a.localizedName ?? ""), let front = windows.first {
+            let pages = webAreas(in: front)
+            canvas = pages.count > 1 ? pages.first(where: isCanvasPage) : nil
+        }
+        var canvasRead = false
+        let out = collect(roots: (canvas.map { [$0] } ?? []) + windows, mapping: m, read: { n in
+            guard let canvas, CFEqual(n.element, canvas.element) else { return read(n) }
+            defer { canvasRead = true }
+            return canvasRead ? Read() : read(n)  // listed once
+        }, value: { $0.value }, expired: { Date() >= deadline })
         return Snapshot(app: a.localizedName, elements: out.elements, truncated: out.truncated)
     }
 
@@ -191,14 +202,29 @@ public enum AXSearch {
         if beside {
             let windows = app.allWindows
             let canvas = windows.first(where: isCanvas) ?? front
-            return windows.lazy.filter { !CFEqual($0.element, canvas.element) }
-                .compactMap { largestWebArea(in: $0).flatMap(text) }.first { $0.count >= besideMinimum }
+            // The other half of a split view comes before other windows.
+            let halves = webAreas(in: canvas)
+            let near = halves.contains(where: isCanvasPage) ? halves.filter { !isCanvasPage($0) } : []
+            let far = windows.lazy.filter { !CFEqual($0.element, canvas.element) }.compactMap { webAreas(in: $0).first }
+            return near.lazy.compactMap(text).first { $0.count >= besideMinimum } ?? far.compactMap(text).first { $0.count >= besideMinimum }
         }
-        return (webArea(above: app.focused) ?? largestWebArea(in: front)).flatMap(text)
+        return (webArea(above: app.focused) ?? webAreas(in: front).first).flatMap(text)
     }
 
-    /// A browser window names the page it shows.
-    static func isCanvas(_ window: AXNode) -> Bool { isCanvas(title: window.string(kAXTitleAttribute) ?? "") }
+    /// A browser window names the page it shows; a split view only the half with the focus.
+    static func isCanvas(_ window: AXNode) -> Bool {
+        isCanvas(title: window.string(kAXTitleAttribute) ?? "") || webAreas(in: window).contains(where: isCanvasPage)
+    }
+    static func isCanvasPage(_ page: AXNode) -> Bool {
+        let url = page.attr(kAXURLAttribute) as? URL
+        return url?.host?.localizedCaseInsensitiveContains("excalidraw") == true || [kAXTitleAttribute, kAXDescriptionAttribute].contains { isCanvas(title: page.string($0) ?? "") }
+    }
+
+    /// Where the drawing page of the front window of app `pid` stands, Quartz global points.
+    static func canvasFrame(pid: pid_t) -> CGRect? {
+        let app = AXNode.application(pid: pid)
+        return (app.node(kAXFocusedWindowAttribute) ?? app.allWindows.first).flatMap { webAreas(in: $0).first(where: isCanvasPage)?.frame }
+    }
     static func isCanvas(title: String) -> Bool { title.localizedCaseInsensitiveContains("excalidraw") }
 
     /// Bring the window with the drawing canvas to the front, when the paper beside it has the focus.
@@ -230,7 +256,7 @@ public enum AXSearch {
         return nil
     }
 
-    private static func webArea(above node: AXNode?) -> AXNode? {
+    static func webArea(above node: AXNode?) -> AXNode? {
         var n = node
         var found: AXNode?
         for _ in 0..<200 {
@@ -239,21 +265,6 @@ public enum AXSearch {
             n = here.parent
         }
         return found
-    }
-
-    private static func largestWebArea(in window: AXNode) -> AXNode? {
-        var stack = [window], seen = 0
-        var best: (node: AXNode, area: CGFloat)?
-        while let n = stack.popLast(), seen < 3000 {
-            seen += 1
-            if n.role == "AXWebArea" {
-                let area = n.frame.map { $0.width * $0.height } ?? 0
-                if area > (best?.area ?? -1) { best = (n, area) }
-            } else {
-                stack.append(contentsOf: n.children)
-            }
-        }
-        return best?.node
     }
 
     private static func walkedText(_ root: AXNode, until deadline: Date) -> String {
