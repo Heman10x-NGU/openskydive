@@ -1,12 +1,10 @@
 # Third-party notices
 
-Skydrift incorporates MIT-licensed code from Freefall. The Mac app also
-links FluidAudio and downloads two speech models the first time you turn on
-voice. This file lists each third-party component with its license.
+Skydrift includes MIT-licensed code. The Mac app also links FluidAudio and
+downloads two speech models the first time you turn on voice. This file lists each third-party component with its license.
 
-## Freefall
+## MIT-licensed code in the brain and the Mac app
 
-- Source: https://github.com/walidboulanouar/freefall
 - Used for: the Python brain (`src/skydrift/`), the macOS client (`app/`), tests and build scripts.
 
 ```
